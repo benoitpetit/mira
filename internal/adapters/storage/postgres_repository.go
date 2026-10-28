@@ -374,6 +374,8 @@ func (r *PostgreSQLRepository) GetRecentFingerprintsByWingTx(ctx context.Context
 		 FROM fingerprints f
 		 JOIN verbatim v ON f.verbatim_id = v.id
 		 WHERE v.wing = $1 AND f.id != $2
+	   AND COALESCE(v.lifecycle_state, 'active') = 'active'
+	   AND (v.valid_until IS NULL OR v.valid_until >= EXTRACT(EPOCH FROM NOW()))
 		 ORDER BY f.extracted_at DESC
 		 LIMIT $3`,
 		wing, excludeID, limit,

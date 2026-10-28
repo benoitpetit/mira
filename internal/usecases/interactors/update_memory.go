@@ -102,6 +102,7 @@ func (uc *UpdateMemory) Execute(ctx context.Context, input UpdateMemoryInput) (*
 	// ignores the forced type argument.
 	fp.Type = declaredType
 	fp.Data.Type = string(declaredType)
+	recentFingerprints, causalEdges := prepareCausalRelations(ctx, uc.repo, fp, verbatim, input.Content, uc.causalDetector, nil)
 
 	// 4. Atomically delete old records and insert new ones in a single transaction.
 	//    If the insert fails, the transaction rolls back and the original verbatim
@@ -133,10 +134,17 @@ func (uc *UpdateMemory) Execute(ctx context.Context, input UpdateMemoryInput) (*
 				return nil, fmt.Errorf("failed to reconcile belief support: %w", err)
 			}
 		}
+		if err := applyCausalLifecycleChanges(ctx, tx, uc.repo, verbatim, fp, recentFingerprints, causalEdges); err != nil {
+			_ = tx.Rollback()
+			return nil, fmt.Errorf("failed to apply causal lifecycle changes: %w", err)
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, fmt.Errorf("failed to commit transaction: %w", err)
 		}
 	} else {
+		if err := applyCausalLifecycleChanges(ctx, nil, uc.repo, verbatim, fp, recentFingerprints, causalEdges); err != nil {
+			return nil, fmt.Errorf("failed to apply causal lifecycle changes: %w", err)
+		}
 		// Fallback path (no transaction support): surface each write failure so a
 		// partial replacement cannot be reported as a successful update.
 		if err := uc.repo.DeleteVerbatimByID(ctx, input.ID); err != nil {
@@ -166,7 +174,7 @@ func (uc *UpdateMemory) Execute(ctx context.Context, input UpdateMemoryInput) (*
 	}
 
 	// Rebuild all derived indexes from the replacement fingerprint.
-	reindexMemoryDerivedData(ctx, uc.repo, fp, verbatim, input.Content, uc.causalDetector, nil)
+	reindexMemoryDerivedDataWithEdges(ctx, uc.repo, fp, verbatim, input.Content, causalEdges, nil)
 
 	return &UpdateMemoryOutput{Verbatim: verbatim}, nil
 }

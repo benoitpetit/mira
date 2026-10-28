@@ -445,3 +445,61 @@ func TestUpdateMemoryRedactsSecretsAndPreservesProvenance(t *testing.T) {
 		t.Fatalf("metadata lost: %#v", out.Verbatim.Metadata)
 	}
 }
+
+type lifecycleUpdateRepo struct {
+	*updateMockRepo
+	transactionDB *sql.DB
+	recent        []*entities.Fingerprint
+	transitions   []lifecycleTransition
+}
+
+func (r *lifecycleUpdateRepo) Begin() (*sql.Tx, error) { return r.transactionDB.Begin() }
+
+func (r *lifecycleUpdateRepo) GetRecentFingerprintsByWing(_ context.Context, _ string, _ uuid.UUID, _ int) ([]*entities.Fingerprint, error) {
+	return r.recent, nil
+}
+
+func (r *lifecycleUpdateRepo) SetVerbatimLifecycleTx(_ context.Context, tx *sql.Tx, id uuid.UUID, state string, supersededBy *uuid.UUID) error {
+	if tx == nil {
+		return errors.New("lifecycle update must share the memory transaction")
+	}
+	verbatim := r.verbatims[id]
+	if verbatim == nil {
+		return errors.New("lifecycle memory not found")
+	}
+	verbatim.LifecycleState = state
+	verbatim.SupersededBy = supersededBy
+	r.transitions = append(r.transitions, lifecycleTransition{id: id, state: state, supersededBy: supersededBy, transaction: tx})
+	return nil
+}
+
+func TestUpdateMemoryAppliesCausalLifecycleInTransaction(t *testing.T) {
+	txDB, err := sql.Open("redaction-test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = txDB.Close() })
+	repo := &lifecycleUpdateRepo{updateMockRepo: newUpdateMockRepo(), transactionDB: txDB}
+	currentID := uuid.New()
+	oldID := uuid.New()
+	seedUpdateMockRepo(repo.updateMockRepo, currentID, "old current policy", "w")
+	oldFP := entities.NewFingerprint(oldID, valueobjects.TypeFact, "test-hash")
+	oldFP.ID = oldID
+	oldFP.WithData(valueobjects.FingerprintData{Subject: []string{"MIRA service policy"}})
+	repo.recent = []*entities.Fingerprint{oldFP}
+	repo.verbatims[oldID] = &entities.Verbatim{ID: oldID, Content: "Old MIRA service policy", Wing: "w", LifecycleState: entities.LifecycleActive}
+	repo.fingerprints[oldID] = oldFP
+	vectorStore := &mockUpdateVectorStore{}
+	uc := NewUpdateMemory(repo, &mockUpdateExtractor{}, vectorStore).WithCausalDetector(explicitRelationDetector{relation: valueobjects.RelUpdates, confidence: .95})
+	updated, err := uc.Execute(context.Background(), UpdateMemoryInput{ID: currentID, Content: "The MIRA service policy replaces the prior policy."})
+	if err != nil {
+		t.Fatalf("UpdateMemory.Execute failed: %v", err)
+	}
+	old := repo.verbatims[oldID]
+	if old.LifecycleState != entities.LifecycleSuperseded || old.SupersededBy == nil || *old.SupersededBy != updated.Verbatim.ID {
+		t.Fatalf("updated memory did not supersede prior memory in transaction: %+v", old)
+	}
+	if len(repo.transitions) != 1 || repo.transitions[0].transaction == nil {
+		t.Fatalf("lifecycle transition was not issued through the update transaction: %+v", repo.transitions)
+	}
+}

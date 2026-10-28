@@ -182,6 +182,51 @@ type fixedCausalDetector struct {
 	edges []*entities.CausalEdge
 }
 
+type explicitRelationDetector struct {
+	relation   valueobjects.RelationType
+	confidence float64
+}
+
+func (d explicitRelationDetector) DetectCausalRelations(_ context.Context, current *entities.Fingerprint, recent []*entities.Fingerprint, content string) ([]*entities.CausalEdge, error) {
+	if len(recent) == 0 {
+		return nil, nil
+	}
+	edge := entities.NewCausalEdge(recent[0].ID, current.ID, d.relation)
+	edge.Confidence = d.confidence
+	edge.Status = "confirmed"
+	edge.Evidence = content
+	return []*entities.CausalEdge{edge}, nil
+}
+
+type lifecycleStoreRepo struct {
+	recentFingerprintsRepo
+	transactionDB *sql.DB
+	transitions   []lifecycleTransition
+}
+
+type lifecycleTransition struct {
+	id           uuid.UUID
+	state        string
+	supersededBy *uuid.UUID
+	transaction  *sql.Tx
+}
+
+func (r *lifecycleStoreRepo) Begin() (*sql.Tx, error) { return r.transactionDB.Begin() }
+
+func (r *lifecycleStoreRepo) SetVerbatimLifecycleTx(_ context.Context, tx *sql.Tx, id uuid.UUID, state string, supersededBy *uuid.UUID) error {
+	if tx == nil {
+		return errors.New("lifecycle update must share the memory transaction")
+	}
+	verbatim := r.verbatims[id]
+	if verbatim == nil {
+		return errors.New("lifecycle memory not found")
+	}
+	verbatim.LifecycleState = state
+	verbatim.SupersededBy = supersededBy
+	r.transitions = append(r.transitions, lifecycleTransition{id: id, state: state, supersededBy: supersededBy, transaction: tx})
+	return nil
+}
+
 func (d *fixedCausalDetector) DetectCausalRelations(_ context.Context, _ *entities.Fingerprint, _ []*entities.Fingerprint, _ string) ([]*entities.CausalEdge, error) {
 	return d.edges, nil
 }
@@ -396,6 +441,65 @@ func TestStoreMemory_CausalEdgesDetected(t *testing.T) {
 	if len(repo.edges) != 1 {
 		t.Errorf("expected 1 causal edge stored, got %d", len(repo.edges))
 	}
+}
+
+func TestUpdatesSupersedesPriorMemory(t *testing.T) {
+	repo, newID, oldID := storeMemoryWithRelation(t, valueobjects.RelUpdates, .95)
+	old := repo.verbatims[oldID]
+	if old.LifecycleState != entities.LifecycleSuperseded || old.SupersededBy == nil || *old.SupersededBy != newID {
+		t.Fatalf("old memory lifecycle = %q superseded_by=%v, want superseded by %s", old.LifecycleState, old.SupersededBy, newID)
+	}
+}
+
+func TestContradictionMarksBothMemoriesContested(t *testing.T) {
+	repo, newID, oldID := storeMemoryWithRelation(t, valueobjects.RelContradicts, .95)
+	old := repo.verbatims[oldID]
+	newMemory := repo.verbatims[newID]
+	if old.LifecycleState != entities.LifecycleContested || newMemory == nil || newMemory.LifecycleState != entities.LifecycleContested {
+		t.Fatalf("contradiction lifecycle old=%q new=%v; want both contested", old.LifecycleState, newMemory)
+	}
+}
+
+func TestLowConfidenceRelationDoesNotChangeLifecycle(t *testing.T) {
+	repo, _, oldID := storeMemoryWithRelation(t, valueobjects.RelUpdates, .89)
+	if old := repo.verbatims[oldID]; old.LifecycleState != entities.LifecycleActive || old.SupersededBy != nil {
+		t.Fatalf("low-confidence relation changed old memory lifecycle: %+v", old)
+	}
+}
+
+func storeMemoryWithRelation(t *testing.T, relation valueobjects.RelationType, confidence float64) (*lifecycleStoreRepo, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	txDB, err := sql.Open("redaction-test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = txDB.Close() })
+	oldID := uuid.New()
+	oldFP := entities.NewFingerprint(oldID, valueobjects.TypeFact, "test-model")
+	oldFP.ID = oldID
+	oldFP.WithData(valueobjects.FingerprintData{Subject: []string{"MIRA service policy"}})
+	repo := &lifecycleStoreRepo{
+		recentFingerprintsRepo: recentFingerprintsRepo{mockStoreRepository: newMockStoreRepository(), fps: []*entities.Fingerprint{oldFP}},
+		transactionDB:          txDB,
+	}
+	repo.verbatims[oldID] = &entities.Verbatim{ID: oldID, Content: "Old MIRA service policy", Wing: "w", LifecycleState: entities.LifecycleActive}
+	repo.fingerprints[oldID] = oldFP
+	uc := NewStoreMemory(repo, &mockStoreExtractor{}, explicitRelationDetector{relation: relation, confidence: confidence}, &mockStoreVectorStore{}, nil, nil)
+	output, err := uc.Execute(context.Background(), StoreMemoryInput{Content: "New MIRA service policy", Wing: "w"})
+	if err != nil {
+		t.Fatalf("store memory with causal relation: %v", err)
+	}
+	var newVerbatimID uuid.UUID
+	for id := range repo.verbatims {
+		if id != oldID {
+			newVerbatimID = id
+			break
+		}
+	}
+	if newVerbatimID == uuid.Nil {
+		t.Fatalf("new memory was not persisted (fingerprint %s)", output.FingerprintID)
+	}
+	return repo, newVerbatimID, oldID
 }
 
 func TestStoreMemory_CausalDetectionError_NonFatal(t *testing.T) {

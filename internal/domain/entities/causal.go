@@ -8,6 +8,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// CausalLifecycleConfidenceThreshold is the minimum rule-based confidence
+// required before a relation may change a memory's lifecycle state.
+const CausalLifecycleConfidenceThreshold = 0.9
+
 // CausalNode represents a node in the causal graph
 type CausalNode struct {
 	ID        uuid.UUID `json:"id"`

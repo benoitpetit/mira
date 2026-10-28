@@ -151,6 +151,92 @@ func TestDetectCausalRelations_NoFalsePositive_However(t *testing.T) {
 	}
 }
 
+func TestCausalPatternsFrenchAndEnglish(t *testing.T) {
+	e := newTestExtractor(t)
+	recent := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	recent.ID = [16]byte{1}
+	current := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	current.ID = [16]byte{2}
+	for _, tt := range []struct {
+		name, content string
+		want          valueobjects.RelationType
+	}{
+		{name: "English updates", content: "The MIRA service policy replaces the previous service policy.", want: valueobjects.RelUpdates},
+		{name: "English contradiction", content: "The new MIRA service policy conflicts with the old service policy.", want: valueobjects.RelContradicts},
+		{name: "French updates", content: "La règle du service MIRA remplace l'ancienne règle du service MIRA.", want: valueobjects.RelUpdates},
+		{name: "French contradiction", content: "La nouvelle règle du service MIRA contredit l'ancienne règle du service MIRA.", want: valueobjects.RelContradicts},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			edges, err := e.DetectCausalRelations(context.Background(), current, []*entities.Fingerprint{recent}, tt.content)
+			if err != nil {
+				t.Fatalf("DetectCausalRelations error: %v", err)
+			}
+			if len(edges) != 1 || edges[0].Relation != tt.want {
+				t.Fatalf("edges = %+v, want one %s edge", edges, tt.want)
+			}
+			if edges[0].Confidence < 0.9 || edges[0].Status != "confirmed" || edges[0].Evidence == "" {
+				t.Fatalf("explicit evidence was not marked high-confidence and confirmed: %+v", edges[0])
+			}
+		})
+	}
+}
+
+func TestSinceAndAfterDoNotCreateUnsupportedCausality(t *testing.T) {
+	e := newTestExtractor(t)
+	recent := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	recent.ID = [16]byte{1}
+	current := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	current.ID = [16]byte{2}
+	for _, content := range []string{
+		"The MIRA service policy changed since the last review.",
+		"After the review, the MIRA service policy was discussed again.",
+	} {
+		edges, err := e.DetectCausalRelations(context.Background(), current, []*entities.Fingerprint{recent}, content)
+		if err != nil {
+			t.Fatalf("DetectCausalRelations(%q): %v", content, err)
+		}
+		if len(edges) != 0 {
+			t.Errorf("ambiguous temporal wording created an unsupported causal edge for %q: %+v", content, edges)
+		}
+	}
+}
+
+func TestNegatedCausalClaimsDoNotCreateEdges(t *testing.T) {
+	e := newTestExtractor(t)
+	recent := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	recent.ID = [16]byte{1}
+	current := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	current.ID = [16]byte{2}
+	for _, content := range []string{
+		"The MIRA service policy does not conflict with the previous policy.",
+		"La nouvelle politique du service MIRA ne contredit pas l'ancienne politique.",
+	} {
+		edges, err := e.DetectCausalRelations(context.Background(), current, []*entities.Fingerprint{recent}, content)
+		if err != nil {
+			t.Fatalf("DetectCausalRelations(%q): %v", content, err)
+		}
+		if len(edges) != 0 {
+			t.Errorf("negated causal statement created an edge for %q: %+v", content, edges)
+		}
+	}
+}
+
+func TestFrenchRuleNounDoesNotCreateResolutionEdge(t *testing.T) {
+	e := newTestExtractor(t)
+	recent := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	recent.ID = [16]byte{1}
+	current := &entities.Fingerprint{Subjects: []string{"service policy"}, Entities: []string{"MIRA"}}
+	current.ID = [16]byte{2}
+	content := "La règle du service MIRA est documentée."
+	edges, err := e.DetectCausalRelations(context.Background(), current, []*entities.Fingerprint{recent}, content)
+	if err != nil {
+		t.Fatalf("DetectCausalRelations(%q): %v", content, err)
+	}
+	if len(edges) != 0 {
+		t.Fatalf("French noun 'règle' created a resolution edge: %+v", edges)
+	}
+}
+
 func TestDetectType_Decision(t *testing.T) {
 	e := newTestExtractor(t)
 	content := "The team decided to adopt Kubernetes for deployment."

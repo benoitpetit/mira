@@ -445,6 +445,8 @@ func (r *SQLiteRepository) GetRecentFingerprintsByWingTx(ctx context.Context, tx
 		 FROM fingerprints f
 		 JOIN verbatim v ON f.verbatim_id = v.id
 		 WHERE v.wing = ? AND f.id != ?
+	   AND COALESCE(v.lifecycle_state, 'active') = 'active'
+	   AND (v.valid_until IS NULL OR v.valid_until >= strftime('%s','now'))
 		 ORDER BY f.extracted_at DESC
 		 LIMIT ?`,
 		wing, excludeID[:], limit,

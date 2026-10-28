@@ -123,18 +123,19 @@ func (e *NativeExtractor) compilePatterns() {
 	}
 
 	e.causalPatterns = []causalPattern{
-		// English patterns
-		{valueobjects.RelTriggered, regexp.MustCompile(`(?i)\b(?:following|after|in response to|triggered by)\b`)},
-		{valueobjects.RelBecause, regexp.MustCompile(`(?i)\b(?:because|since|due to|as a result of)\b`)},
-		{valueobjects.RelContradicts, regexp.MustCompile(`(?i)\b(?:contradicts|conflicts with|is inconsistent with)\b`)},
-		{valueobjects.RelUpdates, regexp.MustCompile(`(?i)\b(?:updates|replaces|supersedes)\b`)},
-		{valueobjects.RelResolves, regexp.MustCompile(`(?i)\b(?:resolves|solves|fixes|addresses)\b`)},
-		// French patterns (word boundaries \b don't work well with accented chars in RE2)
-		{valueobjects.RelTriggered, regexp.MustCompile(`(?i)(?:^|\s)(?:suite à|à la suite de|consécutivement à|après)(?:$|\s|[.,;!?])`)},
-		{valueobjects.RelBecause, regexp.MustCompile(`(?i)(?:^|\s)(?:parce que|car|en raison de|grâce à)(?:$|\s|[.,;!?])`)},
-		{valueobjects.RelContradicts, regexp.MustCompile(`(?i)(?:^|\s)(?:contredit|est incompatible avec|s'oppose à)(?:$|\s|[.,;!?])`)},
-		{valueobjects.RelUpdates, regexp.MustCompile(`(?i)(?:^|\s)(?:met à jour|remplace|actualise)(?:$|\s|[.,;!?])`)},
-		{valueobjects.RelResolves, regexp.MustCompile(`(?i)(?:^|\s)(?:résout|règle|corrige|solutionne)(?:$|\s|[.,;!?])`)},
+		// Explicit update/contradiction claims get stronger evidence scores. The
+		// other relations remain available to recall but cannot change lifecycle.
+		{valueobjects.RelTriggered, regexp.MustCompile(`(?i)\b(?:following|in response to|triggered by)\b`), 0.85},
+		{valueobjects.RelBecause, regexp.MustCompile(`(?i)\b(?:because|due to|as a result of)\b`), 0.80},
+		{valueobjects.RelContradicts, regexp.MustCompile(`(?i)\b(?:contradicts|conflicts? with|is inconsistent with)\b`), 0.95},
+		{valueobjects.RelUpdates, regexp.MustCompile(`(?i)\b(?:updates|replaces|supersedes)\b`), 0.95},
+		{valueobjects.RelResolves, regexp.MustCompile(`(?i)\b(?:resolves|solves|fixes|addresses)\b`), 0.85},
+		// French patterns use explicit boundaries because RE2's \b is ASCII-only.
+		{valueobjects.RelTriggered, regexp.MustCompile(`(?i)(?:^|\s)(?:suite à|à la suite de|consécutivement à|déclenché par|en réaction à)(?:$|\s|[.,;!?])`), 0.85},
+		{valueobjects.RelBecause, regexp.MustCompile(`(?i)(?:^|\s)(?:parce que|car|en raison de|grâce à|à cause de)(?:$|\s|[.,;!?])`), 0.80},
+		{valueobjects.RelContradicts, regexp.MustCompile(`(?i)(?:^|\s)(?:contredit|est incompatible avec|s'oppose à)(?:$|\s|[.,;!?])`), 0.95},
+		{valueobjects.RelUpdates, regexp.MustCompile(`(?i)(?:^|\s)(?:met à jour|remplace|remplacé|remplacera|actualise|actualisé)(?:$|\s|[.,;!?])`), 0.95},
+		{valueobjects.RelResolves, regexp.MustCompile(`(?i)(?:^|\s)(?:résout|corrige|solutionne|règle\s+(?:le|la|les|un|une|ce|cette|ces)\s+(?:problèmes?|questions?|incidents?|bugs?|défauts?|erreurs?))(?:$|\s|[.,;!?])`), 0.85},
 	}
 
 	e.preferencePattern = regexp.MustCompile(`(?i)(?:prefer|preference|like|dislike)`)
@@ -568,9 +569,16 @@ func (e *NativeExtractor) Encode(ctx context.Context, text string) ([]float32, e
 // DetectCausalRelations implements CausalRelationDetector
 // causalPattern associates a regex with its relation type
 type causalPattern struct {
-	relType valueobjects.RelationType
-	pattern *regexp.Regexp
+	relType    valueobjects.RelationType
+	pattern    *regexp.Regexp
+	confidence float64
 }
+
+var (
+	englishCausalNegationTail = regexp.MustCompile(`(?i)(?:\bnot\b|\bnever\b|\b(?:don't|doesn't|didn't|cannot|can't|won't|wouldn't|shouldn't)\b)(?:\s+[\p{L}\p{N}'’-]+){0,3}\s*$`)
+	frenchCausalNegationHead  = regexp.MustCompile(`(?i)(?:^|\s)ne(?:\s+[\p{L}\p{N}'’-]+){0,2}\s*$`)
+	frenchCausalNegationTail  = regexp.MustCompile(`(?i)^\s*pas(?:$|\s|[.,;!?])`)
+)
 
 func (e *NativeExtractor) DetectCausalRelations(ctx context.Context, newFp *entities.Fingerprint, recentFps []*entities.Fingerprint, verbatimContent string) ([]*entities.CausalEdge, error) {
 	var edges []*entities.CausalEdge
@@ -579,7 +587,7 @@ func (e *NativeExtractor) DetectCausalRelations(ctx context.Context, newFp *enti
 
 	considered := 0
 	for _, cp := range e.causalPatterns {
-		if cp.pattern.MatchString(contentLower) {
+		if location := cp.pattern.FindStringIndex(contentLower); location != nil && !isNegatedCausalMatch(contentLower, location) {
 			// Find first recent fingerprint with semantic overlap
 			for _, recentFp := range recentFps {
 				if recentFp == nil || seen[recentFp.ID] || considered >= e.causalLookback {
@@ -595,7 +603,7 @@ func (e *NativeExtractor) DetectCausalRelations(ctx context.Context, newFp *enti
 				// Require semantic overlap (shared subject or entity) to reduce false positives
 				if hasReliableSemanticOverlap(newFp, recentFp) {
 					edge := entities.NewCausalEdge(recentFp.ID, newFp.ID, cp.relType)
-					edge.Confidence = 0.85
+					edge.Confidence = cp.confidence
 					edge.Status = "confirmed"
 					edge.Evidence = truncateEvidence(verbatimContent, 240)
 					edges = append(edges, edge)
@@ -607,6 +615,15 @@ func (e *NativeExtractor) DetectCausalRelations(ctx context.Context, newFp *enti
 	}
 
 	return edges, nil
+}
+
+func isNegatedCausalMatch(content string, location []int) bool {
+	start := max(0, location[0]-80)
+	before, after := content[start:location[0]], content[location[1]:]
+	if englishCausalNegationTail.MatchString(before) {
+		return true
+	}
+	return frenchCausalNegationHead.MatchString(before) && frenchCausalNegationTail.MatchString(after)
 }
 
 // Summarize generates a basic synthesis by joining texts (fallback implementation).

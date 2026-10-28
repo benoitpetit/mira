@@ -239,6 +239,7 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 	} else {
 		verbatim.Kind = valueobjects.DefaultMemoryKindForType(fp.Type)
 	}
+	recentFingerprints, causalEdges := prepareCausalRelations(ctx, uc.repository, fp, verbatim, input.Content, uc.causalDetector, uc.logger)
 
 	// 3. Atomic transaction for T0, T1, T2 storage
 	tx, err := uc.repository.Begin()
@@ -269,6 +270,10 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 			return nil, fmt.Errorf("failed to reconcile belief support: %w", err)
 		}
 	}
+	if err := applyCausalLifecycleChanges(ctx, tx, uc.repository, verbatim, fp, recentFingerprints, causalEdges); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("failed to apply causal lifecycle changes: %w", err)
+	}
 
 	// Commit transaction
 	if err := tx.Commit(); err != nil {
@@ -291,7 +296,7 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 	}
 
 	// 4b-6. Rebuild every derived index from the committed memory.
-	reindexMemoryDerivedData(ctx, uc.repository, fp, verbatim, input.Content, uc.causalDetector, uc.logger)
+	reindexMemoryDerivedDataWithEdges(ctx, uc.repository, fp, verbatim, input.Content, causalEdges, uc.logger)
 
 	// 4c. Auto-compress session notes (non-fatal, async)
 	if uc.autoCompressEnabled &&

@@ -47,6 +47,12 @@ type VerbatimRepository interface {
 	UpdateVerbatimSummary(ctx context.Context, id uuid.UUID, summary string, summaryTokens int) error
 }
 
+// TransactionalLifecycleRepository changes a verbatim's lifecycle inside an
+// existing transaction, so causal updates remain atomic with the new memory.
+type TransactionalLifecycleRepository interface {
+	SetVerbatimLifecycleTx(ctx context.Context, tx *sql.Tx, id uuid.UUID, state string, supersededBy *uuid.UUID) error
+}
+
 // FingerprintRepository defines the interface for fingerprint (T1) storage.
 // Fingerprints contain structured, extracted information from verbatims.
 type FingerprintRepository interface {
