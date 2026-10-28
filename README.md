@@ -1264,3 +1264,5 @@ _"Memory is the sap of artificial intelligence."_
 ### Local HTTP authentication
 
 MCP HTTP, SSE, REST API data, metrics and health endpoints require a bearer token. When a loopback listener has no configured token, MIRA creates a shared random token in `<storage.path>/local-auth-token`, protected for the current user. Read that file locally to configure clients; never put it in logs or version control. `mcp.auth_token`, `api.auth_token`, API wing tokens and `metrics.auth_token` remain supported. Non-loopback listeners require explicit credentials. Host and Origin must match the listener. The REST dashboard shell and OpenAPI document can load without a token on the configured host; the dashboard asks for credentials before accessing data.
+
+On wildcard listeners, authenticated API clients may use DNS hostnames; the unauthenticated dashboard shell accepts only IP literals and `localhost`. Loopback listeners accept `localhost` and loopback IP aliases. When an Origin header is present it must match the request host and port.

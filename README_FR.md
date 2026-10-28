@@ -1284,3 +1284,5 @@ _« La mémoire est la sève de l'intelligence artificielle. »_
 ### Authentification HTTP locale
 
 MCP HTTP, SSE, les données REST, les métriques et les endpoints de santé exigent un jeton bearer. Pour une écoute locale sans jeton configuré, MIRA crée un jeton aléatoire partagé dans `<storage.path>/local-auth-token`, protégé pour l'utilisateur courant. Lisez ce fichier localement pour configurer les clients ; ne le publiez pas. Les jetons configurés restent utilisables. Une écoute hors loopback exige des identifiants explicites. Host et Origin doivent correspondre à l'adresse d'écoute. Le tableau de bord et le document OpenAPI restent accessibles sur l'hôte configuré ; le tableau de bord demande le jeton avant d'accéder aux données.
+
+Sur une écoute toutes interfaces, les clients API authentifiés peuvent utiliser un nom DNS ; le tableau de bord public accepte uniquement les adresses IP et `localhost`. Une écoute loopback accepte `localhost` et les adresses IP loopback. L'en-tête Origin, lorsqu'il est présent, doit correspondre à l'hôte et au port demandés.

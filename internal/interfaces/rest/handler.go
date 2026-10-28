@@ -780,7 +780,12 @@ func NewServer(h *Handler, addr, masterToken string, wingTokens map[string][]str
 			checkRequest.Header.Set("Authorization", "Bearer public-shell")
 			bearer = "public-shell"
 		}
-		if err := security.ValidateLocalRequest(checkRequest, addr, bearer); err != nil {
+		err := security.ValidateLocalRequest(checkRequest, addr, bearer)
+		if err == security.ErrInvalidHost && !isPublicRESTPath(r.URL.Path) {
+			// authMiddleware independently verifies the master/wing/policy token.
+			err = security.ValidateAuthenticatedRequest(r, addr, bearer)
+		}
+		if err != nil {
 			if err == security.ErrInvalidHost {
 				http.Error(w, "forbidden", http.StatusForbidden)
 			} else {

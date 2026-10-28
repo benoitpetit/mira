@@ -52,7 +52,7 @@ func (h *MCPServerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if err := security.ValidateLocalRequest(r, h.bindAddress, h.authToken); err != nil {
+	if err := security.ValidateAuthenticatedRequest(r, h.bindAddress, h.authToken); err != nil {
 		if err == security.ErrInvalidHost {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return

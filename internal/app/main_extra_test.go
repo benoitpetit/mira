@@ -761,3 +761,98 @@ func TestReadinessHandler_Healthy(t *testing.T) {
 		t.Errorf("unexpected status: %d", rr.Code)
 	}
 }
+
+func TestNewApplicationRejectsUnauthenticatedPublicMetrics(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.Path = t.TempDir()
+	cfg.Metrics.PrometheusAddr = "0.0.0.0:9090"
+	_, err := NewApplication(cfg)
+	if err == nil || err.Error() != "metrics.auth_token is required when metrics.prometheus_addr is not loopback" {
+		t.Fatalf("expected unauthenticated public metrics rejection, got %v", err)
+	}
+}
+func TestMCPHTTPRequiresGeneratedLoopbackToken(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.Path = t.TempDir()
+	cfg.MCP.Transport = config.TransportHTTP
+	cfg.Metrics.Enabled = false
+	a := &Application{config: cfg}
+	if err := a.initHTTPAuth(); err != nil {
+		t.Fatal(err)
+	}
+	generated, err := config.EnsureLocalAuthToken(cfg.Storage.Path)
+	if err != nil || a.mcpAuthToken != generated || generated == "" {
+		t.Fatal("MCP listener did not use persisted token")
+	}
+	cfg.MCP.AuthToken = "explicit-token"
+	b := &Application{config: cfg}
+	if err := b.initHTTPAuth(); err != nil || b.mcpAuthToken != "explicit-token" {
+		t.Fatal("configured token was replaced")
+	}
+}
+
+type synchronizedLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *synchronizedLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+func (b *synchronizedLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestMetricsHealthHostAuthAndNoTokenInLogs(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.Path = t.TempDir()
+	cfg.Metrics.PrometheusAddr = ":9090"
+	cfg.Metrics.AuthToken = "metrics-secret-never-log"
+	a := &Application{config: cfg}
+	if err := a.initHTTPAuth(); err != nil {
+		t.Fatal(err)
+	}
+	var logs synchronizedLogBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	a.initMetrics()
+	defer a.metricsServer.Shutdown(context.Background())
+	for _, path := range []string{"/metrics", "/health/live"} {
+		for _, tc := range []struct {
+			host, origin, token string
+			want                int
+		}{
+			{"evil.example:9090", "http://evil.example:9090", "wrong", 401},
+			{"metrics.example:9090", "http://metrics.example:9090", cfg.Metrics.AuthToken, 200},
+			{"localhost:9090", "http://evil.example:9090", cfg.Metrics.AuthToken, 403},
+			{"localhost:9090", "", "", 401},
+			{"localhost:9090", "", cfg.Metrics.AuthToken, 200},
+			{"127.0.0.1:9090", "http://127.0.0.1:9090", cfg.Metrics.AuthToken, 200},
+			{"[::1]:9090", "http://[::1]:9090", cfg.Metrics.AuthToken, 200},
+		} {
+			req := httptest.NewRequest("GET", "http://"+tc.host+path, nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			rec := httptest.NewRecorder()
+			a.metricsServer.Handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("%s %s: got %d want %d", path, tc.host, rec.Code, tc.want)
+			}
+			if strings.Contains(rec.Body.String(), cfg.Metrics.AuthToken) {
+				t.Fatal("token in metrics/health output")
+			}
+		}
+	}
+	if strings.Contains(logs.String(), cfg.Metrics.AuthToken) {
+		t.Fatal("token in application logs")
+	}
+}

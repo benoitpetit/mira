@@ -75,3 +75,100 @@ func TestSSESecurityAndExchange(t *testing.T) {
 		t.Fatal("missing response event")
 	}
 }
+func TestSSERejectsAdmissionAfterShutdown(t *testing.T) {
+	s := NewSSEServer(server.NewDefaultServer("test", "1"), "127.0.0.1:9999", "secret")
+	if err := s.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest("GET", "http://127.0.0.1:9999/sse", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer secret")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { s.ServeHTTP(rec, req); close(done) }()
+	select {
+	case <-done:
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("after shutdown: %d", rec.Code)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("stream admitted after shutdown")
+	}
+}
+func TestSSEConcurrentShutdownStopsStreams(t *testing.T) {
+	s := NewSSEServer(server.NewDefaultServer("test", "1"), "127.0.0.1:9999", "secret")
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	ready := make(chan struct{})
+	done := make(chan struct{}, 16)
+	for i := 0; i < 16; i++ {
+		go func() {
+			<-ready
+			req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/sse", nil)
+			req.Host = "127.0.0.1:9999"
+			req.Header.Set("Authorization", "Bearer secret")
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				resp.Body.Close()
+			}
+			done <- struct{}{}
+		}()
+	}
+	close(ready)
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- s.Shutdown(ctx) }()
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("shutdown did not return")
+	}
+	for i := 0; i < 16; i++ {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatal("request remained blocked after shutdown")
+		}
+	}
+}
+func TestSSEWildcardRejectsAttackerHost(t *testing.T) {
+	s := NewSSEServer(server.NewDefaultServer("test", "1"), ":9999", "secret")
+	req := httptest.NewRequest("GET", "http://evil.example:9999/sse", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	req.Header.Set("Origin", "http://evil.example:9999")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wildcard SSE host status %d", rec.Code)
+	}
+}
+func TestSSEAcceptsLoopbackAliases(t *testing.T) {
+	s := NewSSEServer(server.NewDefaultServer("test", "1"), "127.0.0.1:9999", "secret")
+	for _, host := range []string{"localhost:9999", "127.0.0.1:9999", "[::1]:9999"} {
+		req := httptest.NewRequest("POST", "http://"+host+"/sse", nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Header.Set("Origin", "http://"+host)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("alias %s rejected: %d", host, rec.Code)
+		}
+	}
+}
+
+func TestSSEWildcardAllowsAuthenticatedDNS(t *testing.T) {
+	s := NewSSEServer(server.NewDefaultServer("test", "1"), ":9999", "secret")
+	req := httptest.NewRequest("POST", "http://mira.example:9999/sse", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Origin", "http://mira.example:9999")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("authenticated DNS status %d", rec.Code)
+	}
+}

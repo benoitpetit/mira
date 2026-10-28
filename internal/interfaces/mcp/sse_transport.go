@@ -17,6 +17,8 @@ type SSEServer struct {
 	mcp            server.MCPServer
 	address, token string
 	sessions       sync.Map
+	admissionMu    sync.Mutex
+	stopping       bool
 	srv            *http.Server
 }
 type sseSession struct {
@@ -36,18 +38,21 @@ func (s *SSEServer) Start() error {
 	return s.srv.ListenAndServe()
 }
 func (s *SSEServer) Shutdown(ctx context.Context) error {
+	s.admissionMu.Lock()
+	s.stopping = true
 	s.sessions.Range(func(_, v any) bool {
 		session := v.(*sseSession)
 		session.once.Do(func() { close(session.done) })
 		return true
 	})
+	s.admissionMu.Unlock()
 	if s.srv != nil {
 		return s.srv.Shutdown(ctx)
 	}
 	return nil
 }
 func (s *SSEServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if err := security.ValidateLocalRequest(r, s.address, s.token); err != nil {
+	if err := security.ValidateAuthenticatedRequest(r, s.address, s.token); err != nil {
 		if err == security.ErrInvalidHost {
 			http.Error(w, "forbidden", http.StatusForbidden)
 		} else {
@@ -77,9 +82,16 @@ func (s *SSEServer) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	s.admissionMu.Lock()
+	if s.stopping {
+		s.admissionMu.Unlock()
+		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	id := uuid.NewString()
 	session := &sseSession{writer: w, flusher: flusher, done: make(chan struct{})}
 	s.sessions.Store(id, session)
+	s.admissionMu.Unlock()
 	defer s.sessions.Delete(id)
 	fmt.Fprintf(w, "event: endpoint\ndata: http://%s/message?sessionId=%s\n\n", r.Host, id)
 	flusher.Flush()

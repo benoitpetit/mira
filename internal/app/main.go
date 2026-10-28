@@ -278,7 +278,7 @@ func (a *Application) initMetrics() {
 		a.metricsServer = &http.Server{
 			Addr: a.config.Metrics.PrometheusAddr,
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if err := security.ValidateLocalRequest(r, a.config.Metrics.PrometheusAddr, a.metricsAuthToken); err != nil {
+				if err := security.ValidateAuthenticatedRequest(r, a.config.Metrics.PrometheusAddr, a.metricsAuthToken); err != nil {
 					if err == security.ErrInvalidHost {
 						http.Error(w, "forbidden", http.StatusForbidden)
 					} else {

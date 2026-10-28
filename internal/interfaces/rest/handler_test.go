@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1438,5 +1439,18 @@ func TestIngestUsesSharedRedactionBoundary(t *testing.T) {
 	data, _ := json.Marshal([]any{fixture.Input, fixture.Memory, fixture.Candidate.Verbatim, response.Body.String()})
 	if strings.Contains(string(data), "hunter two") {
 		t.Fatalf("secret leaked: %s", data)
+	}
+}
+func TestStatusDoesNotExposeBearerToken(t *testing.T) {
+	s := newSuite(t)
+	s.status.out = &interactors.GetStatusOutput{Stats: valueobjects.NewStats()}
+	resp := s.get("/api/v1/status")
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte(s.token)) {
+		t.Fatalf("status exposed token or failed: %d %s", resp.StatusCode, body)
 	}
 }
