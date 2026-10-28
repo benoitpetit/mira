@@ -27,21 +27,23 @@ var ErrInvalidRecallBudget = errors.New("invalid recall budget")
 
 // RecallMemoryInput contains the input for recalling memories
 type RecallMemoryInput struct {
-	Query         string
-	Budget        int
-	Wing          *string
-	Room          *string
-	Kind          *valueobjects.MemoryKind
-	FallbackWings []string
-	SessionID     *string
+	Query                string
+	Budget               int
+	Wing                 *string
+	Room                 *string
+	Kind                 *valueobjects.MemoryKind
+	FallbackWings        []string
+	SessionID            *string
+	ExcludeMemoryIDs     []uuid.UUID
+	IncludeLowConfidence bool
 }
 
 // RecallMemoryOutput contains the output of recalling memories
 type RecallMemoryOutput struct {
 	Memories []*valueobjects.SelectedMemory `json:"memories"`
-	// TotalTokens counts whitespace-delimited units in each rendered memory body;
-	// transport and caller-added framing are excluded.
+	// TotalTokens is retained for wire compatibility; its unit is estimated_tokens.
 	TotalTokens int     `json:"total_tokens"`
+	BudgetUnit  string  `json:"budget_unit"`
 	BudgetUsed  float64 `json:"budget_used"`
 }
 
@@ -391,6 +393,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			addRetrievalSource(candidate, "dense")
 		}
 	}
+	candidates = excludeCandidates(candidates, input.ExcludeMemoryIDs)
 	// Historical or scheduled facts are kept in storage, but never consume the
 	// current context budget outside their declared validity interval.
 	candidates = filterCandidatesValidAt(candidates, time.Now())
@@ -400,11 +403,10 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	// be selected using the actual query score, not an unscored density proxy.
 	tagBoostIDs := uc.getTagBoostIDs(ctx, input.Query)
 	scored := uc.scoreCandidates(candidates, queryVec, tagBoostIDs)
-	scored = earlyPruneCandidates(scored, uc.earlyPruningThreshold, uc.maxCandidates)
 	if uc.searchTimeClusteringEnabled {
 		scored = selectClusterRepresentatives(clusterCandidates(scored, uc.searchTimeClusteringThreshold))
 	}
-	pruned := uc.pruneCandidates(scored)
+	pruned := uc.pruneCandidatesWithOptions(scored, input.IncludeLowConfidence)
 
 	// 4b. Broad fallback search for cross-language or sparse queries
 	if len(pruned) < 3 {
@@ -413,14 +415,14 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			for _, candidate := range broadCandidates {
 				addRetrievalSource(candidate, "dense")
 			}
+			broadCandidates = excludeCandidates(broadCandidates, input.ExcludeMemoryIDs)
 			broadCandidates = filterCandidatesValidAt(broadCandidates, time.Now())
 			broadCandidates = filterCandidatesByKind(broadCandidates, input.Kind)
 			broadCandidates = uc.scoreCandidates(broadCandidates, queryVec, tagBoostIDs)
-			broadCandidates = earlyPruneCandidates(broadCandidates, 0.15, uc.maxCandidates)
 			if uc.searchTimeClusteringEnabled {
 				broadCandidates = selectClusterRepresentatives(clusterCandidates(broadCandidates, uc.searchTimeClusteringThreshold))
 			}
-			broadPruned := uc.pruneCandidatesWithThreshold(broadCandidates, 0.15)
+			broadPruned := uc.pruneCandidatesWithOptions(broadCandidates, input.IncludeLowConfidence)
 			seen := make(map[uuid.UUID]bool)
 			for _, c := range pruned {
 				seen[c.ID()] = true
@@ -452,14 +454,14 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			for _, candidate := range fbCandidates {
 				addRetrievalSource(candidate, "dense")
 			}
+			fbCandidates = excludeCandidates(fbCandidates, input.ExcludeMemoryIDs)
 			fbCandidates = filterCandidatesValidAt(fbCandidates, time.Now())
 			fbCandidates = filterCandidatesByKind(fbCandidates, input.Kind)
 			fbCandidates = uc.scoreCandidates(fbCandidates, queryVec, tagBoostIDs)
-			fbCandidates = earlyPruneCandidates(fbCandidates, uc.earlyPruningThreshold, uc.maxCandidates)
 			if uc.searchTimeClusteringEnabled {
 				fbCandidates = selectClusterRepresentatives(clusterCandidates(fbCandidates, uc.searchTimeClusteringThreshold))
 			}
-			fbPruned := uc.pruneCandidates(fbCandidates)
+			fbPruned := uc.pruneCandidatesWithOptions(fbCandidates, input.IncludeLowConfidence)
 			for _, c := range fbPruned {
 				if !seen[c.ID()] {
 					pruned = append(pruned, c)
@@ -540,8 +542,29 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	return &RecallMemoryOutput{
 		Memories:    selected,
 		TotalTokens: totalTokens,
+		BudgetUnit:  "estimated_tokens",
 		BudgetUsed:  budgetUsed,
 	}, nil
+}
+
+func excludeCandidates(candidates []*entities.Candidate, excluded []uuid.UUID) []*entities.Candidate {
+	if len(excluded) == 0 {
+		return candidates
+	}
+	ids := make(map[uuid.UUID]struct{}, len(excluded))
+	for _, id := range excluded {
+		ids[id] = struct{}{}
+	}
+	filtered := make([]*entities.Candidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate == nil || candidate.Memory == nil {
+			continue
+		}
+		if _, skip := ids[candidate.ID()]; !skip {
+			filtered = append(filtered, candidate)
+		}
+	}
+	return filtered
 }
 
 func filterCandidatesValidAt(candidates []*entities.Candidate, at time.Time) []*entities.Candidate {
@@ -866,55 +889,30 @@ func (uc *RecallMemory) adaptiveThreshold(scores []float64) float64 {
 }
 
 func (uc *RecallMemory) pruneCandidates(candidates []*entities.Candidate) []*entities.Candidate {
-	scores := make([]float64, 0, len(candidates))
-	for _, c := range candidates {
-		scores = append(scores, candidatePruneScore(c))
-	}
-	return uc.pruneCandidatesWithThreshold(candidates, uc.adaptiveThreshold(scores))
+	return uc.pruneCandidatesWithOptions(candidates, false)
 }
 
-func (uc *RecallMemory) pruneCandidatesWithThreshold(candidates []*entities.Candidate, threshold float64) []*entities.Candidate {
-	if threshold < 0.15 {
-		threshold = 0.15 // hard floor for broad cross-language search
+func (uc *RecallMemory) pruneCandidatesWithOptions(candidates []*entities.Candidate, includeLowConfidence bool) []*entities.Candidate {
+	confidenceScores := make([]float64, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate != nil && candidate.Memory != nil && candidate.Verbatim != nil {
+			confidenceScores = append(confidenceScores, candidate.ExtractionConfidence)
+		}
 	}
-	var pruned []*entities.Candidate
+	threshold := uc.adaptiveThreshold(confidenceScores)
+	if includeLowConfidence {
+		threshold = 0
+	}
+	pruned := make([]*entities.Candidate, 0, len(candidates))
 	for _, c := range candidates {
-		if candidatePruneScore(c) > threshold {
+		if c == nil || c.Memory == nil || c.Verbatim == nil || c.Score <= 0 {
+			continue
+		}
+		if includeLowConfidence || c.ExtractionConfidence >= threshold {
 			pruned = append(pruned, c)
 		}
 	}
-
-	if len(pruned) == 0 && len(candidates) > 0 && uc.maxCandidates > 0 {
-		// If all composite scores are below the adaptive threshold, preserve a
-		// deterministic, bounded fallback using the same score scale.
-		fallback := make([]*entities.Candidate, 0, len(candidates))
-		for _, candidate := range candidates {
-			if candidate != nil {
-				fallback = append(fallback, candidate)
-			}
-		}
-		sort.Slice(fallback, func(i, j int) bool {
-			left, right := candidatePruneScore(fallback[i]), candidatePruneScore(fallback[j])
-			if left == right {
-				return fallback[i].ID().String() < fallback[j].ID().String()
-			}
-			return left > right
-		})
-		if len(fallback) > uc.maxCandidates {
-			fallback = fallback[:uc.maxCandidates]
-		}
-		pruned = fallback
-	}
-
 	return pruned
-}
-
-// candidatePruneScore returns the composite score used by adaptive pruning.
-func candidatePruneScore(candidate *entities.Candidate) float64 {
-	if candidate == nil {
-		return 0
-	}
-	return candidate.Score
 }
 
 func (uc *RecallMemory) applyReranker(ctx context.Context, query string, candidates []*entities.Candidate) []*entities.Candidate {
@@ -1050,7 +1048,7 @@ func (uc *RecallMemory) selectGreedy(ctx context.Context, candidates []*entities
 	legacyRelationReader, hasLegacyReader := uc.causalGraph.(ports.CausalRelationReader)
 
 	var tokensUsed int
-	for len(remaining) > 0 && budget-tokensUsed >= 50 {
+	for len(remaining) > 0 && budget-tokensUsed > 0 {
 		// Recompute every remaining candidate against the complete current
 		// selection before choosing the next marginal result.
 		for _, candidate := range remaining {
@@ -1114,25 +1112,32 @@ func (uc *RecallMemory) selectGreedy(ctx context.Context, candidates []*entities
 			candidate.Score = clampRecallScore(baseScore * (1.0 - candidate.MaxOverlap) * candidate.CausalPenalty * candidate.SessionBoost * diversityBoost)
 		}
 
-		sort.Slice(remaining, func(i, j int) bool {
-			if remaining[i].Score == remaining[j].Score {
-				return remaining[i].ID().String() < remaining[j].ID().String()
-			}
-			return remaining[i].Score > remaining[j].Score
-		})
-		candidate := remaining[0]
-		remaining = remaining[1:]
-		if selectedIDs[candidate.ID()] {
-			continue
-		}
-
 		remainingBudget := budget - tokensUsed
-		mode, rendered, tokenCost, fits := uc.fitRenderedMode(candidate, uc.determineRenderMode(remainingBudget), remainingBudget)
-		if !fits {
-			// This item is removed; the next iteration recomputes the best score
-			// among everything that can still fit.
-			continue
+		bestIndex := -1
+		var mode valueobjects.RenderMode
+		var rendered string
+		var tokenCost int
+		bestGainPerCost := -1.0
+		for i, candidate := range remaining {
+			if selectedIDs[candidate.ID()] {
+				continue
+			}
+			candidateMode, candidateRendered, candidateCost, fits := uc.fitRenderedMode(candidate, valueobjects.ModeVerbatim, remainingBudget)
+			if !fits || candidateCost <= 0 {
+				continue
+			}
+			gainPerCost := candidate.Score / float64(candidateCost)
+			if gainPerCost > bestGainPerCost || (gainPerCost == bestGainPerCost && (bestIndex < 0 || candidate.ID().String() < remaining[bestIndex].ID().String())) {
+				bestIndex = i
+				bestGainPerCost = gainPerCost
+				mode, rendered, tokenCost = candidateMode, candidateRendered, candidateCost
+			}
 		}
+		if bestIndex < 0 {
+			break
+		}
+		candidate := remaining[bestIndex]
+		remaining = append(remaining[:bestIndex], remaining[bestIndex+1:]...)
 
 		selected = append(selected, valueobjects.NewSelectedMemory(candidate.ID(), candidate.Verbatim.ID, mode, tokenCost, rendered, candidate.Score).WithSources(candidate.RetrievalSources))
 		selectedEmbeddings = append(selectedEmbeddings, candidate.Embedding)
@@ -1155,19 +1160,8 @@ func unorderedCandidatePair(first, second uuid.UUID) string {
 	return left + ":" + right
 }
 
-func (uc *RecallMemory) determineRenderMode(remainingBudget int) valueobjects.RenderMode {
-	switch {
-	case remainingBudget < 100:
-		return valueobjects.ModeHeader
-	case remainingBudget < 1000:
-		return valueobjects.ModeFingerprint
-	default:
-		return valueobjects.ModeVerbatim
-	}
-}
-
 func (uc *RecallMemory) calculateTokenCost(c *entities.Candidate, mode valueobjects.RenderMode) int {
-	return countRenderedTokens(uc.render(c, mode))
+	return EstimateBudgetCost(uc.render(c, mode))
 }
 
 // fitRenderedMode starts at the preferred representation and tries each shorter
@@ -1197,17 +1191,13 @@ func (uc *RecallMemory) fitRenderedMode(c *entities.Candidate, preferred valueob
 
 	for _, mode := range modes {
 		rendered := uc.render(c, mode)
-		cost := countRenderedTokens(rendered)
+		cost := EstimateBudgetCost(rendered)
 		if rendered != "" && cost <= budget {
 			return mode, rendered, cost, true
 		}
 	}
 	return 0, "", 0, false
 }
-
-// countRenderedTokens counts the whitespace-delimited units in the exact memory
-// body that is returned. API/JSON and caller-added framing are outside the budget.
-func countRenderedTokens(rendered string) int { return len(strings.Fields(rendered)) }
 
 func (uc *RecallMemory) render(c *entities.Candidate, mode valueobjects.RenderMode) string {
 	switch mode {

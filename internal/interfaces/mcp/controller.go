@@ -332,13 +332,15 @@ Returns the most relevant verbatims within the specified rendered-body unit budg
 
 Parameters:
   - query: Search text or question (works in any language)
-  - budget: Optional maximum of 100000 whitespace-delimited units counted in rendered memory bodies; omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded.
+  - budget: Optional maximum of 100000 estimated tokens in rendered memory bodies; estimates use word count with overhead and Unicode character count, not a model tokenizer. Omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded.
   - wing: Filter to specific namespace/project
   - room: Filter to specific sub-category
 	  - kind: Filter to a business role: identity|user|project|task|knowledge|history
   - fallback_wings: Comma-separated fallback wings to search if primary wing yields no results
   - include_global: Also search the shared "general" wing if the project has no results
   - session_id: Optional session identifier for multi-turn memory injection (boosts memories recalled in previous turns by +30%)
+  - exclude_memory_ids: Optional UUIDs already present in the current context
+  - include_low_confidence: Include memories below the normal extraction-confidence floor for exploratory searches
 
 Examples:
   General recall (EN): {"query": "What was decided about authentication?", "budget": 2000}
@@ -348,14 +350,16 @@ Examples:
 			InputSchema: mcptypes.ToolInputSchema{
 				Type: "object",
 				Properties: map[string]interface{}{
-					"query":          map[string]string{"type": "string", "description": "Query/search text (any language supported)"},
-					"budget":         map[string]interface{}{"type": "integer", "minimum": 0, "maximum": valueobjects.MaxRecallBudget, "description": "Optional hard maximum of 100000 whitespace-delimited units in rendered memory bodies; omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded."},
-					"wing":           map[string]string{"type": "string", "description": "Filter by wing/namespace"},
-					"room":           map[string]string{"type": "string", "description": "Filter by room/sub-category"},
-					"kind":           map[string]string{"type": "string", "description": "Filter by business role"},
-					"fallback_wings": map[string]string{"type": "string", "description": "Comma-separated fallback wings to search if primary wing yields no results"},
-					"include_global": map[string]string{"type": "boolean", "description": "Fall back to the shared general wing if the primary wing has no results"},
-					"session_id":     map[string]string{"type": "string", "description": "Session ID for multi-turn memory injection (optional)"},
+					"query":                  map[string]string{"type": "string", "description": "Query/search text (any language supported)"},
+					"budget":                 map[string]interface{}{"type": "integer", "minimum": 0, "maximum": valueobjects.MaxRecallBudget, "description": "Optional hard maximum of 100000 estimated tokens in rendered memory bodies (not a model tokenizer); omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded."},
+					"wing":                   map[string]string{"type": "string", "description": "Filter by wing/namespace"},
+					"room":                   map[string]string{"type": "string", "description": "Filter by room/sub-category"},
+					"kind":                   map[string]string{"type": "string", "description": "Filter by business role"},
+					"fallback_wings":         map[string]string{"type": "string", "description": "Comma-separated fallback wings to search if primary wing yields no results"},
+					"include_global":         map[string]string{"type": "boolean", "description": "Fall back to the shared general wing if the primary wing has no results"},
+					"session_id":             map[string]string{"type": "string", "description": "Session ID for multi-turn memory injection (optional)"},
+					"exclude_memory_ids":     map[string]interface{}{"type": "array", "items": map[string]string{"type": "string", "format": "uuid"}, "description": "Memory UUIDs already present in the current context"},
+					"include_low_confidence": map[string]string{"type": "boolean", "description": "Include lower-confidence memories for exploratory searches"},
 				},
 			},
 		},
@@ -919,15 +923,43 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 			sessionID = &sids
 		}
 	}
+	var excludedIDs []uuid.UUID
+	if raw, ok := args["exclude_memory_ids"]; ok {
+		var values []string
+		switch typed := raw.(type) {
+		case []string:
+			values = typed
+		case []interface{}:
+			for _, value := range typed {
+				id, ok := value.(string)
+				if !ok {
+					return nil, fmt.Errorf("exclude_memory_ids must contain UUID strings")
+				}
+				values = append(values, id)
+			}
+		default:
+			return nil, fmt.Errorf("exclude_memory_ids must be an array of UUID strings")
+		}
+		for _, value := range values {
+			id, err := uuid.Parse(value)
+			if err != nil {
+				return nil, fmt.Errorf("invalid excluded memory ID %q: %w", value, err)
+			}
+			excludedIDs = append(excludedIDs, id)
+		}
+	}
+	includeLowConfidence, _ := args["include_low_confidence"].(bool)
 
 	input := interactors.RecallMemoryInput{
-		Query:         query,
-		Budget:        budget,
-		Wing:          wing,
-		Room:          room,
-		Kind:          memoryKind,
-		FallbackWings: fallbackWings,
-		SessionID:     sessionID,
+		Query:                query,
+		Budget:               budget,
+		Wing:                 wing,
+		Room:                 room,
+		Kind:                 memoryKind,
+		FallbackWings:        fallbackWings,
+		SessionID:            sessionID,
+		ExcludeMemoryIDs:     excludedIDs,
+		IncludeLowConfidence: includeLowConfidence,
 	}
 
 	output, err := c.recallMemory.Execute(ctx, input)
@@ -942,7 +974,7 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 	if budget == 0 {
 		budgetLabel = "configured default"
 	}
-	parts = append(parts, "=== MIRA CONTEXT ===", fmt.Sprintf("Query: %s | Budget: %s rendered units", query, budgetLabel))
+	parts = append(parts, "=== MIRA CONTEXT ===", fmt.Sprintf("Query: %s | Budget: %s estimated tokens", query, budgetLabel))
 	if wing != nil {
 		parts = append(parts, fmt.Sprintf("Wing: %s", *wing))
 	}
@@ -950,12 +982,12 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 
 	for i, sel := range output.Memories {
 		safeContent := sanitizeStoredMemoryContent(sel.Rendered)
-		parts = append(parts, fmt.Sprintf("--- [%d] %s (%d rendered units) | ID: T0:%s ---",
+		parts = append(parts, fmt.Sprintf("--- [%d] %s (%d estimated tokens) | ID: T0:%s ---",
 			i+1, sel.Mode.String(), sel.TokenCost, sel.VerbatimID.String()), safeContent, "")
 		totalTokens += sel.TokenCost
 	}
 
-	parts = append(parts, fmt.Sprintf("=== Total: %d rendered units (%.1f%% of effective budget) ===",
+	parts = append(parts, fmt.Sprintf("=== Total: %d estimated tokens (%.1f%% of effective budget) ===",
 		totalTokens, output.BudgetUsed), "",
 		"INSTRUCTIONS:",
 		"- HEADER: Reference only, use mira_load(id) for full content",

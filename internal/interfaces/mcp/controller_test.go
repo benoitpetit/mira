@@ -322,6 +322,9 @@ func TestHandleRecallSuccess(t *testing.T) {
 	if !strings.Contains(textContent.Text, "FINGERPRINT") {
 		t.Errorf("Expected result to contain mode FINGERPRINT, got: %s", textContent.Text)
 	}
+	if !strings.Contains(textContent.Text, "estimated tokens") {
+		t.Errorf("Expected the output to name its approximate budget unit, got: %s", textContent.Text)
+	}
 }
 
 func TestHandleRecall_SanitizesInstructionLikeMemory(t *testing.T) {
@@ -1874,8 +1877,11 @@ func TestToolDefinitionsDeclareRecallBudgetAsInteger(t *testing.T) {
 			continue
 		}
 		budget, ok := tool.InputSchema.Properties["budget"].(map[string]interface{})
-		if !ok || budget["type"] != "integer" || budget["minimum"] != 0 || budget["maximum"] != valueobjects.MaxRecallBudget {
+		if !ok || budget["type"] != "integer" || budget["minimum"] != 0 || budget["maximum"] != valueobjects.MaxRecallBudget || !strings.Contains(budget["description"].(string), "estimated tokens") {
 			t.Fatalf("recall budget schema = %#v, want integer", tool.InputSchema.Properties["budget"])
+		}
+		if tool.InputSchema.Properties["include_low_confidence"] == nil || tool.InputSchema.Properties["exclude_memory_ids"] == nil {
+			t.Fatal("recall schema is missing confidence or exclusion controls")
 		}
 		return
 	}
@@ -1920,6 +1926,33 @@ func TestHandleRecall_IncludeGlobalAddsGeneralFallback(t *testing.T) {
 	}
 	if len(received.FallbackWings) != 1 || received.FallbackWings[0] != "general" {
 		t.Errorf("fallback wings = %v, want [general]", received.FallbackWings)
+	}
+}
+
+func TestHandleRecallPassesExclusionsAndLowConfidenceOptIn(t *testing.T) {
+	excludedID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
+	var received interactors.RecallMemoryInput
+	controller := newTestController(func(c *Controller) {
+		c.recallMemory = &mockRecallMemory{
+			executeFunc: func(_ context.Context, input interactors.RecallMemoryInput) (*interactors.RecallMemoryOutput, error) {
+				received = input
+				return &interactors.RecallMemoryOutput{}, nil
+			},
+		}
+	})
+	_, err := controller.handleRecall(context.Background(), map[string]interface{}{
+		"query":                  "already injected context",
+		"exclude_memory_ids":     []interface{}{excludedID.String()},
+		"include_low_confidence": true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(received.ExcludeMemoryIDs) != 1 || received.ExcludeMemoryIDs[0] != excludedID {
+		t.Fatalf("excluded IDs = %v, want %s", received.ExcludeMemoryIDs, excludedID)
+	}
+	if !received.IncludeLowConfidence {
+		t.Fatal("low-confidence opt-in was not passed to recall")
 	}
 }
 

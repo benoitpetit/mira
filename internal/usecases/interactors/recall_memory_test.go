@@ -97,9 +97,10 @@ func (m *mockRecallBatchGraph) GetRelationsBetween(_ context.Context, _ []uuid.U
 }
 
 type mockRecallVectorStore struct {
-	candidates []*entities.Candidate
-	searchFunc func(ctx context.Context, vector []float32, limit int, wing, room *string) ([]*entities.Candidate, error)
-	lexicalErr error
+	candidates        []*entities.Candidate
+	lexicalCandidates []*entities.Candidate
+	searchFunc        func(ctx context.Context, vector []float32, limit int, wing, room *string) ([]*entities.Candidate, error)
+	lexicalErr        error
 }
 
 func TestCausalRelationFactorUsesConfiguredAlpha(t *testing.T) {
@@ -114,13 +115,15 @@ func TestCausalRelationFactorUsesConfiguredAlpha(t *testing.T) {
 	}
 }
 
-func TestPruneFallbackBreaksScoreTiesByID(t *testing.T) {
-	uc := &RecallMemory{maxCandidates: 5}
-	highID := &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse("22222222-2222-2222-2222-222222222222")}, Relevance: 0.5}
-	lowID := &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse("11111111-1111-1111-1111-111111111111")}, Relevance: 0.5}
-	got := uc.pruneCandidatesWithThreshold([]*entities.Candidate{highID, lowID}, 0.9)
-	if len(got) != 2 || got[0] != lowID || got[1] != highID {
-		t.Fatal("fallback candidates with equal scores should sort by ID")
+func TestPruneCandidatesReturnsEmptyBelowConfidenceFloor(t *testing.T) {
+	uc := &RecallMemory{thresholdFloor: 0.15, thresholdCeiling: 1, thresholdMethod: "mean_stddev"}
+	candidate := createTestCandidateWithScore("low-confidence", time.Now(), 0.9, 20)
+	candidate.ExtractionConfidence = 0.1
+	if got := uc.pruneCandidates([]*entities.Candidate{candidate}); len(got) != 0 {
+		t.Fatalf("low confidence candidate was retained: %+v", got)
+	}
+	if got := uc.pruneCandidatesWithOptions([]*entities.Candidate{candidate}, true); len(got) != 1 {
+		t.Fatalf("explicit low-confidence exploration returned %d candidates, want one", len(got))
 	}
 }
 
@@ -132,14 +135,16 @@ func TestPruneCandidatesDoesNotUseRelevanceForZeroScore(t *testing.T) {
 		Score:     0,
 	}
 	compositeScoreAboveThreshold := &entities.Candidate{
-		Memory:    &entities.Fingerprint{ID: uuid.MustParse("22222222-2222-2222-2222-222222222222")},
-		Relevance: .2,
-		Score:     .8,
+		Memory:               &entities.Fingerprint{ID: uuid.MustParse("22222222-2222-2222-2222-222222222222")},
+		Verbatim:             &entities.Verbatim{ID: uuid.MustParse("22222222-2222-2222-2222-222222222222")},
+		Relevance:            .2,
+		Score:                .8,
+		ExtractionConfidence: 1,
 	}
 
-	got := uc.pruneCandidatesWithThreshold([]*entities.Candidate{highRelevanceZeroScore, compositeScoreAboveThreshold}, .5)
+	got := uc.pruneCandidates([]*entities.Candidate{highRelevanceZeroScore, compositeScoreAboveThreshold})
 	if len(got) != 1 || got[0] != compositeScoreAboveThreshold {
-		t.Fatalf("adaptive score gate must use composite score only, got %+v", got)
+		t.Fatalf("zero-score result should be excluded, got %+v", got)
 	}
 }
 
@@ -199,8 +204,8 @@ func TestSelectGreedyBudgetsRenderedMemoryText(t *testing.T) {
 	if selected[0].Rendered != candidate.Verbatim.Content {
 		t.Fatalf("rendered = %q, want verbatim body", selected[0].Rendered)
 	}
-	if selected[0].TokenCost != 7 {
-		t.Fatalf("token cost = %d, want 7 whitespace-delimited units in rendered body", selected[0].TokenCost)
+	if selected[0].TokenCost != EstimateBudgetCost(selected[0].Rendered) {
+		t.Fatalf("token cost = %d, want estimated cost %d", selected[0].TokenCost, EstimateBudgetCost(selected[0].Rendered))
 	}
 	if len(selected[0].Sources) != 2 || selected[0].Sources[0] != "dense" || selected[0].Sources[1] != "lexical" {
 		t.Fatalf("selected sources = %v, want [dense lexical]", selected[0].Sources)
@@ -257,8 +262,8 @@ func TestSelectGreedyDowngradesOversizedCompressedRendering(t *testing.T) {
 			if !strings.HasPrefix(selected[0].Rendered, tt.wantText) {
 				t.Fatalf("rendered payload starts %q, want %q", selected[0].Rendered[:min(40, len(selected[0].Rendered))], tt.wantText)
 			}
-			if selected[0].TokenCost != countRenderedTokens(selected[0].Rendered) || selected[0].TokenCost > 1500 {
-				t.Fatalf("selected cost=%d for rendered count=%d under budget 1500", selected[0].TokenCost, countRenderedTokens(selected[0].Rendered))
+			if selected[0].TokenCost != EstimateBudgetCost(selected[0].Rendered) || selected[0].TokenCost > 1500 {
+				t.Fatalf("selected cost=%d for estimated cost=%d under budget 1500", selected[0].TokenCost, EstimateBudgetCost(selected[0].Rendered))
 			}
 		})
 	}
@@ -280,8 +285,8 @@ func TestFitRenderedModeCanStartAtCompressed(t *testing.T) {
 	if mode != valueobjects.ModeFingerprint {
 		t.Fatalf("mode = %v, want fingerprint after compressed payload exceeds budget", mode)
 	}
-	if rendered == *candidate.Verbatim.Summary || cost != countRenderedTokens(rendered) || cost > 1500 {
-		t.Fatalf("rendered mode cost = %d, text cost = %d, budget = 1500", cost, countRenderedTokens(rendered))
+	if rendered == *candidate.Verbatim.Summary || cost != EstimateBudgetCost(rendered) || cost > 1500 {
+		t.Fatalf("rendered mode cost = %d, estimated text cost = %d, budget = 1500", cost, EstimateBudgetCost(rendered))
 	}
 }
 
@@ -324,7 +329,7 @@ func (m *mockRecallVectorStore) SearchLexical(ctx context.Context, query string,
 	if m.lexicalErr != nil {
 		return nil, m.lexicalErr
 	}
-	return nil, nil
+	return m.lexicalCandidates, nil
 }
 
 func (m *mockRecallVectorStore) AddCandidate(ctx context.Context, candidate *entities.Candidate) error {
@@ -1128,9 +1133,9 @@ func TestPruneCandidates(t *testing.T) {
 
 	pruned := interactor.pruneCandidates(candidates)
 
-	// Should keep candidates above threshold (0.8 and 0.6)
-	if len(pruned) != 2 {
-		t.Errorf("Expected 2 pruned candidates, got %d", len(pruned))
+	// Relevance remains a ranking factor; eligibility uses extraction confidence.
+	if len(pruned) != 3 {
+		t.Errorf("Expected all three confident candidates, got %d", len(pruned))
 	}
 }
 
@@ -1150,7 +1155,7 @@ func TestExecute_ExtremeBudgets(t *testing.T) {
 	}{
 		{"budget zero uses default", 0, false},
 		{"budget one too small", 1, true},
-		{"budget below minimum loop", 40, true},
+		{"budget fits a compact reference", 40, false},
 	}
 
 	for _, tt := range tests {
@@ -1189,11 +1194,11 @@ func TestExecuteRecallBudgetRangeAndNormalization(t *testing.T) {
 		wantMax    int
 		wantMemory bool
 	}{
-		{name: "configured default for zero", query: "one two three four five", budget: 0, wantUsed: 2, wantMax: 100, wantMemory: true},
-		{name: "short query reduction", query: "short query", budget: 100, wantUsed: 2.5, wantMax: 100, wantMemory: true},
-		{name: "long query cannot increase request", query: strings.Repeat("word ", 51), budget: 100, wantUsed: 2, wantMax: 100, wantMemory: true},
+		{name: "configured default for zero", query: "one two three four five", budget: 0, wantUsed: 14, wantMax: 100, wantMemory: true},
+		{name: "short query reduction", query: "short query", budget: 100, wantUsed: 17.5, wantMax: 100, wantMemory: true},
+		{name: "long query cannot increase request", query: strings.Repeat("word ", 51), budget: 100, wantUsed: 14, wantMax: 100, wantMemory: true},
 		{name: "minimum floor cannot raise request", query: "short query", budget: 1, wantUsed: 0, wantMax: 1, wantMemory: false},
-		{name: "maximum is accepted", query: "one two three four five", budget: 100000, wantUsed: .002, wantMax: 100000, wantMemory: true},
+		{name: "maximum is accepted", query: "one two three four five", budget: 100000, wantUsed: .014, wantMax: 100000, wantMemory: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1202,7 +1207,10 @@ func TestExecuteRecallBudgetRangeAndNormalization(t *testing.T) {
 				t.Fatalf("Execute failed: %v", err)
 			}
 			if out.TotalTokens > tt.wantMax {
-				t.Fatalf("rendered token units %d exceed hard maximum %d", out.TotalTokens, tt.wantMax)
+				t.Fatalf("estimated token cost %d exceeds hard maximum %d", out.TotalTokens, tt.wantMax)
+			}
+			if out.BudgetUnit != "estimated_tokens" {
+				t.Fatalf("budget unit = %q, want estimated_tokens", out.BudgetUnit)
 			}
 			if len(out.Memories) > 0 != tt.wantMemory {
 				t.Fatalf("selected %d memories, want memory selected=%v", len(out.Memories), tt.wantMemory)
@@ -1231,8 +1239,8 @@ func TestCalculateTokenCost(t *testing.T) {
 		mode     valueobjects.RenderMode
 		expected int
 	}{
-		{valueobjects.ModeHeader, 2},
-		{valueobjects.ModeFingerprint, 2},
+		{valueobjects.ModeHeader, EstimateBudgetCost("Header: " + c.ID().String())},
+		{valueobjects.ModeFingerprint, EstimateBudgetCost("Fingerprint: " + c.ID().String())},
 		{valueobjects.ModeVerbatim, 0},
 	}
 
@@ -1281,24 +1289,17 @@ func TestEmbeddingCache(t *testing.T) {
 	}
 }
 
-// TestDetermineRenderMode tests render mode determination
-func TestDetermineRenderMode(t *testing.T) {
+func TestFitRenderedModeUsesAvailableBudget(t *testing.T) {
 	interactor := createTestInteractor(nil)
-
-	tests := []struct {
-		budget   int
-		expected valueobjects.RenderMode
-	}{
-		{50, valueobjects.ModeHeader},
-		{500, valueobjects.ModeFingerprint},
-		{2000, valueobjects.ModeVerbatim},
+	candidate := createTestCandidateWithScore("mode-by-fit", time.Now(), .9, 500)
+	candidate.Verbatim.Content = strings.TrimSpace(strings.Repeat("full memory evidence ", 100))
+	mode, _, cost, fits := interactor.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 50)
+	if !fits || mode != valueobjects.ModeFingerprint || cost > 50 {
+		t.Fatalf("mode under 50 estimated tokens = %v, cost %d, fits %v; want fitting fingerprint", mode, cost, fits)
 	}
-
-	for _, tt := range tests {
-		result := interactor.determineRenderMode(tt.budget)
-		if result != tt.expected {
-			t.Errorf("determineRenderMode(%d) = %v, want %v", tt.budget, result, tt.expected)
-		}
+	mode, _, cost, fits = interactor.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 2000)
+	if !fits || mode != valueobjects.ModeVerbatim || cost > 2000 {
+		t.Fatalf("mode under 2000 estimated tokens = %v, cost %d, fits %v; want verbatim", mode, cost, fits)
 	}
 }
 
@@ -1419,7 +1420,8 @@ func createTestCandidateWithData(id string, createdAt time.Time, factCount, toke
 			TokenCount: tokenCount,
 			CreatedAt:  createdAt,
 		},
-		Embedding: embedding,
+		Embedding:            embedding,
+		ExtractionConfidence: 1,
 	}
 }
 
@@ -1451,8 +1453,9 @@ func createTestCandidateWithScore(id string, createdAt time.Time, score float64,
 			TokenCount: tokens,
 			CreatedAt:  createdAt,
 		},
-		Embedding: embedding,
-		Score:     score,
+		Embedding:            embedding,
+		Score:                score,
+		ExtractionConfidence: 1,
 	}
 }
 
