@@ -18,6 +18,7 @@ import (
 	"github.com/benoitpetit/mira/internal/agentinstall"
 	"github.com/benoitpetit/mira/internal/app"
 	"github.com/benoitpetit/mira/internal/config"
+	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
@@ -1835,6 +1836,7 @@ Examples:
 				}
 
 				input := interactors.StoreMemoryInput{
+					Provenance: &entities.MemoryProvenance{Source: "import", Role: "unknown", Client: "cli", SessionID: "unknown"},
 					Content:    rec.Content,
 					Wing:       w,
 					Room:       rec.Room,

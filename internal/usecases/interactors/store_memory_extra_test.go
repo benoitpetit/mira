@@ -3,6 +3,7 @@ package interactors
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"strings"
 	"testing"
@@ -425,16 +426,52 @@ func TestStoreMemory_GetRecentFpsError_NonFatal(t *testing.T) {
 	}
 }
 
+type redactionTxDriver struct{}
+type redactionTxConn struct{}
+type redactionTx struct{}
+
+func (redactionTxDriver) Open(string) (driver.Conn, error)  { return redactionTxConn{}, nil }
+func (redactionTxConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not used") }
+func (redactionTxConn) Close() error                        { return nil }
+func (redactionTxConn) Begin() (driver.Tx, error)           { return redactionTx{}, nil }
+func (redactionTx) Commit() error                           { return nil }
+func (redactionTx) Rollback() error                         { return nil }
+
+type redactionStoreRepo struct {
+	*mockStoreRepository
+	db *sql.DB
+}
+
+func (r *redactionStoreRepo) Begin() (*sql.Tx, error) { return r.db.Begin() }
+
+func init() { sql.Register("redaction-test", redactionTxDriver{}) }
+
 func TestStoreMemoryRedactsSecretsAcrossEntryPoints(t *testing.T) {
-	repo := newMockStoreRepository()
-	uc := NewStoreMemory(repo, &mockStoreExtractor{}, nil, &mockStoreVectorStore{}, nil, nil)
-	_, err := uc.Execute(context.Background(), StoreMemoryInput{Content: "password=hunter2 is private", Wing: "w"})
+	db, err := sql.Open("redaction-test", "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := &redactionStoreRepo{mockStoreRepository: newMockStoreRepository(), db: db}
+	extractor := &redactionExtractor{mockStoreExtractor: &mockStoreExtractor{}}
+	vectors := &mockStoreVectorStore{}
+	uc := NewStoreMemory(repo, extractor, nil, vectors, nil, nil)
+	_, err = uc.Execute(context.Background(), StoreMemoryInput{Content: "password=hunter2 is private", Wing: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(extractor.seen, "hunter2") || !strings.Contains(extractor.seen, "[REDACTED_PASSWORD]") {
+		t.Fatalf("secret reached extraction and embedding pipeline: %q", extractor.seen)
+	}
+	if len(repo.verbatims) != 1 || len(vectors.candidates) != 1 {
+		t.Fatalf("missing persisted memory or candidate")
 	}
 	for _, v := range repo.verbatims {
 		if strings.Contains(v.Content, "hunter2") {
 			t.Fatal("secret persisted")
 		}
+	}
+	if strings.Contains(vectors.candidates[0].Verbatim.Content, "hunter2") {
+		t.Fatal("secret indexed")
 	}
 }

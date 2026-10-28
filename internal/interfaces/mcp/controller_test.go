@@ -1999,3 +1999,24 @@ func TestHandleCompressDryRunLabelsEstimatedCounts(t *testing.T) {
 		t.Errorf("dry-run output must label counts as estimates and clarify persistence: %q", content.Text)
 	}
 }
+
+type mcpBoundaryExtractor struct{ content string }
+
+func (e *mcpBoundaryExtractor) ExtractPipeline(_ context.Context, v *entities.Verbatim, _ *valueobjects.MemoryType) (*entities.Fingerprint, *entities.Embedding, error) {
+	e.content = v.Content
+	return nil, nil, fmt.Errorf("stop after extraction input")
+}
+func (e *mcpBoundaryExtractor) ModelHash() string { return "test" }
+
+func TestMCPStoreUsesSharedRedactionBoundary(t *testing.T) {
+	extractor := &mcpBoundaryExtractor{}
+	uc := interactors.NewStoreMemory(nil, extractor, nil, nil, nil, nil)
+	c := newTestController(func(c *Controller) { c.storeMemory = uc })
+	_, err := c.handleStore(context.Background(), map[string]interface{}{"content": "password=hunter2 confidential", "wing": "test"})
+	if err == nil || !strings.Contains(err.Error(), "stop after extraction input") {
+		t.Fatalf("expected extractor to run, got %v", err)
+	}
+	if strings.Contains(extractor.content, "hunter2") || !strings.Contains(extractor.content, "[REDACTED_PASSWORD]") {
+		t.Fatalf("unsafe extractor input: %q", extractor.content)
+	}
+}

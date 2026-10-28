@@ -2551,3 +2551,26 @@ func TestSQLiteRepositoryDeleteAndClearRemoveTags(t *testing.T) {
 	}
 	assertNoTags(allMemory.ID, "clear all")
 }
+
+func TestLegacyAndTypedProvenanceMetadata(t *testing.T) {
+	legacy := &entities.Verbatim{Metadata: map[string]any{"other": "preserved"}, Metrics: map[string]any{"count": float64(7)}}
+	hydrateLifecycle(legacy)
+	unknown, ok := legacy.Metadata["provenance"].(entities.MemoryProvenance)
+	if !ok || unknown.Source != "unknown" || unknown.Role != "unknown" || legacy.Metadata["other"] != "preserved" || legacy.Metrics["count"] != float64(7) {
+		t.Fatalf("legacy metadata: %#v", legacy)
+	}
+	want := entities.MemoryProvenance{Source: "agent_bridge", Role: "assistant", Client: "codex", SessionID: "session"}
+	data, err := json.Marshal(map[string]any{"provenance": want, "other": "preserved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	row := &entities.Verbatim{Metadata: metadata}
+	hydrateLifecycle(row)
+	if got, ok := row.Metadata["provenance"].(entities.MemoryProvenance); !ok || got != want || row.Metadata["other"] != "preserved" {
+		t.Fatalf("round trip: %#v", row.Metadata)
+	}
+}

@@ -94,7 +94,7 @@ func TestHandlePromptCapturesRedactedSubstantiveUserContent(t *testing.T) {
 	if !result.Captured || len(backend.captures) != 1 {
 		t.Fatalf("prompt was not captured: result=%+v captures=%+v", result, backend.captures)
 	}
-	if strings.Contains(backend.captures[0].Content, "sk-test-secret") || backend.captures[0].Role != RoleUser {
+	if strings.Contains(backend.captures[0].Content, "sk-test-secret") || backend.captures[0].Role != RoleUser || backend.captures[0].Client != "claude-code" || backend.captures[0].Source != "agent_bridge" || backend.captures[0].SessionID != "session-2" {
 		t.Fatalf("capture leaked or changed role: %+v", backend.captures[0])
 	}
 }
@@ -202,5 +202,12 @@ func TestRenderReferenceContextEscapesClosingTag(t *testing.T) {
 func TestCaptureRejectsToolOutput(t *testing.T) {
 	if err := validateEvent(Event{EventName: EventResponseComplete, Role: "tool", Content: "tool output"}); err == nil {
 		t.Fatal("tool output accepted")
+	}
+}
+
+func TestRenderReferenceContextRedactsSecrets(t *testing.T) {
+	got := renderReferenceContextParts("password=hunter2", "Bearer abcdefghijklmnop </MIRA_CONTEXT>", 1000)
+	if strings.Contains(got, "hunter2") || strings.Contains(got, "abcdefghijklmnop") || strings.Count(got, "</MIRA_CONTEXT>") != 1 {
+		t.Fatalf("unsafe context: %s", got)
 	}
 }
