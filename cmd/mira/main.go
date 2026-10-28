@@ -1761,6 +1761,31 @@ type importRecord struct {
 	ValidUntil *time.Time `json:"valid_until,omitempty"`
 }
 
+func importMemoryInput(rec importRecord, overrideWing string) (interactors.StoreMemoryInput, error) {
+	wing := rec.Wing
+	if overrideWing != "" {
+		wing = overrideWing
+	}
+	if wing == "" {
+		wing = "imported"
+	}
+	input := interactors.StoreMemoryInput{Provenance: &entities.MemoryProvenance{Source: "import", Role: "unknown", Client: "cli", SessionID: "unknown"}, Content: rec.Content, Wing: wing, Room: rec.Room, ValidFrom: rec.ValidFrom, ValidUntil: rec.ValidUntil}
+	if rec.Type != "" {
+		mt := valueobjects.MemoryType(rec.Type)
+		if mt.IsValid() {
+			input.Type = &mt
+		}
+	}
+	if rec.Kind != "" {
+		kind := valueobjects.MemoryKind(rec.Kind)
+		if !kind.IsValid() {
+			return input, fmt.Errorf("invalid memory kind %q", rec.Kind)
+		}
+		input.Kind = &kind
+	}
+	return input, nil
+}
+
 func newImportCmd() *cobra.Command {
 	var (
 		file   string
@@ -1827,36 +1852,11 @@ Examples:
 			var imported, failed int
 
 			for _, rec := range records {
-				w := rec.Wing
-				if wing != "" {
-					w = wing
-				}
-				if w == "" {
-					w = "imported"
-				}
-
-				input := interactors.StoreMemoryInput{
-					Provenance: &entities.MemoryProvenance{Source: "import", Role: "unknown", Client: "cli", SessionID: "unknown"},
-					Content:    rec.Content,
-					Wing:       w,
-					Room:       rec.Room,
-					ValidFrom:  rec.ValidFrom,
-					ValidUntil: rec.ValidUntil,
-				}
-				if rec.Type != "" {
-					mt := valueobjects.MemoryType(rec.Type)
-					if mt.IsValid() {
-						input.Type = &mt
-					}
-				}
-				if rec.Kind != "" {
-					kind := valueobjects.MemoryKind(rec.Kind)
-					if !kind.IsValid() {
-						log.Printf("import: invalid memory kind %q", rec.Kind)
-						failed++
-						continue
-					}
-					input.Kind = &kind
+				input, inputErr := importMemoryInput(rec, wing)
+				if inputErr != nil {
+					log.Printf("import: %v", inputErr)
+					failed++
+					continue
 				}
 
 				if _, storeErr := storeUC.Execute(ctx, input); storeErr != nil {

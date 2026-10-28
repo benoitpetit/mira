@@ -802,6 +802,7 @@ func (c *Controller) handleStore(ctx context.Context, args map[string]interface{
 	}
 
 	input := interactors.StoreMemoryInput{
+		Provenance: &entities.MemoryProvenance{Source: "mcp", Client: "mcp", Role: "unknown", SessionID: "unknown"},
 		Content:    content,
 		Wing:       wing,
 		Room:       room,

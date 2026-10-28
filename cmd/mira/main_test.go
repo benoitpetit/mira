@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/config"
+	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/testsupport"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -657,5 +660,29 @@ func TestParseMem0ImportRoundTrip(t *testing.T) {
 	}
 	if got.ValidFrom == nil || !got.ValidFrom.Equal(from) || got.ValidUntil == nil || !got.ValidUntil.Equal(until) {
 		t.Errorf("validity = %v..%v, want %v..%v", got.ValidFrom, got.ValidUntil, from, until)
+	}
+}
+
+func TestImportUsesSharedRedactionBoundary(t *testing.T) {
+	records, err := parseImportRecords([]byte(`[{"content":"{\"password\":\"hunter two\"}","wing":"w"}]`), "json")
+	if err != nil || len(records) != 1 {
+		t.Fatalf("parse import: %v", err)
+	}
+	input, err := importMemoryInput(records[0], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := testsupport.New()
+	t.Cleanup(fixture.Cleanup)
+	_, err = fixture.Store().Execute(context.Background(), input)
+	if err != nil || fixture.Memory == nil || fixture.Embedding == nil || fixture.Candidate == nil {
+		t.Fatalf("import store: %v", err)
+	}
+	if strings.Contains(fixture.Input, "hunter two") || strings.Contains(fixture.Memory.Content, "hunter two") || strings.Contains(fixture.Candidate.Verbatim.Content, "hunter two") {
+		t.Fatal("import secret leaked")
+	}
+	provenance, ok := fixture.Memory.Metadata["provenance"].(entities.MemoryProvenance)
+	if !ok || provenance.Source != "import" {
+		t.Fatalf("provenance: %#v", provenance)
 	}
 }

@@ -428,6 +428,7 @@ func TestUpdateMemoryRedactsSecretsAndPreservesProvenance(t *testing.T) {
 	seedUpdateMockRepo(repo, id, "old", "w")
 	provenance := entities.MemoryProvenance{Source: "bridge", Role: "assistant", Client: "client", SessionID: "session"}
 	repo.verbatims[id].Metadata = map[string]any{"provenance": provenance, "other": "kept"}
+	repo.verbatims[id].Metrics = map[string]any{"password": "hunter two"}
 	extractor := &redactionExtractor{mockStoreExtractor: &mockStoreExtractor{}}
 	uc := NewUpdateMemory(repo, extractor, &mockStoreVectorStore{})
 	out, err := uc.Execute(context.Background(), UpdateMemoryInput{ID: id, Content: "password=hunter2 is private"})
@@ -436,6 +437,9 @@ func TestUpdateMemoryRedactsSecretsAndPreservesProvenance(t *testing.T) {
 	}
 	if strings.Contains(extractor.seen, "hunter2") || strings.Contains(out.Verbatim.Content, "hunter2") || strings.Contains(repo.verbatims[id].Content, "hunter2") {
 		t.Fatal("secret reached extraction or storage")
+	}
+	if out.Verbatim.Metrics["password"] == "hunter two" {
+		t.Fatal("secret persisted in metrics")
 	}
 	if out.Verbatim.Metadata["provenance"] != provenance || out.Verbatim.Metadata["other"] != "kept" {
 		t.Fatalf("metadata lost: %#v", out.Verbatim.Metadata)

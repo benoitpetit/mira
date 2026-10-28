@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -473,5 +474,33 @@ func TestStoreMemoryRedactsSecretsAcrossEntryPoints(t *testing.T) {
 	}
 	if strings.Contains(vectors.candidates[0].Verbatim.Content, "hunter2") {
 		t.Fatal("secret indexed")
+	}
+}
+
+func TestStoreRedactsStructuredMetrics(t *testing.T) {
+	db, err := sql.Open("redaction-test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := &redactionStoreRepo{mockStoreRepository: newMockStoreRepository(), db: db}
+	extractor := &redactionExtractor{mockStoreExtractor: &mockStoreExtractor{}}
+	vectors := &mockStoreVectorStore{}
+	metrics := map[string]any{"password": "hunter two", "nested": map[string]any{"api_key": "secret value", "note": "Bearer abcdefghijklmnop"}, "count": 7}
+	_, err = NewStoreMemory(repo, extractor, nil, vectors, nil, nil).Execute(context.Background(), StoreMemoryInput{Content: `{"password": "hunter two", "api_key": "secret value"}`, Wing: "w", Metrics: metrics})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range repo.verbatims {
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "hunter two") || strings.Contains(string(data), "secret value") || strings.Contains(string(data), "abcdefghijklmnop") {
+			t.Fatalf("secret persisted: %s", data)
+		}
+	}
+	if strings.Contains(extractor.seen, "hunter two") || strings.Contains(extractor.seen, "secret value") {
+		t.Fatalf("secret reached extraction: %q", extractor.seen)
 	}
 }

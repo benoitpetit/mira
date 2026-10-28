@@ -53,3 +53,11 @@ func TestPrepareCaptureContentRedactsAndFilters(t *testing.T) {
 		t.Fatal("expected short content to be rejected")
 	}
 }
+
+func TestRedactSecretsQuotedFieldsCompatibility(t *testing.T) {
+	input := `{"password": "hunter two", "api_key": "secret value", "note": "safe"}`
+	got, changed := RedactSecrets(input)
+	if !changed || strings.Contains(got, "hunter two") || strings.Contains(got, "secret value") || !strings.Contains(got, "safe") {
+		t.Fatalf("quoted secrets leaked: %q", got)
+	}
+}

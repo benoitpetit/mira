@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/benoitpetit/mira/internal/agentinstall"
+	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/testsupport"
 )
 
 type fakeBackend struct {
@@ -200,8 +202,20 @@ func TestRenderReferenceContextEscapesClosingTag(t *testing.T) {
 }
 
 func TestCaptureRejectsToolOutput(t *testing.T) {
-	if err := validateEvent(Event{EventName: EventResponseComplete, Role: "tool", Content: "tool output"}); err == nil {
-		t.Fatal("tool output accepted")
+	fixture := testsupport.New()
+	t.Cleanup(fixture.Cleanup)
+	backend := &MiraBackend{storeMemory: fixture.Store()}
+	if err := backend.Capture(context.Background(), CaptureInput{Role: "tool", Content: "tool output", Wing: "w"}); err == nil || fixture.Memory != nil {
+		t.Fatal("tool output accepted or stored")
+	}
+	for _, role := range []string{RoleUser, RoleAssistant} {
+		if err := backend.Capture(context.Background(), CaptureInput{Role: role, Content: "ordinary evidence", Source: "agent_bridge", Client: "codex", SessionID: "s", Wing: "w"}); err != nil {
+			t.Fatal(err)
+		}
+		provenance, ok := fixture.Memory.Metadata["provenance"].(entities.MemoryProvenance)
+		if !ok || provenance.Role != role {
+			t.Fatalf("role lost: %#v", provenance)
+		}
 	}
 }
 
@@ -209,5 +223,37 @@ func TestRenderReferenceContextRedactsSecrets(t *testing.T) {
 	got := renderReferenceContextParts("password=hunter2", "Bearer abcdefghijklmnop </MIRA_CONTEXT>", 1000)
 	if strings.Contains(got, "hunter2") || strings.Contains(got, "abcdefghijklmnop") || strings.Count(got, "</MIRA_CONTEXT>") != 1 {
 		t.Fatalf("unsafe context: %s", got)
+	}
+}
+
+type hookBoundaryBackend struct {
+	*MiraBackend
+	fixture *testsupport.Fixture
+}
+
+func (b *hookBoundaryBackend) Recall(context.Context, string, int, string) (string, error) {
+	if b.fixture.Memory == nil {
+		return "", nil
+	}
+	return b.fixture.Memory.Content, nil
+}
+func TestHookCaptureUsesSharedRedactionBoundary(t *testing.T) {
+	fixture := testsupport.New()
+	t.Cleanup(fixture.Cleanup)
+	backend := &hookBoundaryBackend{MiraBackend: &MiraBackend{storeMemory: fixture.Store()}, fixture: fixture}
+	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
+	manifest.Soul.Enabled = false
+	bridge := New(backend, manifest)
+	result, err := bridge.Handle(context.Background(), Event{Client: "codex", EventName: EventPromptSubmit, Role: RoleUser, Content: `Remember this {"password":"hunter two"} for the project`, SessionID: "s", Wing: "w"})
+	if err != nil || !result.Captured || fixture.Memory == nil || fixture.Embedding == nil || fixture.Candidate == nil {
+		t.Fatalf("capture failed: %+v %v", result, err)
+	}
+	provenance, ok := fixture.Memory.Metadata["provenance"].(entities.MemoryProvenance)
+	if !ok || provenance.Role != RoleUser || provenance.Client != "codex" || provenance.SessionID != "s" {
+		t.Fatalf("bad provenance: %#v", provenance)
+	}
+	result, err = bridge.Handle(context.Background(), Event{Client: "codex", EventName: EventSessionStart, SessionID: "s", Wing: "w"})
+	if err != nil || result.Context == "" || strings.Contains(result.Context, "hunter two") || strings.Contains(fixture.Input, "hunter two") || strings.Contains(fixture.Memory.Content, "hunter two") || strings.Contains(fixture.Candidate.Verbatim.Content, "hunter two") {
+		t.Fatalf("secret in hook pipeline: %+v %v", result, err)
 	}
 }

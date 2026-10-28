@@ -85,6 +85,10 @@ func (uc *UpdateMemory) Execute(ctx context.Context, input UpdateMemoryInput) (*
 	// Work on a copy so an extractor or transaction failure cannot mutate a
 	// repository/mock object before the replacement is committed.
 	updated := *verbatim
+	updated.Metrics, err = security.RedactMetrics(verbatim.Metrics)
+	if err != nil {
+		return nil, fmt.Errorf("invalid metrics: %w", err)
+	}
 	updated.Content = input.Content
 	verbatim = &updated
 

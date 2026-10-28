@@ -187,6 +187,12 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		return nil, fmt.Errorf("validation failed: %w", err)
 	}
 
+	var err error
+	input.Metrics, err = security.RedactMetrics(input.Metrics)
+	if err != nil {
+		return nil, fmt.Errorf("invalid metrics: %w", err)
+	}
+
 	// 0. Exact deduplication — if an identical verbatim already exists, return it
 	if exactStore, ok := uc.vectorStore.(interface {
 		SearchExact(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error)

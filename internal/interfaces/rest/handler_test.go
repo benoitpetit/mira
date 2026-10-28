@@ -15,6 +15,7 @@ import (
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/benoitpetit/mira/internal/interfaces/rest"
+	"github.com/benoitpetit/mira/internal/testsupport"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
 )
@@ -1389,5 +1390,24 @@ func TestHandleStoreUsesConfiguredContentLimit(t *testing.T) {
 				t.Fatalf("status = %d, want %d: %s", recorder.Code, tc.status, recorder.Body)
 			}
 		})
+	}
+}
+
+func TestIngestUsesSharedRedactionBoundary(t *testing.T) {
+	fixture := testsupport.New()
+	t.Cleanup(fixture.Cleanup)
+	h := rest.NewHandler(fixture.Store(), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	body := `{"wing":"test", "min_chars":0, "messages":[{"role":"user","content":"{\"password\": \"hunter two\"}"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/memories/ingest", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	mux.ServeHTTP(response, req)
+	if response.Code != http.StatusCreated || fixture.Memory == nil || fixture.Embedding == nil || fixture.Candidate == nil {
+		t.Fatalf("ingest failed: %d %s", response.Code, response.Body.String())
+	}
+	data, _ := json.Marshal([]any{fixture.Input, fixture.Memory, fixture.Candidate.Verbatim, response.Body.String()})
+	if strings.Contains(string(data), "hunter two") {
+		t.Fatalf("secret leaked: %s", data)
 	}
 }

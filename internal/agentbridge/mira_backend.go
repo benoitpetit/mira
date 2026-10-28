@@ -15,10 +15,15 @@ import (
 // deliberately uses the same recall and store paths as MCP and REST clients.
 type MiraBackend struct {
 	application *app.Application
+	storeMemory *interactors.StoreMemory
 }
 
 func NewMiraBackend(application *app.Application) *MiraBackend {
-	return &MiraBackend{application: application}
+	backend := &MiraBackend{application: application}
+	if application != nil {
+		backend.storeMemory = application.StoreMemoryUC()
+	}
+	return backend
 }
 
 func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing string) (string, error) {
@@ -47,7 +52,7 @@ func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 	if room != "" {
 		roomRef = &room
 	}
-	_, err := b.application.StoreMemoryUC().Execute(ctx, interactors.StoreMemoryInput{
+	_, err := b.storeMemory.Execute(ctx, interactors.StoreMemoryInput{
 		Content:    input.Content,
 		Provenance: &entities.MemoryProvenance{Source: input.Source, Role: input.Role, Client: input.Client, SessionID: input.SessionID},
 		Wing:       input.Wing,

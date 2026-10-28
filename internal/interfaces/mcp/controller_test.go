@@ -10,6 +10,7 @@ import (
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
+	"github.com/benoitpetit/mira/internal/testsupport"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
 	mcptypes "github.com/mark3labs/mcp-go/mcp"
@@ -2000,23 +2001,24 @@ func TestHandleCompressDryRunLabelsEstimatedCounts(t *testing.T) {
 	}
 }
 
-type mcpBoundaryExtractor struct{ content string }
-
-func (e *mcpBoundaryExtractor) ExtractPipeline(_ context.Context, v *entities.Verbatim, _ *valueobjects.MemoryType) (*entities.Fingerprint, *entities.Embedding, error) {
-	e.content = v.Content
-	return nil, nil, fmt.Errorf("stop after extraction input")
-}
-func (e *mcpBoundaryExtractor) ModelHash() string { return "test" }
-
 func TestMCPStoreUsesSharedRedactionBoundary(t *testing.T) {
-	extractor := &mcpBoundaryExtractor{}
-	uc := interactors.NewStoreMemory(nil, extractor, nil, nil, nil, nil)
+	fixture := testsupport.New()
+	t.Cleanup(fixture.Cleanup)
+	uc := fixture.Store()
 	c := newTestController(func(c *Controller) { c.storeMemory = uc })
-	_, err := c.handleStore(context.Background(), map[string]interface{}{"content": "password=hunter2 confidential", "wing": "test"})
-	if err == nil || !strings.Contains(err.Error(), "stop after extraction input") {
-		t.Fatalf("expected extractor to run, got %v", err)
+	result, err := c.handleStore(context.Background(), map[string]interface{}{"content": `{"password":"hunter two"}`, "metrics": `{"api_key":"secret value"}`, "wing": "test"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(extractor.content, "hunter2") || !strings.Contains(extractor.content, "[REDACTED_PASSWORD]") {
-		t.Fatalf("unsafe extractor input: %q", extractor.content)
+	if fixture.Memory == nil || fixture.Embedding == nil || fixture.Candidate == nil {
+		t.Fatal("memory not persisted or indexed")
+	}
+	data, _ := json.Marshal([]any{fixture.Input, fixture.Memory, fixture.Candidate.Verbatim, result})
+	if strings.Contains(string(data), "hunter two") || strings.Contains(string(data), "secret value") {
+		t.Fatalf("secret reached MCP pipeline: %s", data)
+	}
+	provenance, ok := fixture.Memory.Metadata["provenance"].(entities.MemoryProvenance)
+	if !ok || provenance.Source != "mcp" || provenance.Client != "mcp" || provenance.Role != "unknown" {
+		t.Fatalf("provenance: %#v", provenance)
 	}
 }
