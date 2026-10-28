@@ -424,3 +424,17 @@ func TestStoreMemory_GetRecentFpsError_NonFatal(t *testing.T) {
 		t.Error("expected non-nil output")
 	}
 }
+
+func TestStoreMemoryRedactsSecretsAcrossEntryPoints(t *testing.T) {
+	repo := newMockStoreRepository()
+	uc := NewStoreMemory(repo, &mockStoreExtractor{}, nil, &mockStoreVectorStore{}, nil, nil)
+	_, err := uc.Execute(context.Background(), StoreMemoryInput{Content: "password=hunter2 is private", Wing: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range repo.verbatims {
+		if strings.Contains(v.Content, "hunter2") {
+			t.Fatal("secret persisted")
+		}
+	}
+}

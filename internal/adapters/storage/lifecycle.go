@@ -26,6 +26,7 @@ func hydrateLifecycle(v *entities.Verbatim) {
 	if v == nil {
 		return
 	}
+	v.NormalizeProvenance()
 	if v.LifecycleState == "" {
 		if value, ok := v.Metadata["lifecycle_state"].(string); ok && value != "" {
 			v.LifecycleState = value

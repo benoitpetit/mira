@@ -410,3 +410,34 @@ func TestUpdateMemoryUsesConfiguredContentLimit(t *testing.T) {
 		t.Fatalf("invalid update mutated existing content: %q", repo.verbatims[id].Content)
 	}
 }
+
+type redactionExtractor struct {
+	*mockStoreExtractor
+	seen string
+}
+
+func (e *redactionExtractor) ExtractPipeline(ctx context.Context, v *entities.Verbatim, typ *valueobjects.MemoryType) (*entities.Fingerprint, *entities.Embedding, error) {
+	e.seen = v.Content
+	return e.mockStoreExtractor.ExtractPipeline(ctx, v, typ)
+}
+
+func TestUpdateMemoryRedactsSecretsAndPreservesProvenance(t *testing.T) {
+	repo := newUpdateMockRepo()
+	repo.beginReturnsNil = true
+	id := uuid.New()
+	seedUpdateMockRepo(repo, id, "old", "w")
+	provenance := entities.MemoryProvenance{Source: "bridge", Role: "assistant", Client: "client", SessionID: "session"}
+	repo.verbatims[id].Metadata = map[string]any{"provenance": provenance, "other": "kept"}
+	extractor := &redactionExtractor{mockStoreExtractor: &mockStoreExtractor{}}
+	uc := NewUpdateMemory(repo, extractor, &mockStoreVectorStore{})
+	out, err := uc.Execute(context.Background(), UpdateMemoryInput{ID: id, Content: "password=hunter2 is private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(extractor.seen, "hunter2") || strings.Contains(out.Verbatim.Content, "hunter2") || strings.Contains(repo.verbatims[id].Content, "hunter2") {
+		t.Fatal("secret reached extraction or storage")
+	}
+	if out.Verbatim.Metadata["provenance"] != provenance || out.Verbatim.Metadata["other"] != "kept" {
+		t.Fatalf("metadata lost: %#v", out.Verbatim.Metadata)
+	}
+}

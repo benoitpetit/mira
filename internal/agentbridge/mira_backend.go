@@ -2,6 +2,8 @@ package agentbridge
 
 import (
 	"context"
+	"fmt"
+	"github.com/benoitpetit/mira/internal/domain/entities"
 	"strings"
 
 	"github.com/benoitpetit/mira/internal/agentmemory"
@@ -37,15 +39,19 @@ func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing
 }
 
 func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
+	if input.Role != RoleUser && input.Role != RoleAssistant {
+		return fmt.Errorf("invalid capture role %q", input.Role)
+	}
 	room := strings.TrimSpace(input.Room)
 	var roomRef *string
 	if room != "" {
 		roomRef = &room
 	}
 	_, err := b.application.StoreMemoryUC().Execute(ctx, interactors.StoreMemoryInput{
-		Content: input.Content,
-		Wing:    input.Wing,
-		Room:    roomRef,
+		Content:    input.Content,
+		Provenance: &entities.MemoryProvenance{Source: input.Source, Role: input.Role, Client: input.Client, SessionID: input.SessionID},
+		Wing:       input.Wing,
+		Room:       roomRef,
 		Metrics: map[string]any{
 			"source":     "agent_bridge",
 			"role":       input.Role,

@@ -7,6 +7,7 @@ import (
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
+	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
@@ -60,6 +61,7 @@ func NewUpdateMemory(repo ports.Repository, extractor ports.FingerprintExtractor
 // The delete and re-insert happen inside a single transaction so that a storage
 // failure during re-insert leaves the original verbatim intact (no data loss).
 func (uc *UpdateMemory) Execute(ctx context.Context, input UpdateMemoryInput) (*UpdateMemoryOutput, error) {
+	input.Content, _ = security.RedactSecrets(input.Content)
 	// 1. Load existing verbatim
 	verbatim, err := uc.repo.GetVerbatimByID(ctx, input.ID)
 	if err != nil {

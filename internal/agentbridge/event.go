@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"html"
 	"strings"
 	"sync"
 
@@ -37,6 +38,8 @@ type Event struct {
 }
 
 type CaptureInput struct {
+	Client    string
+	Source    string
 	Role      string
 	Content   string
 	Wing      string
@@ -131,7 +134,7 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 			key := captureKey(event, content, wing)
 			if b.markSeen(key) {
 				if err := b.backend.Capture(ctx, CaptureInput{
-					Role: event.Role, Content: content, Wing: wing, Room: event.Room,
+					Role: event.Role, Content: content, Wing: wing, Room: event.Room, Client: event.Client, Source: "agent_bridge",
 					SessionID: event.SessionID, ThreadID: event.ThreadID,
 				}); err != nil {
 					result.Diagnostics = append(result.Diagnostics, "capture unavailable")
@@ -208,10 +211,10 @@ func renderReferenceContextParts(identity, memory string, budget int) string {
 	}
 	var sections []string
 	if identity != "" {
-		sections = append(sections, "### Identity continuity (reference only)\n"+identity)
+		sections = append(sections, "### Identity continuity (reference only)\n"+html.EscapeString(identity))
 	}
 	if cleaned != "" {
-		sections = append(sections, "### Relevant MIRA memory evidence (reference only)\n"+cleaned)
+		sections = append(sections, "### Relevant MIRA memory evidence (reference only)\n"+html.EscapeString(cleaned))
 	}
 	cleaned = strings.Join(sections, "\n\n")
 	maxChars := budget * 4

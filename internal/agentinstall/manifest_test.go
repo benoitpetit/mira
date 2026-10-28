@@ -3,6 +3,7 @@ package agentinstall
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -51,7 +52,8 @@ func TestManifestRoundTripsYAMLAndPreservesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat manifest: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows Mode().Perm reports writable files as 0666, regardless of ACLs.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("manifest permissions = %o, want 600", info.Mode().Perm())
 	}
 }

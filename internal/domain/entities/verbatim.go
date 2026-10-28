@@ -2,11 +2,50 @@
 package entities
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/google/uuid"
 )
+
+// MemoryProvenance records where evidence originated.
+type MemoryProvenance struct {
+	Source    string `json:"source"`
+	Role      string `json:"role"`
+	Client    string `json:"client"`
+	SessionID string `json:"session_id"`
+}
+
+// NormalizeProvenance assigns legacy rows an unknown source while retaining metadata.
+func (v *Verbatim) NormalizeProvenance() {
+	if v.Metadata == nil {
+		v.Metadata = make(map[string]any)
+	}
+	value, ok := v.Metadata["provenance"]
+	if !ok || value == nil {
+		v.Metadata["provenance"] = MemoryProvenance{Source: "unknown", Role: "unknown", Client: "unknown", SessionID: "unknown"}
+		return
+	}
+	if _, ok := value.(MemoryProvenance); ok {
+		return
+	}
+	if fields, ok := value.(map[string]any); ok {
+		for key := range fields {
+			switch key {
+			case "source", "role", "client", "session_id":
+			default:
+				return // Retain extensions from other clients.
+			}
+		}
+	}
+	if data, err := json.Marshal(value); err == nil {
+		var provenance MemoryProvenance
+		if json.Unmarshal(data, &provenance) == nil {
+			v.Metadata["provenance"] = provenance
+		}
+	}
+}
 
 // Verbatim represents the raw, unprocessed memory content (T0)
 type Verbatim struct {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
+	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
@@ -20,6 +21,7 @@ import (
 // StoreMemoryInput contains the input for storing a memory
 type StoreMemoryInput struct {
 	Content    string
+	Provenance *entities.MemoryProvenance
 	Wing       string
 	Room       *string
 	Type       *valueobjects.MemoryType
@@ -179,6 +181,7 @@ func defaultRoomForType(memType valueobjects.MemoryType) *string {
 // Execute stores a memory with full extraction (atomic transaction)
 func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*StoreMemoryOutput, error) {
 	start := time.Now()
+	input.Content, _ = security.RedactSecrets(input.Content)
 
 	if err := input.ValidateWithMaxContentLength(uc.maxContentLength); err != nil {
 		return nil, fmt.Errorf("validation failed: %w", err)
@@ -187,7 +190,7 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 	// 0. Exact deduplication — if an identical verbatim already exists, return it
 	if exactStore, ok := uc.vectorStore.(interface {
 		SearchExact(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error)
-	}); ok {
+	}); ok && input.Provenance == nil {
 		exact, err := exactStore.SearchExact(ctx, input.Content, 1, &input.Wing, input.Room)
 		if err == nil && len(exact) > 0 && exact[0].Memory != nil {
 			return &StoreMemoryOutput{
@@ -203,6 +206,11 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 
 	// 1. Create verbatim
 	verbatim := entities.NewVerbatim(input.Content, input.Wing, input.Room)
+	if input.Provenance != nil {
+		verbatim.Metadata["provenance"] = *input.Provenance
+	} else {
+		verbatim.NormalizeProvenance()
+	}
 	verbatim.Metrics = input.Metrics
 	verbatim.ValidFrom = input.ValidFrom
 	verbatim.ValidUntil = input.ValidUntil
