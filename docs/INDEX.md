@@ -6,7 +6,7 @@ Welcome to the comprehensive documentation for **MIRA** — *Memory with Informa
 
 ## What is MIRA?
 
-MIRA is a **long-term memory system for Large Language Models (LLMs)** designed to optimize every token in a constrained context window. Unlike simple RAG systems that retrieve purely by similarity, MIRA solves an **optimization problem under constraint**: maximize useful information within a fixed token budget.
+MIRA is a **long-term memory system for Large Language Models (LLMs)** designed to select useful memories for a constrained context window. Unlike systems that retrieve only by similarity, MIRA combines ranking signals with a greedy budget heuristic. Its budget is an estimate and the selection does not guarantee a global optimum.
 
 ### Core Philosophy
 
@@ -47,18 +47,19 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Exact Deduplication**: Content-hash exact-match prevents storing identical verbatims twice
 
 ### Memory Retrieval
-- **Context Budget Allocation (CBA)**: Greedy token-budget optimizer with eight core signals, quality/belief calibration and an optional diversity modifier
+- **Context Budget Allocation (CBA)**: Greedy selector with eight core signals, quality/belief calibration, optional diversity, and estimated token costs
 - **HNSW Vector Search**: approximate nearest-neighbor retrieval; measured latency depends on index, data, and host
 - **Hybrid Search**: Dense + FTS5 lexical fusion via Reciprocal Rank Fusion (RRF)
 - **Query Expansion**: Embedding averages for cleaned and keyword-focused query variants; cross-language matching depends on the configured model
 - **Search-Time Clustering**: Real-time deduplication of near-duplicate results
 - **Heuristic Reranker**: Lightweight lexical reranking for precision boost
-- **Dynamic Budget Adjustment**: Semantic budget scales ±20% based on query complexity
+- **Dynamic Budget Adjustment**: Queries with fewer than five whitespace-delimited words use 80% of the configured budget
 - **Multi-Turn Session Injection**: `session_id` boost recalls memories selected in previous turns
 
 ### Operations & Observability
 - **14 MCP Tools**: store, ingest, recall, load, update, search, consolidate,
   causal_chain, timeline, status, health, archive, clear_memory, and compress
+- **Built-in identity tools**: 8 `soul_*` tools; `mcp.tool_profile: full` advertises all 22 tools by default, while `minimal` advertises the 14 `mira_*` tools
 - **REST HTTP API**: Optional HTTP server on `:8080` — 14 endpoints with OpenAPI 3.1 spec, optional Bearer token auth, and graceful shutdown
 - **Prometheus Metrics**: `/metrics`, `/health`, `/health/live`, `/health/ready` — counters for store/recall/search/embed/errors, gauges for memory/vector counts
 - **Webhook Notifications**: HMAC-signed HTTP callbacks with circuit breaker resilience and DLQ retry
@@ -66,7 +67,7 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Network MCP transports**: Server-Sent Events (`transport: sse`) and
   stateless JSON-RPC at `POST /mcp` (`transport: http`) are available in
   addition to stdio
-- **cobra CLI**: `server`, `migrate`, `doctor`, `query`, `export`, `import` subcommands
+- **cobra CLI**: includes `gc` (preview by default, `--apply` to archive) and transactional `reembed`, alongside server, migration, query, and import/export commands
 
 ---
 

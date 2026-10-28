@@ -25,6 +25,8 @@ import (
 // the supported inclusive range [0, MaxRecallBudget].
 var ErrInvalidRecallBudget = errors.New("invalid recall budget")
 
+const userIdentityBudgetShare = 0.20
+
 // RecallMemoryInput contains the input for recalling memories
 type RecallMemoryInput struct {
 	Query                string
@@ -355,7 +357,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	}
 
 	// 2. Vector search (dense) and lexical search in parallel
-	var denseCandidates, lexicalCandidates []*entities.Candidate
+	var denseCandidates, lexicalCandidates, generalCandidates []*entities.Candidate
 	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
@@ -377,6 +379,44 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 				lexicalCandidates = nil
 			}
 			return nil // Don't propagate lexical errors
+		})
+	}
+	if input.Kind == nil {
+		g.Go(func() error {
+			generalWing := "general"
+			var searchErr error
+			generalCandidates, searchErr = uc.vectorStore.Search(gctx, queryVec, uc.maxCandidates, &generalWing, input.Room)
+			if searchErr != nil {
+				if uc.logger != nil {
+					uc.logger.Warn("user preference vector search failed", "error", searchErr)
+				}
+				generalCandidates = nil
+				return nil
+			}
+			if uc.enableFTS5 {
+				lexical, searchErr := uc.vectorStore.SearchLexical(gctx, input.Query, uc.fts5Limit, &generalWing, input.Room)
+				if searchErr != nil {
+					if uc.logger != nil {
+						uc.logger.Warn("user preference lexical search failed", "error", searchErr)
+					}
+				} else if len(lexical) > 0 {
+					generalCandidates = reciprocalRankFusion(generalCandidates, lexical, uc.rrfK)
+				} else {
+					for _, candidate := range generalCandidates {
+						if candidate != nil {
+							addRetrievalSource(candidate, "dense")
+						}
+					}
+				}
+			} else {
+				for _, candidate := range generalCandidates {
+					if candidate != nil {
+						addRetrievalSource(candidate, "dense")
+					}
+				}
+			}
+			generalCandidates = filterUserIdentityCandidates(generalCandidates)
+			return nil
 		})
 	}
 
@@ -476,8 +516,39 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		pruned = uc.applyReranker(ctx, input.Query, pruned)
 	}
 
-	// 6. Greedy selection
-	selected := uc.selectGreedy(ctx, pruned, budget, input.SessionID)
+	// Reserve one fifth of the effective budget for user preferences and
+	// identity facts in the shared general wing. The rest of selection still
+	// uses the same marginal scoring and can reclaim unused reserved budget.
+	var preferenceSelected []*valueobjects.SelectedMemory
+	var preferenceSeeds []*entities.Candidate
+	if len(generalCandidates) > 0 {
+		generalCandidates = excludeCandidates(generalCandidates, input.ExcludeMemoryIDs)
+		generalCandidates = filterCandidatesValidAt(generalCandidates, time.Now())
+		generalCandidates = uc.scoreCandidates(generalCandidates, queryVec, tagBoostIDs)
+		preferenceCandidates := uc.pruneCandidatesWithOptions(generalCandidates, input.IncludeLowConfidence)
+		if uc.rerankerEnabled && len(preferenceCandidates) > 0 {
+			preferenceCandidates = uc.applyReranker(ctx, input.Query, preferenceCandidates)
+		}
+		preferenceBudget := int(math.Ceil(float64(budget) * userIdentityBudgetShare))
+		preferenceSelected = uc.selectGreedy(ctx, preferenceCandidates, preferenceBudget, input.SessionID)
+		selectedPreferenceIDs := make([]uuid.UUID, 0, len(preferenceSelected))
+		for _, selected := range preferenceSelected {
+			selectedPreferenceIDs = append(selectedPreferenceIDs, selected.CandidateID)
+		}
+		for _, candidate := range preferenceCandidates {
+			for _, id := range selectedPreferenceIDs {
+				if candidate.ID() == id {
+					preferenceSeeds = append(preferenceSeeds, candidate)
+					break
+				}
+			}
+		}
+		pruned = excludeCandidates(pruned, selectedPreferenceIDs)
+	}
+
+	// 6. Greedy selection starts with the reserved memories so cross-wing overlap,
+	// causal links, and the single hard budget still apply across the full result.
+	selected := uc.selectGreedyWithSeed(ctx, pruned, budget, input.SessionID, preferenceSelected, preferenceSeeds)
 
 	totalTokens := 0
 	for _, s := range selected {
@@ -567,6 +638,19 @@ func excludeCandidates(candidates []*entities.Candidate, excluded []uuid.UUID) [
 	return filtered
 }
 
+func filterUserIdentityCandidates(candidates []*entities.Candidate) []*entities.Candidate {
+	filtered := make([]*entities.Candidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate == nil || candidate.Verbatim == nil {
+			continue
+		}
+		if candidate.Verbatim.Kind == valueobjects.KindUser || candidate.Verbatim.Kind == valueobjects.KindIdentity {
+			filtered = append(filtered, candidate)
+		}
+	}
+	return filtered
+}
+
 func filterCandidatesValidAt(candidates []*entities.Candidate, at time.Time) []*entities.Candidate {
 	var valid []*entities.Candidate
 	for _, candidate := range candidates {
@@ -602,14 +686,14 @@ func (uc *RecallMemory) getQueryEmbedding(ctx context.Context, query string) ([]
 	if uc.queryExpansionEnabled && uc.queryExpansionNumVariants > 0 {
 		variants := expandQuery(query, uc.queryExpansionNumVariants)
 		if len(variants) == 1 {
-			vec, err = uc.embedder.Encode(ctx, variants[0])
+			vec, err = ports.EncodeQuery(ctx, uc.embedder, variants[0])
 		} else {
 			// Average embeddings of all variants
 			dim := -1
 			var sum []float64
 			count := 0
 			for _, v := range variants {
-				ev, eErr := uc.embedder.Encode(ctx, v)
+				ev, eErr := ports.EncodeQuery(ctx, uc.embedder, v)
 				if eErr != nil {
 					continue
 				}
@@ -634,7 +718,7 @@ func (uc *RecallMemory) getQueryEmbedding(ctx context.Context, query string) ([]
 			}
 		}
 	} else {
-		vec, err = uc.embedder.Encode(ctx, query)
+		vec, err = ports.EncodeQuery(ctx, uc.embedder, query)
 	}
 
 	if err != nil {
@@ -964,6 +1048,41 @@ func (uc *RecallMemory) applyReranker(ctx context.Context, query string, candida
 }
 
 func (uc *RecallMemory) selectGreedy(ctx context.Context, candidates []*entities.Candidate, budget int, sessionID *string) []*valueobjects.SelectedMemory {
+	return uc.selectGreedyWithSeed(ctx, candidates, budget, sessionID, nil, nil)
+}
+
+func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*entities.Candidate, budget int, sessionID *string, seeds []*valueobjects.SelectedMemory, seedCandidates []*entities.Candidate) []*valueobjects.SelectedMemory {
+	selected := append([]*valueobjects.SelectedMemory(nil), seeds...)
+	selectedEmbeddings := make([][]float32, len(seeds))
+	selectedTimes := make([]time.Time, len(seeds))
+	selectedIDs := make(map[uuid.UUID]bool, len(seeds))
+	coveredSubjects := make(map[string]bool)
+	seedByID := make(map[uuid.UUID]*entities.Candidate, len(seedCandidates))
+	for _, candidate := range seedCandidates {
+		if candidate != nil {
+			seedByID[candidate.ID()] = candidate
+		}
+	}
+	tokensUsed := 0
+	for i, memory := range selected {
+		if memory == nil {
+			continue
+		}
+		selectedIDs[memory.CandidateID] = true
+		tokensUsed += memory.TokenCost
+		if candidate := seedByID[memory.CandidateID]; candidate != nil {
+			selectedEmbeddings[i] = candidate.Embedding
+			if candidate.Verbatim != nil {
+				selectedTimes[i] = candidate.Verbatim.CreatedAt
+			}
+			if candidate.Memory != nil {
+				for _, subject := range candidate.Memory.Subjects {
+					coveredSubjects[strings.ToLower(subject)] = true
+				}
+			}
+		}
+	}
+
 	remaining := make([]*entities.Candidate, 0, len(candidates))
 	seenIDs := make(map[uuid.UUID]struct{}, len(candidates))
 	for _, candidate := range candidates {
@@ -973,18 +1092,18 @@ func (uc *RecallMemory) selectGreedy(ctx context.Context, candidates []*entities
 		if _, exists := seenIDs[candidate.ID()]; exists {
 			continue
 		}
+		if selectedIDs[candidate.ID()] {
+			continue
+		}
 		seenIDs[candidate.ID()] = struct{}{}
 		remaining = append(remaining, candidate)
 	}
-	if len(remaining) == 0 || budget <= 0 {
+	if budget <= 0 {
 		return nil
 	}
-
-	var selected []*valueobjects.SelectedMemory
-	var selectedEmbeddings [][]float32
-	var selectedTimes []time.Time
-	selectedIDs := make(map[uuid.UUID]bool)
-	coveredSubjects := make(map[string]bool)
+	if len(remaining) == 0 {
+		return selected
+	}
 
 	// Retrieve session memory IDs for multi-turn boost.
 	var sessionMemoryIDs map[uuid.UUID]bool
@@ -1014,9 +1133,14 @@ func (uc *RecallMemory) selectGreedy(ctx context.Context, candidates []*entities
 	causalRelations := make(map[string]valueobjects.RelationType)
 	batchRelationReader, hasBatchReader := uc.causalGraph.(ports.CausalRelationBatchReader)
 	if hasBatchReader {
-		ids := make([]uuid.UUID, 0, len(remaining))
+		ids := make([]uuid.UUID, 0, len(remaining)+len(seedCandidates))
 		for _, candidate := range remaining {
 			ids = append(ids, candidate.ID())
+		}
+		for _, candidate := range seedCandidates {
+			if candidate != nil {
+				ids = append(ids, candidate.ID())
+			}
 		}
 		edges, err := batchRelationReader.GetRelationsBetween(ctx, ids)
 		if err != nil {
@@ -1047,7 +1171,6 @@ func (uc *RecallMemory) selectGreedy(ctx context.Context, candidates []*entities
 	}
 	legacyRelationReader, hasLegacyReader := uc.causalGraph.(ports.CausalRelationReader)
 
-	var tokensUsed int
 	for len(remaining) > 0 && budget-tokensUsed > 0 {
 		// Recompute every remaining candidate against the complete current
 		// selection before choosing the next marginal result.

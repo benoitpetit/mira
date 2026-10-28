@@ -54,6 +54,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | Decay Rate System | Per-type exponential decay (λ from 0.001 to 0.5) |
 | Eligible for Archive | Session notes (>30d) and debug logs (>7d) become eligible under the configured age thresholds; archival is explicitly triggered |
 | Archive Tool (`mira_archive`) | Explicitly archive eligible records and report an estimated token count archived from active recall; records remain stored |
+| Archive CLI (`mira gc`) | Read-only preview by default; `--apply` archives eligible records without deleting them |
 | Clear Memory Tool (`mira_clear_memory`) | Global or wing/room-scoped permanent deletion |
 | Lifecycle Authority | `active`, `superseded`, `archived` and `contested` are persisted on T0 and mirrored in metadata |
 | Default Room Mapping | Auto-assigns rooms based on detected memory type |
@@ -64,16 +65,19 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 
 | Feature | Description |
 |---------|-------------|
-| Context Budget Allocation (CBA) | Greedy token-budget optimization with quality, belief, causal and diversity modifiers |
+| Context Budget Allocation (CBA) | Greedy budget heuristic with quality, belief, causal and diversity modifiers; it has no global-optimum guarantee |
+| Budget Cost Estimate | `ceil(max(1.3 × whitespace words, Unicode characters / 3.5))` per rendered body; not a model tokenizer count |
 | Eight-Signal Scoring | Relevance × Density × Recency × Quality × Belief × (1-Overlap) × Session × Causal |
+| Greedy Selection | Chooses highest current score per estimated cost; no global-optimum guarantee |
 | Diversity Modifier | Optional bounded boost for newly covered subjects during greedy selection |
-| Session Boost | +20% boost for memories within 2-hour window |
-| Session Memory Injection | `session_id` parameter boosts memories selected in previous turns (+30%) |
-| Dynamic Budget Adjustment | Semantic budget scales ±20% based on query token count |
+| Session Boost | Configurable time-window boost; defaults to +20% within two hours |
+| Session Memory Injection | `session_id` parameter boosts memories selected in previous turns (default +30%) |
+| Dynamic Budget Adjustment | Queries with fewer than five whitespace-delimited words use 80% of the selected budget |
 | Causal Relation Modifier | Reliable causal neighbours adjust selection without hiding contradictions |
 | Dynamic Renormalization | Overlap, causal relation, session and diversity modifiers recalculated during greedy selection |
-| Adaptive Threshold (Small Corpora) | Lowers relevance floor for databases with <10 memories |
-| Cross-Language Recall | Cross-lingual embeddings + broad fallback for sparse queries |
+| Adaptive Confidence Threshold | IQR mode uses the first quartile of extraction confidence with a configured floor; low-confidence inclusion is opt-in and recall may return no results |
+| Cross-Language Recall | Depends on the configured embedding model; the default MiniLM is English-focused, while multilingual E5 is configurable but has not been evaluated here |
+| User Preference Lane | With no explicit `kind` filter, recalls `user` and `identity` memories from `general` using 20% of the effective estimated-token budget; unused budget flows to other results |
 | Fallback Wings | Comma-separated alternate wings searched if primary is empty |
 | Query Expansion | Generates query variants and averages embeddings |
 | SQL Lexical Search | SQLite FTS5 or PostgreSQL GIN-backed simple text search |
@@ -97,13 +101,17 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | HNSW Approximate NN | Approximate vector search with M=32, efSearch=100; measured latency depends on the index, data, and host |
 | HNSW Validation | Runtime dimension + model-hash consistency check; auto-rebuild on mismatch |
 | HNSW Persistence | Saves/loads `vectors.bin` across restarts |
+| HNSW Seed | Configurable RNG seed (default 42); repeatability still depends on ordered input and graph traversal ties |
+| HNSW Encryption | Optional AES-256-GCM encryption; without a key the index is stored unencrypted |
 | Background Index Build | Builds HNSW from authoritative SQL embeddings on startup if needed |
 | Portable Brute-Force Vector Store | Exact cosine similarity fallback over the authoritative repository |
 | Fallback Vector Store Wrapper | Automatic failover when HNSW reports "not ready" |
 | Cross-Platform HNSW | Unix full support + Windows stub fallback |
 
-PostgreSQL is supported as an authoritative backend. `mira reembed` updates
-stored vectors and model fingerprints transactionally, then rebuilds HNSW.
+PostgreSQL is supported as an authoritative backend. `mira reembed` prepares
+and validates the complete vector batch, promotes SQLite/PostgreSQL rows in one
+transaction, and then installs the verified HNSW index. A configured model
+change requires restarting a resident daemon with the target configuration.
 
 ---
 
@@ -154,6 +162,10 @@ stored vectors and model fingerprints transactionally, then rebuilds HNSW.
 | `soul_update` | Apply a natural-language identity directive |
 | `soul_patch` | Apply explicit bounded identity fields |
 
+The default MCP profile is `full` and advertises all 14 `mira_*` and 8
+`soul_*` tools. `mcp.tool_profile: minimal` advertises only the 14 `mira_*`
+tools; identity functionality remains registered by the server.
+
 These eight tools are enabled automatically. They use the same database,
 encryption boundary, MIRA recall pipeline and allocator budget as the rest of
 the server.
@@ -203,6 +215,8 @@ the server.
 | `export` subcommand | Export MIRA JSON, portable Markdown, or a Mem0 V3 list-compatible JSON envelope (`--format`, `--wing`, `--output`, `--limit`) |
 | `import` subcommand | Import JSON, MIRA Markdown, or Mem0 V3 list exports, with auto-detection and dry-run (`--format`, `--file`, `--wing`) |
 | `ingest` subcommand | Extract T0/T1/T2 history memories from JSON exports or an immediate JSONL stdin stream (`--stream`); previews selected messages and can include assistant replies explicitly |
+| `gc` subcommand | Preview eligible archive records; `--apply` archives without deleting them |
+| `reembed` subcommand | Atomically migrate all embeddings to the configured SQLite or PostgreSQL model after `--yes` |
 | Context-efficiency evaluation | `mira optimize --assertions expected.json --stats-only` measures retained evidence coverage and coverage per 1K optimized tokens without an LLM |
 | Global `--config` / `-c` flag | Resolves config path: flag → `MIRA_CONFIG` env → `./config.yaml` → OS config dir |
 | `--version` flag | Print MIRA version and exit |
@@ -218,6 +232,7 @@ the server.
 | Multi-Platform Config Resolution | `--config` → `MIRA_CONFIG` → `./config.yaml` → OS config dir |
 | `MIRA_DATA_PATH` Override | Environment variable to change storage path |
 | Project-Scoped Storage | Default `.mira/` per project with auto-gitignore |
+| At-Rest Encryption | Optional SQLCipher for SQLite and AES-256-GCM for HNSW; without separate keys neither file is encrypted |
 | Config Validation | Sensible defaults applied for all missing/invalid fields |
 | SSE Transport | MCP server can run over Server-Sent Events (`transport: sse`) in addition to stdio |
 | HTTP Transport | Stateless JSON-RPC MCP requests are served at `POST /mcp` (`transport: http`) |
@@ -232,7 +247,8 @@ the server.
 | Native Go Extractor | Rule-based NER replacing archived `prose` library |
 | Entity Extraction | Capitalized word detection + known entity gazetteers |
 | Subject Inference | Infers subjects from sentence structure |
-| Token Counting | Deterministic local estimates; values are planning estimates, not exact counts from a model-specific tokenizer |
+| Token Cost Estimation | Local conservative estimates using whitespace count and Unicode character count; values are not exact counts from a model-specific tokenizer |
+| Default Embedding Model | `all-MiniLM-L6-v2` (English-focused); configurable multilingual model support, with cross-language quality unmeasured |
 | Causal Pattern Detection | Regex-based relation detection (EN + FR) |
 | Model Hash Tracking | Tracks which embedding model generated each vector |
 | T0/T1 Validation Alerts | Inconsistencies stored in `fingerprint.data.custom.validation_alerts` |

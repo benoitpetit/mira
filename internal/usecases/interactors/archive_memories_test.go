@@ -13,6 +13,8 @@ import (
 // MockStatsRepositoryForArchive for tests
 type mockStatsRepositoryForArchive struct {
 	archiveOldMemoriesFunc func(ctx context.Context) (*valueobjects.ArchiveResult, error)
+	previewArchiveFunc     func(ctx context.Context) (*valueobjects.ArchiveResult, error)
+	archiveCalls           int
 }
 
 func (m *mockStatsRepositoryForArchive) GetStats(ctx context.Context) (*valueobjects.Stats, error) {
@@ -24,10 +26,18 @@ func (m *mockStatsRepositoryForArchive) GetTimeline(ctx context.Context, wing st
 }
 
 func (m *mockStatsRepositoryForArchive) ArchiveOldMemories(ctx context.Context) (*valueobjects.ArchiveResult, error) {
+	m.archiveCalls++
 	if m.archiveOldMemoriesFunc != nil {
 		return m.archiveOldMemoriesFunc(ctx)
 	}
 	return nil, nil
+}
+
+func (m *mockStatsRepositoryForArchive) PreviewArchiveOldMemories(ctx context.Context) (*valueobjects.ArchiveResult, error) {
+	if m.previewArchiveFunc != nil {
+		return m.previewArchiveFunc(ctx)
+	}
+	return &valueobjects.ArchiveResult{}, nil
 }
 
 func (m *mockStatsRepositoryForArchive) ClearAll(ctx context.Context) error {
@@ -227,6 +237,29 @@ func TestArchiveMemories_RepositoryError(t *testing.T) {
 
 	if output != nil {
 		t.Error("Expected nil output on error")
+	}
+}
+
+func TestArchivePreviewDoesNotChangeMemoryState(t *testing.T) {
+	expected := &valueobjects.ArchiveResult{SessionNotes: 2, DebugLogs: 1, TokensArchived: 17, TokensFreed: 17}
+	previewCalls := 0
+	repository := &mockStatsRepositoryForArchive{
+		previewArchiveFunc: func(context.Context) (*valueobjects.ArchiveResult, error) {
+			previewCalls++
+			return expected, nil
+		},
+	}
+	interactor := NewArchiveMemories(repository, &mockVectorStoreForClear{})
+
+	output, err := interactor.Preview(context.Background())
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if output == nil || output.Result != expected {
+		t.Fatalf("Preview output = %+v, want result %+v", output, expected)
+	}
+	if previewCalls != 1 || repository.archiveCalls != 0 {
+		t.Fatalf("preview calls=%d archive calls=%d; preview must not execute archive", previewCalls, repository.archiveCalls)
 	}
 }
 

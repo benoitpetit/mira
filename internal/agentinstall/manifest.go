@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -318,6 +320,45 @@ func ResolveProjectWing(projectRoot string) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("project root %q is not a directory", abs)
 	}
-	digest := sha256.Sum256([]byte(filepath.Clean(abs)))
+	identity := "path:" + filepath.Clean(abs)
+	if output, err := exec.Command("git", "-C", abs, "config", "--get", "remote.origin.url").Output(); err == nil {
+		if remote := normalizeGitRemote(string(output)); remote != "" {
+			identity = "remote:" + remote
+		}
+	}
+	digest := sha256.Sum256([]byte(identity))
 	return "project-" + hex.EncodeToString(digest[:])[:12], nil
+}
+
+func normalizeGitRemote(remote string) string {
+	remote = strings.TrimSpace(remote)
+	if remote == "" {
+		return ""
+	}
+	trimPath := func(path string) string {
+		path = strings.Trim(strings.TrimSpace(path), "/")
+		path = strings.ToLower(path)
+		path = strings.TrimSuffix(path, ".git")
+		return path
+	}
+	if parsed, err := url.Parse(remote); err == nil && parsed.Scheme != "" {
+		host := strings.ToLower(parsed.Hostname())
+		path := trimPath(parsed.Path)
+		if host != "" && path != "" {
+			return host + "/" + path
+		}
+	}
+	if !strings.Contains(remote, "://") {
+		if colon := strings.IndexByte(remote, ':'); colon > 1 {
+			host := remote[:colon]
+			if at := strings.LastIndexByte(host, '@'); at >= 0 {
+				host = host[at+1:]
+			}
+			path := trimPath(remote[colon+1:])
+			if host != "" && path != "" {
+				return strings.ToLower(host) + "/" + path
+			}
+		}
+	}
+	return ""
 }

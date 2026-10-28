@@ -90,3 +90,60 @@ func TestResolveProjectWingIsStableForNormalizedAbsolutePath(t *testing.T) {
 		t.Fatalf("wing %q contains unsupported characters", first)
 	}
 }
+
+func TestResolveProjectWingFollowsGitRemoteAcrossMovedCheckouts(t *testing.T) {
+	firstRoot := t.TempDir()
+	secondRoot := t.TempDir()
+	for _, root := range []string{firstRoot, secondRoot} {
+		writeTestGitRemote(t, root, "git@github.com:example/mira-project.git")
+	}
+
+	first, err := ResolveProjectWing(firstRoot)
+	if err != nil {
+		t.Fatalf("resolve first project wing: %v", err)
+	}
+	second, err := ResolveProjectWing(secondRoot)
+	if err != nil {
+		t.Fatalf("resolve moved checkout wing: %v", err)
+	}
+	if first != second {
+		t.Fatalf("same git remote resolved to different wings: %q != %q", first, second)
+	}
+	if !wingPattern.MatchString(first) {
+		t.Fatalf("wing %q contains unsupported characters", first)
+	}
+}
+
+func TestResolveProjectWingTracksRemoteChanges(t *testing.T) {
+	root := t.TempDir()
+	writeTestGitRemote(t, root, "https://example.com/team/project.git")
+	first, err := ResolveProjectWing(root)
+	if err != nil {
+		t.Fatalf("resolve original remote: %v", err)
+	}
+	writeTestGitRemote(t, root, "https://example.com/team/other.git")
+	second, err := ResolveProjectWing(root)
+	if err != nil {
+		t.Fatalf("resolve changed remote: %v", err)
+	}
+	if first == second {
+		t.Fatalf("different remotes resolved to the same wing %q", first)
+	}
+}
+
+func writeTestGitRemote(t *testing.T, root, remote string) {
+	t.Helper()
+	gitDir := filepath.Join(root, ".git")
+	for _, dir := range []string{gitDir, filepath.Join(gitDir, "objects"), filepath.Join(gitDir, "refs", "heads")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("create test git directory: %v", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatalf("write test git HEAD: %v", err)
+	}
+	config := "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote \"origin\"]\n\turl = " + remote + "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte(config), 0o600); err != nil {
+		t.Fatalf("write test git config: %v", err)
+	}
+}

@@ -27,11 +27,12 @@ type HNSWOptions struct {
 	Ml             float64
 	EfConstruction int
 	EfSearch       int
+	Seed           int64
 }
 
 // DefaultHNSWOptions returns default HNSW options (not supported on Windows)
 func DefaultHNSWOptions() HNSWOptions {
-	return HNSWOptions{}
+	return HNSWOptions{Seed: 42}
 }
 
 // NewHNSWStore creates a new HNSW index (not supported on Windows)
@@ -97,6 +98,11 @@ func (h *HNSWStore) BuildFromStore(ctx context.Context) error {
 
 // Rebuild rebuilds the index (not supported on Windows).
 func (h *HNSWStore) Rebuild(ctx context.Context) error {
+	return errors.New("HNSW vector store is not supported on Windows")
+}
+
+// ReplaceFrom is not supported on Windows, where MIRA uses the repository-backed vector store.
+func (h *HNSWStore) ReplaceFrom(_ *HNSWStore) error {
 	return errors.New("HNSW vector store is not supported on Windows")
 }
 

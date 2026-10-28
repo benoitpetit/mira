@@ -139,12 +139,12 @@ The human brain does not record everything with the same fidelity. MIRA mimics t
 ### T0 — Verbatim (Episodic Memory)
 - **Content**: Full original UTF-8 text (max 64KB)
 - **Usage**: Rich context when budget allows
-- **Cost**: ~200 tokens
+- **Cost**: ~200 estimated tokens
 
 ### T1 — Fingerprint (Semantic Memory)
-- **Content**: Structured canonical JSON with extracted facts (~15% of T0 tokens)
+- **Content**: Structured canonical JSON with extracted facts (~15% of T0's estimated size)
 - **Usage**: Dense context for medium budgets
-- **Cost**: ~30 tokens
+- **Cost**: ~30 estimated tokens
 
 ### T2 — Embedding (Procedural Memory)
 - **Content**: 384-dimensional float32 vector
@@ -173,7 +173,9 @@ The human brain does not record everything with the same fidelity. MIRA mimics t
 
 ## Context Budget Allocator (CBA)
 
-MIRA's retrieval is not "top-k by similarity". It is a **constrained optimization** that maximizes information density within a token budget.
+MIRA's retrieval is not "top-k by similarity". It is a greedy budget heuristic
+that ranks current candidate score by estimated rendered cost. It has no
+guarantee of a globally optimal selection.
 
 ### Composite Score Formula
 
@@ -182,28 +184,23 @@ S(m) = ρ × δ × η × q × β × (1-σ) × τ × χ × υ × 𝟙[ρ>θ]
 
 where:
   ρ = Semantic Relevance     cos(embedding_m, embedding_q)
-  δ = Information Density    sigmoid(facts / √tokens)
+  δ = Information Density    sigmoid(facts / √estimated_content_size)
   η = Temporal Weight        exp(-λ × age_days)
   q = Quality Envelope        extraction confidence × validation freshness × active lifecycle
   β = Belief Calibration      bounded local calibration in [0.75, 1.2]
   σ = Max Overlap            sim(m, already_selected)
-  τ = Session Boost          1.2 if within 2h window
+  τ = Session Boost          configured factor for active/previous session context
   χ = Causal Relation Factor preserves and weights reliable causal neighbors
   υ = Diversity Modifier     1 + α × (new_subjects / total_subjects), optional
-  θ = Adaptive Threshold     dynamic relevance floor
 ```
 
-The eight core signals are ρ, δ, η, q, β, σ, τ and χ. `υ` is a separate
-selection modifier, while the threshold is a gate. The implementation applies
-quality and belief calibration before greedy re-normalisation, and skips
-non-active lifecycle rows.
+The eight core signals are ρ, δ, η, q, β, σ, τ and χ. `υ` is an optional
+selection modifier. Semantic relevance ρ contributes once to the score; the
+adaptive eligibility filter uses extraction confidence. The implementation
+applies quality and belief calibration before greedy re-normalisation and
+skips non-active lifecycle rows.
 
-### Algorithm — O(n²) greedy selection
-
-> **Note on complexity**: The current implementation uses a max-heap with lazy
-> re-scoring. Candidate overlap still compares against the selected set, so the
-> greedy allocator remains O(n²) in the practical worst case while heap operations
-> keep the common path efficient.
+### Greedy selection
 
 ```
 1. EMBEDDING
@@ -213,7 +210,7 @@ non-active lifecycle rows.
       e_q ← average(embed(variants))
 
 2. VECTOR SEARCH
-   dense ← HNSW_Search(e_q, N=100, wing, room)        # O(log n)
+   dense ← HNSW_Search(e_q, N=100, wing, room)        # approximate nearest-neighbor search
    lexical ← SQL lexical search(q, N=100, wing, room) # FTS5 or PostgreSQL GIN
    candidates ← RRF_Fusion(dense, lexical, k=60)
 
@@ -221,14 +218,15 @@ non-active lifecycle rows.
    clusters ← clusterCandidates(candidates, threshold=0.88)
    candidates ← selectClusterRepresentatives(clusters)
 
-4. SCORING & PRUNING
+4. SCORING & CONFIDENCE FILTER
    scored ← scoreCandidates(candidates, e_q, tagBoosts)
-   pruned ← pruneCandidates(scored)  # adaptive threshold
+   pruned ← pruneCandidates(scored)  # adaptive extraction-confidence threshold
 
 5. BROAD FALLBACK (if sparse results)
    If |pruned| < 3:
       broad ← Search(e_q, N=300)
-      pruned ← merge(pruned, broad with θ=0.15)
+      broad ← score and apply the same confidence filter
+      pruned ← merge distinct IDs from pruned and broad
 
 6. RERANKING (optional)
    If reranker enabled:
@@ -236,27 +234,35 @@ non-active lifecycle rows.
 
 7. GREEDY SELECTION
    S ← ∅, tokens_used ← 0
-   WHILE candidates remain AND tokens_used < B:
+   WHILE candidates remain AND estimated_cost_used < B:
       Recalculate overlap, causal relation, session and diversity modifiers
-      Select best candidate
-      Determine render mode from REMAINING budget
-      Downgrade mode if necessary (Verbatim → Fingerprint → Header)
+      For each candidate, choose its richest representation that fits remaining budget
+      Select the highest current score / estimated rendered cost (UUID breaks ties)
       Add to S
 
-8. RETURN S sorted by descending score
+8. RETURN S in greedy selection order
 ```
+
+Rendered-body cost is estimated as `ceil(max(1.3 × whitespace_words,
+Unicode_characters / 3.5))`. Queries with fewer than five whitespace-delimited
+words use 80% of the selected budget. This estimate excludes transport framing
+and is not the target model's tokenizer count.
 
 ### Adaptive Threshold Methods
 
-MIRA dynamically computes the relevance cutoff based on the score distribution:
+MIRA dynamically computes the extraction-confidence cutoff from candidate
+confidence values:
 
 | Method   | Description                                      | Best For                 |
 |----------|--------------------------------------------------|--------------------------|
-| `iqr`    | First quartile (Q1) of relevance scores          | General purpose (default)|
+| `iqr`    | First quartile (Q1) of extraction confidence     | Default                 |
 | `elbow`  | Largest discrete derivative drop                 | Clear separation         |
 | `mean_stddev` | mean - stddev                               | Gaussian distributions   |
 
-The threshold is always clamped between `threshold_floor` (default 0.15) and `threshold_ceiling` (default 0.75).
+The threshold is clamped between `threshold_floor` (default 0.15) and
+`threshold_ceiling` (default 0.75). With fewer than three values it is 0.3.
+If no candidates pass, recall may return an empty result; callers can request
+`include_low_confidence` for exploratory searches.
 
 ---
 
@@ -372,7 +378,7 @@ Migrations are applied automatically on startup:
 
 ### HNSW (Primary)
 - **Library**: `github.com/coder/hnsw`
-- **Complexity**: O(log n) approximate nearest neighbor
+- **Search**: approximate nearest-neighbor results; no end-to-end complexity or recall guarantee is claimed
 - **Persistence**: Saved to `vectors.bin` on shutdown, loaded on startup
 - **Background Build**: If not ready, builds asynchronously from authoritative SQL embeddings
 - **Platform Support**: Unix (full) and Windows (stub with fallback)

@@ -172,6 +172,11 @@ type StatsRepository interface {
 	ClearByIDs(ctx context.Context, ids []uuid.UUID) (int, error)
 }
 
+// ArchivePreviewRepository reports archive candidates without changing memory state.
+type ArchivePreviewRepository interface {
+	PreviewArchiveOldMemories(ctx context.Context) (*valueobjects.ArchiveResult, error)
+}
+
 // TransactionManager defines the interface for database transaction management.
 type TransactionManager interface {
 	// Begin starts a new database transaction.

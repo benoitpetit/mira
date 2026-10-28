@@ -66,7 +66,7 @@ func (uc *SearchSemantic) Execute(ctx context.Context, input SearchSemanticInput
 		input.TopK = 10
 	}
 
-	vector, err := uc.embedder.Encode(ctx, input.Query)
+	vector, err := ports.EncodeQuery(ctx, uc.embedder, input.Query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode query: %w", err)
 	}

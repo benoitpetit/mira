@@ -4,11 +4,9 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -49,6 +47,7 @@ type Application struct {
 	repository            ports.Repository
 	sessionInjectionStore ports.SessionInjectionStore
 	embedder              ports.Embedder
+	embedderLoadErr       error
 	extractor             ports.Extractor //nolint:staticcheck // consolidation still requires the composite legacy interface
 	vectorStore           ports.VectorStore
 	overlapCache          ports.OverlapCache
@@ -81,6 +80,7 @@ type Application struct {
 	closeDone             chan struct{}
 	closeErr              error
 	buildCancel           context.CancelFunc // cancels HNSW build goroutine
+	buildWG               sync.WaitGroup
 }
 
 // NewApplication creates and wires all dependencies.
@@ -329,6 +329,7 @@ func (a *Application) initEmbedder(modelsDir string) {
 		Dimension: cfg.Embeddings.Dimension,
 	})
 	if err != nil {
+		a.embedderLoadErr = err
 		slog.Warn("failed to load cybertron model, falling back to simple embedder", "error", err)
 		a.embedder = extraction.NewSimpleEmbedder(cfg.Embeddings.Dimension)
 	} else {
@@ -383,6 +384,7 @@ func (a *Application) initVectorStore() {
 
 	// Register model
 	model := entities.NewEmbeddingModel(cfg.Embeddings.CurrentModel, cfg.Embeddings.Dimension)
+	model.ModelHash = cfg.Embeddings.ModelHash
 	model.WithMetadata("batch_size", cfg.Embeddings.BatchSize)
 	if err := repo.RegisterModel(ctx, model); err != nil {
 		slog.Warn("failed to register embedding model", "error", err)
@@ -407,19 +409,9 @@ func (a *Application) initVectorStore() {
 	a.overlapCache = vector.NewSQLOverlapCache(repo.DB(), cfg.Storage.Type, cfg.OverlapCache.TTLDays)
 
 	// HNSW options
-	hnswOpts := vector.DefaultHNSWOptions()
-	if cfg.HNSW.M > 0 {
-		hnswOpts.M = cfg.HNSW.M
-	}
-	if cfg.HNSW.Ml > 0 {
-		hnswOpts.Ml = cfg.HNSW.Ml
-	}
+	hnswOpts := hnswOptionsFromConfig(cfg.HNSW)
 	if cfg.HNSW.EfConstruction > 0 {
-		hnswOpts.EfConstruction = cfg.HNSW.EfConstruction
 		slog.Warn("hnsw.EfConfiguration is set but ignored: the underlying coder/hnsw library v0.4.0 does not support this field. Set to 0 in config to suppress this warning.")
-	}
-	if cfg.HNSW.EfSearch > 0 {
-		hnswOpts.EfSearch = cfg.HNSW.EfSearch
 	}
 
 	// Create a cancellable context for the HNSW build goroutine
@@ -445,26 +437,42 @@ func (a *Application) initVectorStore() {
 	if err := hnswIndex.Load(); err != nil {
 		slog.Warn("failed to load hnsw index, will build from scratch", "error", err)
 		if strings.Contains(err.Error(), "mismatch") {
-			slog.Info("stale hnsw index detected, removing old index file")
-			_ = os.Remove(indexPath)
-			_ = os.Remove(indexPath + ".sha256")
+			slog.Info("stale HNSW index retained until a complete replacement is ready")
 		}
 	} else if hnswIndex.IsReady() {
 		slog.Info("hnsw index loaded from disk", "vectors", hnswIndex.Stats())
 	}
 
-	if !hnswIndex.IsReady() {
+	if !hnswIndex.IsReady() && !hasIncompatibleEmbeddings(ctx, repo, cfg.Embeddings.ModelHash, cfg.Embeddings.Dimension) {
 		slog.Info("building hnsw index from authoritative repository", "storage", cfg.Storage.Type)
+		a.buildWG.Add(1)
 		go func() {
+			defer a.buildWG.Done()
 			if err := hnswIndex.BuildFromStore(ctx); err != nil {
 				slog.Warn("failed to build hnsw index", "error", err)
 			}
 		}()
+	} else if !hnswIndex.IsReady() {
+		slog.Info("HNSW rebuild waits for embedding migration; repository search remains available")
 	}
 
 	a.hnswIndex = hnswIndex
 	// Wrap with a portable fallback so recall works while the index is building.
 	a.vectorStore = vector.NewFallbackVectorStore(hnswIndex, vector.NewBruteForceVectorStore(repo))
+}
+
+func hasIncompatibleEmbeddings(ctx context.Context, repository ports.Repository, modelHash string, dimension int) bool {
+	embeddings, err := repository.GetAllEmbeddings(ctx)
+	if err != nil {
+		slog.Warn("cannot check embedding compatibility before HNSW build", "error", err)
+		return false
+	}
+	for _, embedding := range embeddings {
+		if embedding == nil || embedding.ModelHash != modelHash || len(embedding.Vector) != dimension {
+			return true
+		}
+	}
+	return false
 }
 
 // initWebhooks starts the webhook manager and registers configured endpoints.
@@ -688,13 +696,18 @@ func (a *Application) closeResources() error {
 		a.buildCancel()
 		a.buildCancel = nil
 	}
+	a.buildWG.Wait()
 
 	if a.hnswIndex != nil {
-		slog.Info("saving hnsw index to disk")
-		if err := a.hnswIndex.Save(); err != nil {
-			slog.Warn("failed to save hnsw index", "error", err)
+		if a.hnswIndex.IsReady() {
+			slog.Info("saving hnsw index to disk")
+			if err := a.hnswIndex.Save(); err != nil {
+				slog.Warn("failed to save hnsw index", "error", err)
+			} else {
+				slog.Info("hnsw index saved", "vectors", a.hnswIndex.Stats())
+			}
 		} else {
-			slog.Info("hnsw index saved", "vectors", a.hnswIndex.Stats())
+			slog.Info("leaving the last complete hnsw index untouched")
 		}
 	}
 
@@ -736,106 +749,77 @@ func (a *Application) RebuildVectorIndex(ctx context.Context) error {
 		a.buildCancel()
 		a.buildCancel = nil
 	}
+	a.buildWG.Wait()
 	return a.hnswIndex.Rebuild(ctx)
 }
 
-// ReembedAll regenerates T2 embeddings from stored T0 content and updates the
-// model hash in T1/T2. The command is intentionally explicit because it can
-// be expensive on large memory stores.
+// ReembedAll computes and validates every replacement before an atomic database
+// promotion. Interruptions during encoding leave the authoritative rows intact.
 func (a *Application) ReembedAll(ctx context.Context) (int, error) {
 	a.operationMu.Lock()
 	defer a.operationMu.Unlock()
-	if a.config.Storage.Type == "postgres" {
-		return a.reembedAllPostgres(ctx)
+	if a.embedderLoadErr != nil {
+		return 0, fmt.Errorf("target embedding model failed to load; refusing to label fallback vectors as the configured model: %w", a.embedderLoadErr)
+	}
+	if a.config.Embeddings.UseSimpleEmbedder {
+		return 0, fmt.Errorf("reembedding requires the configured model embedder; simple embedder is enabled")
 	}
 	if a.buildCancel != nil {
 		a.buildCancel()
 		a.buildCancel = nil
 	}
-	rows, err := a.repository.DB().QueryContext(ctx, `SELECT id, content FROM verbatim ORDER BY created_at, id`)
+	a.buildWG.Wait()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	memories, err := readEmbeddingMigrationMemories(ctx, a.repository.DB(), a.config.Storage.Type == "postgres")
 	if err != nil {
-		return 0, fmt.Errorf("list memories for reembedding: %w", err)
+		return 0, err
 	}
-	type source struct {
-		id      []byte
-		content string
+	embeddings, err := encodeEmbeddingMigration(ctx, a.embedder, memories, a.config.Embeddings.ModelHash, a.config.Embeddings.Dimension)
+	if err != nil {
+		return 0, err
 	}
-	var sources []source
-	for rows.Next() {
-		var item source
-		if err := rows.Scan(&item.id, &item.content); err != nil {
-			_ = rows.Close()
-			return 0, fmt.Errorf("read memory for reembedding: %w", err)
-		}
-		sources = append(sources, item)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, fmt.Errorf("iterate memories for reembedding: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, fmt.Errorf("close memory scan for reembedding: %w", err)
+	candidate, err := a.buildEmbeddingMigrationIndex(ctx, embeddings)
+	if err != nil {
+		return 0, err
 	}
 
-	modelHash := a.config.Embeddings.ModelHash
-	updated := 0
-	for _, item := range sources {
-		id, err := uuid.FromBytes(item.id)
-		if err != nil {
-			return updated, fmt.Errorf("invalid memory ID during reembedding: %w", err)
-		}
-		vec, err := a.embedder.Encode(ctx, item.content)
-		if err != nil {
-			return updated, fmt.Errorf("embed memory %s: %w", id, err)
-		}
-		if len(vec) != a.config.Embeddings.Dimension {
-			return updated, fmt.Errorf("embedding dimension mismatch for %s: got %d, expected %d", id, len(vec), a.config.Embeddings.Dimension)
-		}
-		emb := entities.NewEmbedding(id, modelHash, vec).WithNormalization()
-		vectorBytes := make([]byte, len(emb.Vector)*4)
-		for i, value := range emb.Vector {
-			binary.LittleEndian.PutUint32(vectorBytes[i*4:], math.Float32bits(value))
-		}
-
-		tx, err := a.repository.Begin()
-		if err != nil {
-			return updated, fmt.Errorf("begin reembedding transaction for %s: %w", id, err)
-		}
-		result, err := tx.ExecContext(ctx,
-			`UPDATE embeddings SET model_hash = ?, dim = ?, vector = ?, normalized = ?, created_at = ? WHERE id = ?`,
-			modelHash, emb.Dim, vectorBytes, emb.Normalized, float64(emb.CreatedAt.Unix()), item.id,
-		)
-		if err != nil {
-			_ = tx.Rollback()
-			return updated, fmt.Errorf("update embedding %s: %w", id, err)
-		}
-		if affected, err := result.RowsAffected(); err != nil || affected != 1 {
-			_ = tx.Rollback()
-			return updated, fmt.Errorf("update embedding %s affected %d rows", id, affected)
-		}
-		result, err = tx.ExecContext(ctx,
-			`UPDATE fingerprints SET model_hash = ? WHERE verbatim_id = ?`, modelHash, item.id,
-		)
-		if err != nil {
-			_ = tx.Rollback()
-			return updated, fmt.Errorf("update fingerprint model %s: %w", id, err)
-		}
-		if affected, err := result.RowsAffected(); err != nil || affected != 1 {
-			_ = tx.Rollback()
-			return updated, fmt.Errorf("update fingerprint model %s affected %d rows", id, affected)
-		}
-		if err := tx.Commit(); err != nil {
-			return updated, fmt.Errorf("commit reembedding %s: %w", id, err)
-		}
-		updated++
+	tx, err := a.repository.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("begin atomic embedding promotion: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	if err := promoteEmbeddingMigration(ctx, tx, a.config.Storage.Type == "postgres", memories, embeddings); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit atomic embedding promotion: %w", err)
 	}
 
-	if a.hnswIndex != nil {
-		if err := a.hnswIndex.Rebuild(ctx); err != nil {
-			return updated, fmt.Errorf("rebuild HNSW after reembedding: %w", err)
+	if candidate != nil {
+		if err := a.hnswIndex.ReplaceFrom(candidate); err != nil {
+			return len(embeddings), fmt.Errorf("embeddings promoted; failed to persist the verified replacement HNSW index: %w", err)
 		}
 	}
-	return updated, nil
+	return len(embeddings), nil
+}
+
+// ReembedAllFor refuses a client request when a resident runtime loaded a
+// different model configuration. This prevents an old daemon from encoding
+// with its startup model while the CLI expects vectors for a newly configured
+// model.
+func (a *Application) ReembedAllFor(ctx context.Context, model, modelHash string, dimension int) (int, error) {
+	if a == nil || a.config == nil {
+		return 0, fmt.Errorf("reembedding application is not configured")
+	}
+	configured := a.config.Embeddings
+	if configured.CurrentModel != model || configured.ModelHash != modelHash || configured.Dimension != dimension {
+		return 0, fmt.Errorf("running MIRA runtime uses embedding model %q (hash %s, dimension %d), requested %q (hash %s, dimension %d); restart the daemon with the target configuration and retry",
+			configured.CurrentModel, configured.ModelHash, configured.Dimension, model, modelHash, dimension)
+	}
+	return a.ReembedAll(ctx)
 }
 
 // BeginOperation holds the shared runtime open while a normal memory operation
@@ -843,81 +827,6 @@ func (a *Application) ReembedAll(ctx context.Context) (int, error) {
 func (a *Application) BeginOperation() func() {
 	a.operationMu.RLock()
 	return a.operationMu.RUnlock
-}
-
-func (a *Application) reembedAllPostgres(ctx context.Context) (int, error) {
-	rows, err := a.repository.DB().QueryContext(ctx, `SELECT id, content FROM verbatim ORDER BY created_at, id`)
-	if err != nil {
-		return 0, fmt.Errorf("list memories for PostgreSQL reembedding: %w", err)
-	}
-	defer rows.Close()
-	type source struct {
-		id      uuid.UUID
-		content string
-	}
-	var sources []source
-	for rows.Next() {
-		var item source
-		if err := rows.Scan(&item.id, &item.content); err != nil {
-			return 0, fmt.Errorf("read memory for PostgreSQL reembedding: %w", err)
-		}
-		sources = append(sources, item)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate memories for PostgreSQL reembedding: %w", err)
-	}
-
-	modelHash := a.config.Embeddings.ModelHash
-	updated := 0
-	for _, item := range sources {
-		vec, err := a.embedder.Encode(ctx, item.content)
-		if err != nil {
-			return updated, fmt.Errorf("embed memory %s: %w", item.id, err)
-		}
-		if len(vec) != a.config.Embeddings.Dimension {
-			return updated, fmt.Errorf("embedding dimension mismatch for %s: got %d, expected %d", item.id, len(vec), a.config.Embeddings.Dimension)
-		}
-		emb := entities.NewEmbedding(item.id, modelHash, vec).WithNormalization()
-		vectorValues := make([]string, len(emb.Vector))
-		for i, value := range emb.Vector {
-			vectorValues[i] = fmt.Sprintf("%f", value)
-		}
-		vectorLiteral := "[" + strings.Join(vectorValues, ",") + "]"
-
-		tx, err := a.repository.Begin()
-		if err != nil {
-			return updated, fmt.Errorf("begin PostgreSQL reembedding transaction for %s: %w", item.id, err)
-		}
-		_, err = tx.ExecContext(ctx,
-			`UPDATE embeddings SET model_hash = $1, dim = $2, vector = $3::vector, normalized = $4, created_at = $5 WHERE id = $6`,
-			modelHash, emb.Dim, vectorLiteral, boolToInt(emb.Normalized), float64(emb.CreatedAt.Unix()), item.id)
-		if err != nil {
-			_ = tx.Rollback()
-			return updated, fmt.Errorf("update PostgreSQL embedding %s: %w", item.id, err)
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE fingerprints SET model_hash = $1 WHERE verbatim_id = $2`, modelHash, item.id); err != nil {
-			_ = tx.Rollback()
-			return updated, fmt.Errorf("update PostgreSQL fingerprint model %s: %w", item.id, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return updated, fmt.Errorf("commit PostgreSQL reembedding %s: %w", item.id, err)
-		}
-		updated++
-	}
-
-	if a.hnswIndex != nil {
-		if err := a.hnswIndex.Rebuild(ctx); err != nil {
-			return updated, fmt.Errorf("rebuild HNSW after PostgreSQL reembedding: %w", err)
-		}
-	}
-	return updated, nil
-}
-
-func boolToInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }
 
 // Run starts the MCP server
@@ -1060,10 +969,14 @@ func (a *Application) NewMCPServer() server.MCPServer {
 	if a.agentMemoryCtrl != nil {
 		miraTools := a.controller.ToolDefinitions()
 		agentMemoryTools := a.agentMemoryCtrl.ToolDefinitions()
-		allTools := make([]mcptypes.Tool, 0, len(miraTools)+len(agentMemoryTools))
+		listedSoulTools := agentMemoryTools
+		if a.config.MCP.ToolProfile == "minimal" {
+			listedSoulTools = nil
+		}
+		allTools := make([]mcptypes.Tool, 0, len(miraTools)+len(listedSoulTools))
 		allTools = append(allTools, miraTools...)
-		allTools = append(allTools, agentMemoryTools...)
-		slog.Info("MCP tools registered", "mira", len(miraTools), "soul", len(agentMemoryTools), "total", len(allTools))
+		allTools = append(allTools, listedSoulTools...)
+		slog.Info("MCP tools registered", "mira", len(miraTools), "soul", len(listedSoulTools), "profile", a.config.MCP.ToolProfile, "total", len(allTools))
 		s.HandleListTools(func(ctx context.Context, cursor *string) (*mcptypes.ListToolsResult, error) {
 			return &mcptypes.ListToolsResult{Tools: allTools}, nil
 		})

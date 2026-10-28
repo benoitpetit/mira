@@ -147,6 +147,38 @@ latencies into an SLO.
 values. It is not connected to the report validator and must not be used as
 benchmark evidence.
 
+## Real conversational benchmarks
+
+This repository does not yet contain a LoCoMo or LongMemEval runner, and no
+MIRA results on either dataset are claimed. The current `bench-locomo` target
+remains the synthetic selector microbenchmark above.
+
+Before building a real evaluation, obtain datasets from their upstream sources
+and follow their current terms: [LoCoMo's repository and CC BY-NC 4.0
+license](https://github.com/snap-research/LoCoMo) and the [LongMemEval
+repository](https://github.com/xiaowu0162/LongMemEval) / [cleaned dataset
+card](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned), which
+identify MIT licensing. Do not bundle the datasets in MIRA, publish derived
+conversation records, or run a commercial evaluation on LoCoMo under its
+noncommercial terms. Keep local copies in the ignored `benchmarks/data/`
+directory and do not send conversation contents to an external answer model or
+judge unless the operator explicitly configures and approves that service.
+
+A comparable MIRA evaluation should keep annotated questions and gold answers
+out of the searchable memory, freeze the exact ingestion/retrieval protocol,
+and report retrieval evidence coverage separately from answer quality and
+latency. Record dataset revision and checksum, MIRA commit, model and hash,
+backend, host, query set, prompt/judge identity, raw results, and repeated
+measurements. Any answer-generation or judge-based score must identify the
+provider and inherent evaluation limits.
+
+For the planned ablation, compare the full configuration with one-at-a-time
+removal of all nine selection factors: relevance (ρ), density (δ), recency (η),
+quality (q), belief calibration (β), overlap (σ), session (τ), causal relation
+(χ), and optional diversity (υ). Run query expansion on/off as a separate
+ablation. Do not change model or ranking defaults based on synthetic results
+or a single unreplicated real-data run.
+
 ## Comparisons
 
 The first release intentionally has no competitor leaderboard. A meaningful

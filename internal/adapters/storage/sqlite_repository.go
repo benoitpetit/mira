@@ -1124,6 +1124,26 @@ func (r *SQLiteRepository) ArchiveOldMemories(ctx context.Context) (*valueobject
 	return result, nil
 }
 
+// PreviewArchiveOldMemories implements ArchivePreviewRepository without writing lifecycle state.
+func (r *SQLiteRepository) PreviewArchiveOldMemories(ctx context.Context) (*valueobjects.ArchiveResult, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin read-only archive preview: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only transaction
+	now := float64(time.Now().Unix())
+	sessionIDs, sessionTokens, err := r.collectArchiveTargets(ctx, tx, "session_note", now-float64(r.opts.SessionNoteArchiveDays*24*60*60))
+	if err != nil {
+		return nil, err
+	}
+	debugIDs, debugTokens, err := r.collectArchiveTargets(ctx, tx, "debug_log", now-float64(r.opts.DebugLogArchiveDays*24*60*60))
+	if err != nil {
+		return nil, err
+	}
+	tokens := sessionTokens + debugTokens
+	return &valueobjects.ArchiveResult{SessionNotes: len(sessionIDs), DebugLogs: len(debugIDs), TokensArchived: tokens, TokensFreed: tokens}, nil
+}
+
 // ClearAll removes all memories and related data from the store.
 func (r *SQLiteRepository) ClearAll(ctx context.Context) error {
 	tx, err := r.db.BeginTx(ctx, nil)

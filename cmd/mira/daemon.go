@@ -432,7 +432,15 @@ func daemonOperationHandler(application *app.Application) daemon.OperationHandle
 			return map[string]bool{"rebuilt": true}, nil
 		}
 		if name == "reembed" {
-			count, err := application.ReembedAll(ctx)
+			var target struct {
+				Model     string `json:"model"`
+				ModelHash string `json:"model_hash"`
+				Dimension int    `json:"dimension"`
+			}
+			if err := json.Unmarshal(payload, &target); err != nil {
+				return nil, fmt.Errorf("decode reembed target: %w", err)
+			}
+			count, err := application.ReembedAllFor(ctx, target.Model, target.ModelHash, target.Dimension)
 			if err != nil {
 				return nil, err
 			}
@@ -445,6 +453,17 @@ func daemonOperationHandler(application *app.Application) daemon.OperationHandle
 		switch name {
 		case "migrate":
 			return map[string]bool{"ready": true}, nil
+		case "gc":
+			var input struct {
+				Apply bool `json:"apply"`
+			}
+			if err := json.Unmarshal(payload, &input); err != nil {
+				return nil, fmt.Errorf("decode gc input: %w", err)
+			}
+			if input.Apply {
+				return application.ArchiveMemoriesUC().Execute(ctx)
+			}
+			return application.ArchiveMemoriesUC().Preview(ctx)
 		case "status", "doctor":
 			return application.GetStatusUC().Execute(ctx)
 		case "query":

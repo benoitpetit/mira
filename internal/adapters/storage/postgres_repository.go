@@ -994,6 +994,26 @@ func (r *PostgreSQLRepository) ArchiveOldMemories(ctx context.Context) (*valueob
 	return result, nil
 }
 
+// PreviewArchiveOldMemories implements ArchivePreviewRepository without changing lifecycle state.
+func (r *PostgreSQLRepository) PreviewArchiveOldMemories(ctx context.Context) (*valueobjects.ArchiveResult, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin read-only PostgreSQL archive preview: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only transaction
+	now := float64(time.Now().Unix())
+	sessionIDs, sessionTokens, err := collectPostgresArchiveTargets(ctx, tx, "session_note", now-float64(r.opts.SessionNoteArchiveDays*24*60*60))
+	if err != nil {
+		return nil, err
+	}
+	debugIDs, debugTokens, err := collectPostgresArchiveTargets(ctx, tx, "debug_log", now-float64(r.opts.DebugLogArchiveDays*24*60*60))
+	if err != nil {
+		return nil, err
+	}
+	tokens := sessionTokens + debugTokens
+	return &valueobjects.ArchiveResult{SessionNotes: len(sessionIDs), DebugLogs: len(debugIDs), TokensArchived: tokens, TokensFreed: tokens}, nil
+}
+
 func collectPostgresArchiveTargets(ctx context.Context, tx *sql.Tx, ftype string, threshold float64) ([]uuid.UUID, int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT v.id, v.token_count FROM verbatim v JOIN fingerprints f ON v.id = f.verbatim_id WHERE v.created_at < $1 AND f.ftype = $2 AND COALESCE(v.lifecycle_state, 'active') = 'active'`, threshold, ftype)
 	if err != nil {

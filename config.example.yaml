@@ -8,27 +8,30 @@ storage:
     cache_size: -64000
     mmap_size: 268435456
     temp_store: MEMORY
+    encryption_key: "" # Optional SQLCipher key; without it mira.db is not encrypted
 
 embeddings:
   current_model: "sentence-transformers/all-MiniLM-L6-v2"
-  model_hash: "a2d8f3e9"
+  model_hash: "e9e2c8815f70dad4"
   dimension: 384
   batch_size: 32
   cache_size: 1000
 
 # HNSW Vector Index Configuration
-# Provides O(log n) approximate nearest neighbor search
+# Approximate nearest-neighbor search; no general complexity bound is claimed
 # Falls back to SQLite exact search during index building
 hnsw:
   M: 32                    # Max neighbors per node (tuned for better recall, see v0.4.2)
   Ml: 0.25                 # Level generation factor (0.25 = 1/ln(M))
+  seed: 42                 # Stable HNSW level generation; results still depend on insertion order and graph traversal ties
   ef_construction: 0       # INACTIVE — not supported by underlying hnsw library (coder/hnsw v0.4.0)
   ef_search: 100           # Size of dynamic candidate list for search (tuned, see v0.4.2)
+  encryption_key: ""       # Optional AES-256-GCM key; without it vectors.bin is not encrypted
 
 allocator:
   default_budget: 4000
   max_candidates: 100
-  early_pruning_threshold: 0.6
+  early_pruning_threshold: 0.6 # Deprecated compatibility field; recall uses extraction confidence
   session_window_seconds: 7200
   session_boost_beta: 0.2
   session_boost_max: 1.2
@@ -90,6 +93,7 @@ mcp:
   name: "mira"
   # Runtime-overwritten from the core build version.
   transport: "stdio"      # "stdio", "sse", or stateless "http" (POST /mcp)
+  tool_profile: "full"    # "full" advertises mira_* + soul_*; "minimal" advertises mira_* only
   address: "localhost:3001" # Bind address when transport is "sse" or "http"
   auth_token: ""            # Required for HTTP/SSE outside loopback; generated locally when empty
   timeout_seconds: 30

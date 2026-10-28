@@ -15,9 +15,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	mathrand "math/rand"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,12 +33,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// HNSWStore implements VectorStore using HNSW algorithm for O(log n) ANN search
+// HNSWStore implements VectorStore using hierarchical approximate nearest-neighbor search.
 type HNSWStore struct {
 	graph         *hnsw.Graph[node]
 	store         ports.EmbeddingSource
 	dimension     int
 	modelHash     string
+	options       HNSWOptions
 	indexPath     string
 	encryptionKey []byte // 32-byte AES-256 key; nil = no encryption
 	mu            sync.RWMutex
@@ -60,6 +64,7 @@ type HNSWOptions struct {
 	Ml             float64
 	EfConstruction int
 	EfSearch       int
+	Seed           int64
 }
 
 // DefaultHNSWOptions returns default HNSW options
@@ -69,6 +74,7 @@ func DefaultHNSWOptions() HNSWOptions {
 		Ml:             0.25,
 		EfConstruction: 200,
 		EfSearch:       50,
+		Seed:           42,
 	}
 }
 
@@ -77,6 +83,7 @@ func NewHNSWStore(store ports.EmbeddingSource, dimension int, indexPath string, 
 	h := &HNSWStore{
 		store:     store,
 		dimension: dimension,
+		options:   opts,
 		indexPath: indexPath,
 		idToUUID:  make(map[string]uuid.UUID),
 		uuidToID:  make(map[uuid.UUID]string),
@@ -87,8 +94,6 @@ func NewHNSWStore(store ports.EmbeddingSource, dimension int, indexPath string, 
 	// Register cosine distance function
 	hnsw.RegisterDistanceFunc("cosine", hnsw.DistanceFunc(util.CosineDistance))
 
-	// Create new empty graph
-	h.graph = hnsw.NewGraph[node]()
 	h.applyOptions(opts)
 
 	// Create index directory if needed
@@ -102,10 +107,18 @@ func NewHNSWStore(store ports.EmbeddingSource, dimension int, indexPath string, 
 }
 
 func (h *HNSWStore) applyOptions(opts HNSWOptions) {
-	h.graph.M = opts.M
-	h.graph.Ml = opts.Ml
-	h.graph.EfSearch = opts.EfSearch
-	h.graph.Distance = hnsw.DistanceFunc(util.CosineDistance)
+	h.options = opts
+	h.graph = h.newGraph()
+}
+
+func (h *HNSWStore) newGraph() *hnsw.Graph[node] {
+	graph := hnsw.NewGraph[node]()
+	graph.M = h.options.M
+	graph.Ml = h.options.Ml
+	graph.EfSearch = h.options.EfSearch
+	graph.Distance = hnsw.DistanceFunc(util.CosineDistance)
+	graph.Rng = mathrand.New(mathrand.NewSource(h.options.Seed))
+	return graph
 }
 
 // SetModelHash sets the expected embedding model hash for validation.
@@ -330,12 +343,7 @@ func (h *HNSWStore) AddCandidate(ctx context.Context, c *entities.Candidate) err
 	if h.graph.Len() == 0 {
 		// coder/hnsw can retain an empty layer after deleting the last node;
 		// replace it so the next Add starts from a valid empty graph.
-		m, ml, efSearch, distance := h.graph.M, h.graph.Ml, h.graph.EfSearch, h.graph.Distance
-		h.graph = hnsw.NewGraph[node]()
-		h.graph.M = m
-		h.graph.Ml = ml
-		h.graph.EfSearch = efSearch
-		h.graph.Distance = distance
+		h.graph = h.newGraph()
 	}
 
 	id := h.getNextID()
@@ -369,7 +377,7 @@ func (h *HNSWStore) ClearAll(ctx context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	h.graph = hnsw.NewGraph[node]()
+	h.graph = h.newGraph()
 	h.idToUUID = make(map[string]uuid.UUID)
 	h.uuidToID = make(map[uuid.UUID]string)
 	h.nextID = 0
@@ -402,16 +410,14 @@ func (h *HNSWStore) BuildFromStore(ctx context.Context) error {
 
 	// Rebuild from a clean graph. This method is also used for recovery after a
 	// stale/corrupt index and must not append a second copy of every vector.
-	graph := hnsw.NewGraph[node]()
-	graph.M = h.graph.M
-	graph.Ml = h.graph.Ml
-	graph.EfSearch = h.graph.EfSearch
-	graph.Distance = h.graph.Distance
-	h.graph = graph
+	h.graph = h.newGraph()
 	h.idToUUID = make(map[string]uuid.UUID, len(embeddings))
 	h.uuidToID = make(map[uuid.UUID]string, len(embeddings))
 	h.nextID = 0
 	h.ready = false
+	sort.Slice(embeddings, func(i, j int) bool {
+		return embeddings[i].ID.String() < embeddings[j].ID.String()
+	})
 
 	count := 0
 	modelHashMismatches := 0
@@ -537,6 +543,7 @@ func (h *HNSWStore) Save() error {
 			Embedding: embedding,
 		})
 	}
+	sort.Slice(nodes, func(i, j int) bool { return hnswNodeIDLess(nodes[i].ID, nodes[j].ID) })
 
 	// Build complete data structure
 	data := hnswIndexData{
@@ -677,20 +684,23 @@ func (h *HNSWStore) Load() error {
 			return err
 		}
 	}
+	sort.Slice(data.Nodes, func(i, j int) bool { return hnswNodeIDLess(data.Nodes[i].ID, data.Nodes[j].ID) })
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	graph := h.newGraph()
+	loadedIDToUUID := make(map[string]uuid.UUID, len(data.UUIDToID))
+	loadedUUIDToID := make(map[uuid.UUID]string, len(data.UUIDToID))
 
 	// Restore mappings
-	h.nextID = data.NextID
 	for uuidStr, id := range data.UUIDToID {
 		idUUID, err := uuid.Parse(uuidStr)
 		if err != nil {
 			log.Printf("[Vector] Warning: invalid UUID in index file: %s", uuidStr)
 			continue
 		}
-		h.uuidToID[idUUID] = id
-		h.idToUUID[id] = idUUID
+		loadedUUIDToID[idUUID] = id
+		loadedIDToUUID[id] = idUUID
 	}
 
 	// If we have saved nodes, rebuild the graph
@@ -706,23 +716,80 @@ func (h *HNSWStore) Load() error {
 				id:        nodeData.ID,
 				embedding: floatsToEmbedding(nodeData.Embedding),
 			}
-			h.graph.Add(n)
+			graph.Add(n)
 		}
 
 		// A partially materialized graph must stay unavailable to searches.
-		if h.graph.Len() != len(data.Nodes) {
-			return fmt.Errorf("index node count mismatch: loaded=%d, saved=%d", h.graph.Len(), len(data.Nodes))
+		if graph.Len() != len(data.Nodes) {
+			return fmt.Errorf("index node count mismatch: loaded=%d, saved=%d", graph.Len(), len(data.Nodes))
 		}
 
+		h.graph = graph
+		h.uuidToID = loadedUUIDToID
+		h.idToUUID = loadedIDToUUID
+		h.nextID = data.NextID
 		h.ready = true
 		log.Printf("[Vector] HNSW index loaded: %d vectors, %d mappings (saved at %s)",
-			h.graph.Len(), len(h.uuidToID), data.SavedAt.Format(time.RFC3339))
+			graph.Len(), len(h.uuidToID), data.SavedAt.Format(time.RFC3339))
 		return nil
 	}
 
+	h.graph = graph
+	h.uuidToID = loadedUUIDToID
+	h.idToUUID = loadedIDToUUID
+	h.nextID = data.NextID
+	h.ready = false
 	log.Printf("[Vector] HNSW mappings loaded: %d mappings, nextID=%d (graph will be rebuilt)",
 		len(h.uuidToID), h.nextID)
 	return nil
+}
+
+func hnswNodeIDLess(left, right string) bool {
+	leftIndex, leftErr := strconv.Atoi(strings.TrimPrefix(left, "node_"))
+	rightIndex, rightErr := strconv.Atoi(strings.TrimPrefix(right, "node_"))
+	if leftErr == nil && rightErr == nil {
+		return leftIndex < rightIndex
+	}
+	return left < right
+}
+
+// ReplaceFrom installs a fully built graph after an embedding migration has
+// promoted its authoritative vectors. The persisted index is rewritten only
+// after the candidate graph passed its complete-build checks.
+func (h *HNSWStore) ReplaceFrom(candidate *HNSWStore) error {
+	if candidate == nil || candidate == h {
+		return fmt.Errorf("candidate HNSW store is invalid")
+	}
+	candidate.mu.RLock()
+	if !candidate.ready {
+		candidate.mu.RUnlock()
+		return fmt.Errorf("candidate HNSW index is not ready")
+	}
+	if candidate.dimension != h.dimension || candidate.modelHash != h.modelHash {
+		candidate.mu.RUnlock()
+		return fmt.Errorf("candidate HNSW model mismatch: got hash=%s dimension=%d, expected hash=%s dimension=%d", candidate.modelHash, candidate.dimension, h.modelHash, h.dimension)
+	}
+	graph := candidate.graph
+	ids := make(map[string]uuid.UUID, len(candidate.idToUUID))
+	for id, memoryID := range candidate.idToUUID {
+		ids[id] = memoryID
+	}
+	uuidIDs := make(map[uuid.UUID]string, len(candidate.uuidToID))
+	for memoryID, id := range candidate.uuidToID {
+		uuidIDs[memoryID] = id
+	}
+	nextID := candidate.nextID
+	candidate.mu.RUnlock()
+
+	h.mu.Lock()
+	h.graph = graph
+	h.idToUUID = ids
+	h.uuidToID = uuidIDs
+	h.nextID = nextID
+	h.ready = true
+	h.mu.Unlock()
+
+	return h.Save()
 }
 
 // validateLoadedIndex rejects persisted graphs that do not exactly cover the

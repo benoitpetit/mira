@@ -22,6 +22,21 @@ type Embedder interface {
 	Encode(ctx context.Context, text string) ([]float32, error)
 }
 
+// QueryEmbedder optionally supports role-aware query encoding for models that
+// distinguish query text from indexed passages.
+type QueryEmbedder interface {
+	EncodeQuery(ctx context.Context, text string) ([]float32, error)
+}
+
+// EncodeQuery preserves the existing Embedder contract and uses role-aware
+// encoding only when the configured model provides it.
+func EncodeQuery(ctx context.Context, embedder Embedder, text string) ([]float32, error) {
+	if queryEmbedder, ok := embedder.(QueryEmbedder); ok {
+		return queryEmbedder.EncodeQuery(ctx, text)
+	}
+	return embedder.Encode(ctx, text)
+}
+
 // FingerprintExtractor defines the interface for fingerprint extraction (T0 -> T1/T2).
 // This is the main pipeline for transforming raw text into structured memory representations.
 type FingerprintExtractor interface {

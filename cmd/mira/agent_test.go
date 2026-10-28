@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -170,9 +171,72 @@ func TestNormalizeAgentEventAdaptsClientHookPayloads(t *testing.T) {
 	if err != nil || claude.Role != "user" || claude.Content == "" {
 		t.Fatalf("Claude hook payload was not normalized: %+v err=%v", claude, err)
 	}
-	windsurf, err := normalizeAgentEvent(strings.NewReader(`{"agent_action_name":"post_cascade_response","tool_info":{"response":"The response should stay concise."}}`), "windsurf", "response-complete", "manifest")
-	if err != nil || windsurf.Role != "assistant" || windsurf.Content == "" {
-		t.Fatalf("Windsurf hook payload was not normalized: %+v err=%v", windsurf, err)
+	windsurf, err := normalizeAgentEvent(strings.NewReader(`{"agent_action_name":"post_cascade_response","tool_info":{"response":"### Planner Response\\nThe response should stay concise.\\n### Tool Action\\ncommand output"}}`), "windsurf", "response-complete", "manifest")
+	if err != nil || windsurf.Role != agentbridge.RoleAssistant || windsurf.Content != "" {
+		t.Fatalf("mixed Windsurf response must not become assistant evidence: %+v err=%v", windsurf, err)
+	}
+}
+
+func TestNormalizeWindsurfResponseDoesNotCaptureMixedToolOutput(t *testing.T) {
+	event, err := normalizeAgentEvent(strings.NewReader(`{"agent_action_name":"post_cascade_response","tool_info":{"response":"### Planner Response\\nI will inspect the configuration.\\n### Tool Action\\nAPI_KEY=secret-from-command"}}`), "windsurf", "response-complete", "manifest")
+	if err != nil {
+		t.Fatalf("normalize Windsurf response: %v", err)
+	}
+	if event.Content != "" {
+		t.Fatalf("mixed Cascade response was accepted as assistant evidence: %q", event.Content)
+	}
+}
+
+func TestConfigureWindsurfAgentHooksUsesStructuredTranscript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"post_cascade_response":[{"command":"mira response"},{"command":"other hook"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := configureWindsurfAgentHooks(path, "mira prompt", true, "mira response")
+	if err != nil {
+		t.Fatalf("configure Windsurf hooks: %v", err)
+	}
+	var settings struct {
+		Hooks map[string][]map[string]any `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Hooks["post_cascade_response_with_transcript"]) != 1 {
+		t.Fatalf("structured transcript hook = %+v, want one MIRA handler", settings.Hooks["post_cascade_response_with_transcript"])
+	}
+	if len(settings.Hooks["post_cascade_response"]) != 1 || settings.Hooks["post_cascade_response"][0]["command"] != "other hook" {
+		t.Fatalf("legacy hook migration did not preserve other hooks: %+v", settings.Hooks["post_cascade_response"])
+	}
+}
+
+func TestNormalizeWindsurfTranscriptUsesOnlyAssistantPlannerResponses(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	transcriptDir := filepath.Join(home, ".windsurf", "transcripts")
+	if err := os.MkdirAll(transcriptDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(transcriptDir, "trajectory.jsonl")
+	content := strings.Join([]string{
+		`{"type":"user_input","user_input":{"user_response":"older question"}}`,
+		`{"type":"planner_response","planner_response":{"response":"Older assistant response"}}`,
+		`{"type":"user_input","user_input":{"user_response":"current question"}}`,
+		`{"type":"planner_response","planner_response":{"response":"I checked the configuration."}}`,
+		`{"type":"code_action","code_action":{"output":"TOOL_SECRET=never-capture"}}`,
+		`{"type":"planner_response","planner_response":{"response":"The configuration uses a local store."}}`,
+	}, "\n")
+	if err := os.WriteFile(transcript, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"agent_action_name":"post_cascade_response_with_transcript","tool_info":{"transcript_path":` + strconv.Quote(transcript) + `}}`
+	event, err := normalizeAgentEvent(strings.NewReader(payload), "windsurf", "response-complete", "manifest")
+	if err != nil {
+		t.Fatalf("normalize transcript response: %v", err)
+	}
+	if event.Role != agentbridge.RoleAssistant || event.Content != "I checked the configuration.\nThe configuration uses a local store." {
+		t.Fatalf("transcript event = %+v, want only assistant response from latest turn", event)
 	}
 }
 

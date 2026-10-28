@@ -23,11 +23,15 @@ Practical examples for using MIRA's MCP tools and optional REST HTTP API.
 
 ### Available MCP Tools
 
+The default `mcp.tool_profile: full` advertises all 14 `mira_*` and 8 `soul_*`
+tools. Setting it to `minimal` advertises the 14 `mira_*` tools only; the
+identity service remains registered in the server.
+
 | Tool | Description | Arguments |
 |------|-------------|-----------|
 | `mira_store` | Store a memory with T0/T1/T2 extraction | `content` (required), `wing` (required), `room`, `type`, `kind`, `valid_from`, `valid_until` (optional RFC3339 bounds) |
 | `mira_ingest` | Extract history memories from structured conversation messages | `messages` and `wing` (required), `room`, `include_assistant`, `min_chars`, `dry_run` (optional) |
-| `mira_recall` | Retrieve a greedily allocated context within a bounded rendered-body budget via the multi-stage pipeline. Supports multi-turn session injection | `query` (required), `budget` (optional), `wing` (optional), `room` (optional), `kind` (optional), `fallback_wings` (optional), `include_global` (optional), `session_id` (optional) |
+| `mira_recall` | Retrieve a greedily allocated context within an estimated-token budget via the multi-stage pipeline. Supports multi-turn session injection | `query` (required), `budget` (optional), `wing` (optional), `room` (optional), `kind` (optional), `fallback_wings` (optional), `include_global` (optional), `session_id`, `exclude_memory_ids`, `include_low_confidence` (optional) |
 | `mira_load` | Load full verbatim by ID | `id` (required) |
 | `mira_causal_chain` | Trace causal chain | `id` (required), `max_depth` (optional), `include_consequences` (optional) |
 | `mira_timeline` | Chronological reconstruction | `wing` (required), `room` (optional), `since` (optional), `until` (optional), `type` (optional) |
@@ -114,6 +118,9 @@ When storing with `mira_store`, you can specify a type or let MIRA auto-detect:
 
 ## Basic Operations
 
+Legacy `Tokens` labels in MIRA's store and status output use a local
+deterministic estimate. They do not report the receiving model's tokenizer.
+
 ### Store a Simple Fact
 
 ```json
@@ -189,6 +196,8 @@ Model: a1b2c3d4
 
 Session notes older than the configured threshold are eligible for explicit
 archival through `mira_archive`; MIRA does not run a background archive job.
+The `mira gc` CLI previews eligible rows by default and requires `--apply` to
+archive them; archival retains the source records.
 
 ---
 
@@ -215,31 +224,36 @@ archival through `mira_archive`; MIRA does not run a background archive job.
 - `fallback_wings` (optional): Comma-separated fallback wings to search if primary wing yields no results
 - `include_global` (optional): Search the shared `general` wing if the primary wing yields no results
 
+When `kind` is omitted, MIRA also searches `general` for `user` and `identity`
+memories and reserves 20% of the effective estimated-token budget for them.
+Unused reserved budget remains available to the other selected memories. An
+explicit `kind` filter keeps recall within that requested business role.
+
 **Internal Pipeline:**
 1. **Query Expansion** — generates semantic variants and averages their embeddings
 2. **Hybrid Search** — HNSW dense search + backend-native lexical search (SQLite FTS5 or PostgreSQL full-text)
 3. **RRF Fusion** — merges both result sets with Reciprocal Rank Fusion (k=60)
 4. **Search-Time Clustering** — deduplicates near-duplicate candidates
 5. **Tag Boost** — boosts candidates with matching extracted tags
-6. **Adaptive Threshold** — dynamic relevance floor (IQR/elbow/mean-stddev)
-7. **Greedy CBA Allocation** — budget-aware selection with render-mode downgrading
+6. **Adaptive Confidence Threshold** — filters on extraction confidence (IQR/elbow/mean-stddev)
+7. **Greedy CBA Allocation** — compares current score per estimated cost and chooses a representation that fits
 
 **Response:**
 ```
 === MIRA CONTEXT ===
-Query: What authentication method should I use for the API? | Budget: 2000 rendered units
+Query: What authentication method should I use for the API? | Budget: 2000 estimated tokens
 Wing: auth-service
 
---- [1] VERBATIM (18 rendered units) ---
+--- [1] VERBATIM (18 estimated tokens) ---
 The authentication service runs on port 8080 and uses JWT tokens with a 24-hour expiration.
 
---- [2] FINGERPRINT (12 rendered units) ---
+--- [2] FINGERPRINT (12 estimated tokens) ---
 [Type: fact | Date: 2026-04-09 | Wing: auth-service]
 - Subject: authentication service
 - Configuration: port 8080, JWT tokens, 24h expiration
 → T0:550e8400-e29b-41d4-a716-446655440000
 
-=== Total: 30/2000 rendered units (1.5%) ===
+=== Total: 30/2000 estimated tokens (1.5%) ===
 
 INSTRUCTIONS:
 - HEADER: Reference only, use mira_load(id) for full content
@@ -504,10 +518,12 @@ For complex architectural decisions requiring full context:
 
 ### Queries in Different Languages
 
-MIRA combines embedding similarity and lexical retrieval. Cross-language
-matches depend on the configured embedding model and are not guaranteed. A
-fallback with relaxed thresholds broadens candidate matching but does not
-translate the query.
+MIRA combines embedding similarity and lexical retrieval. The default
+`all-MiniLM-L6-v2` model is English-focused; cross-language matches depend on
+the configured model and are not guaranteed. MIRA supports multilingual E5
+query/passage prefixes, but French and code recall have not yet been evaluated
+locally. A fallback with relaxed thresholds broadens candidate matching but
+does not translate the query.
 
 ```json
 // French query against English memories
@@ -649,7 +665,7 @@ Storage:
   Embeddings: 1250 (models: [a1b2c3d4])
   Causal Nodes: 1250
   Causal Edges: 342
-  Total Tokens: 456780
+  Total estimated tokens: 456780
 
 Memory Distribution:
   Decisions: 45
@@ -764,7 +780,7 @@ Store a memory with automatic T0/T1/T2 extraction.
   "type": "decision",
   "facts": 3,
   "tokens": 12,
-  "model_hash": "a2d8f3e9"
+  "model_hash": "e9e2c8815f70dad4"
 }
 ```
 
@@ -886,7 +902,7 @@ Retrieve a greedily allocated context for a query using the full CBA pipeline
 | Field | Required | Description |
 |-------|----------|-------------|
 | `query` | yes | Search query text |
-| `budget` | no | Maximum of 100000 whitespace-delimited units counted in rendered memory bodies; omitted or zero uses the configured default (4000 by default). Queries with fewer than five whitespace-delimited words use 80% of the selected budget as the effective limit. Transport framing is excluded. This is an approximation, not a model-tokenizer count. Response fields `tokens` and `total_tokens` retain their names for compatibility and report these units. |
+| `budget` | no | Maximum of 100000 estimated tokens across rendered memory bodies; omitted or zero uses the configured default (4000 by default). Each body costs `ceil(max(1.3 × whitespace_words, Unicode_characters / 3.5))`. Queries with fewer than five whitespace-delimited words use 80% of the selected budget. Transport framing is excluded. This is not an exact model-tokenizer count. |
 | `wing` | no | Filter by wing |
 | `room` | no | Filter by room |
 | `fallback_wings` | no | Searched if primary wing returns no results |
@@ -900,7 +916,7 @@ Retrieve a greedily allocated context for a query using the full CBA pipeline
   "memories": [
     {
       "id": "550e8400-...",
-      "rendered": "--- [1] FINGERPRINT (45 rendered units) ---\nDecision: PostgreSQL...",
+      "rendered": "--- [1] FINGERPRINT (45 estimated tokens) ---\nDecision: PostgreSQL...",
       "mode": "fingerprint",
       "tokens": 45,
       "score": 0.92
@@ -908,9 +924,16 @@ Retrieve a greedily allocated context for a query using the full CBA pipeline
   ],
   "budget_used": 0.023,
   "total_tokens": 45,
+  "budget_unit": "estimated_tokens",
   "query": "Why did we choose PostgreSQL?"
 }
 ```
+
+The `tokens` and `total_tokens` keys remain for wire compatibility; they report
+the local estimated-token cost, not the receiving model's tokenizer output.
+The stored `token_count`, status totals, compression thresholds, and archive
+counts also use MIRA's local deterministic heuristic. They are estimates and
+must not be interpreted as exact model-token counts.
 
 **Example:**
 
@@ -1285,7 +1308,7 @@ No memories found matching query. Try:
 
 **Budget Exhausted:**
 ```
-=== Total: 4000/4000 rendered units (100.0%) ===
+=== Total: 4000/4000 estimated tokens (100.0%) ===
 Consider increasing budget or refining query
 ```
 
@@ -1342,8 +1365,8 @@ recall:
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `adaptive_threshold_method` | `iqr` | Method for dynamic relevance pruning |
-| `adaptive_threshold_floor` | `0.15` | Minimum relevance threshold |
+| `adaptive_threshold_method` | `iqr` | Method for dynamic extraction-confidence filtering |
+| `adaptive_threshold_floor` | `0.15` | Minimum extraction-confidence threshold |
 | `enable_fts5` | `true` | Enable SQLite FTS5 lexical search |
 | `rrf_k` | `60` | RRF constant for dense+lexical fusion |
 | `query_expansion.enabled` | `true` | Expand queries into semantic variants |

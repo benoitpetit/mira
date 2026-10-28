@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -164,6 +165,23 @@ func validModelConfig(path string) bool {
 
 // Encode implements Embedder
 func (c *CybertronEmbedder) Encode(ctx context.Context, text string) ([]float32, error) {
+	return c.encode(ctx, c.roleInput("passage", text))
+}
+
+// EncodeQuery uses the query role required by retrieval models such as E5.
+// Other configured models keep the existing input contract.
+func (c *CybertronEmbedder) EncodeQuery(ctx context.Context, text string) ([]float32, error) {
+	return c.encode(ctx, c.roleInput("query", text))
+}
+
+func (c *CybertronEmbedder) roleInput(role, text string) string {
+	if !strings.Contains(strings.ToLower(c.modelName), "multilingual-e5-") || strings.TrimSpace(text) == "" {
+		return text
+	}
+	return role + ": " + text
+}
+
+func (c *CybertronEmbedder) encode(ctx context.Context, text string) ([]float32, error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -211,15 +229,8 @@ func (c *CybertronEmbedder) Encode(ctx context.Context, text string) ([]float32,
 		vec32[i] = float32(v)
 	}
 
-	// Ensure correct dimension
 	if len(vec32) != c.dimension {
-		if len(vec32) > c.dimension {
-			vec32 = vec32[:c.dimension]
-		} else {
-			padded := make([]float32, c.dimension)
-			copy(padded, vec32)
-			vec32 = padded
-		}
+		return nil, fmt.Errorf("embedding dimension mismatch for model %s: got %d, expected %d", c.modelName, len(vec32), c.dimension)
 	}
 
 	return vec32, nil

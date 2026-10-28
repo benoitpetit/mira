@@ -84,6 +84,7 @@ func main() {
 		newMigrateCmd(),
 		newReindexCmd(),
 		newReembedCmd(),
+		newGCCmd(),
 		newDoctorCmd(),
 		newStatusCmd(),
 		newQueryCmd(),
@@ -504,8 +505,59 @@ func configureWindsurfMemoryHooks(path, binaryPath, miraConfigPath, wing string,
 		return nil, err
 	}
 	if includeAssistant {
-		if err := addHook("post_cascade_response"); err != nil {
+		// Migrate only MIRA's own legacy mixed-response hook. Other user hooks
+		// on post_cascade_response remain untouched.
+		removeHook := func(event string) {
+			entries, ok := hooks[event].([]any)
+			if !ok {
+				return
+			}
+			filtered := make([]any, 0, len(entries))
+			for _, entry := range entries {
+				hook, ok := entry.(map[string]any)
+				if !ok || hook["command"] != command {
+					filtered = append(filtered, entry)
+				}
+			}
+			if len(filtered) == 0 {
+				delete(hooks, event)
+			} else {
+				hooks[event] = filtered
+			}
+		}
+		removeHook("post_cascade_response")
+		if err := addHook("post_cascade_response_with_transcript"); err != nil {
 			return nil, err
+		}
+	} else {
+		entries, ok := hooks["post_cascade_response"].([]any)
+		if ok {
+			filtered := make([]any, 0, len(entries))
+			for _, entry := range entries {
+				hook, ok := entry.(map[string]any)
+				if !ok || hook["command"] != command {
+					filtered = append(filtered, entry)
+				}
+			}
+			if len(filtered) == 0 {
+				delete(hooks, "post_cascade_response")
+			} else {
+				hooks["post_cascade_response"] = filtered
+			}
+		}
+		if entries, ok := hooks["post_cascade_response_with_transcript"].([]any); ok {
+			filtered := make([]any, 0, len(entries))
+			for _, entry := range entries {
+				hook, ok := entry.(map[string]any)
+				if !ok || hook["command"] != command {
+					filtered = append(filtered, entry)
+				}
+			}
+			if len(filtered) == 0 {
+				delete(hooks, "post_cascade_response_with_transcript")
+			} else {
+				hooks["post_cascade_response_with_transcript"] = filtered
+			}
 		}
 	}
 	data, err := json.MarshalIndent(settings, "", "  ")
@@ -1094,8 +1146,10 @@ func newReembedCmd() *cobra.Command {
 		Long: `Regenerates T2 embeddings from stored T0 content, updates the model hash
 in T1/T2, and rebuilds HNSW. This can be expensive and requires --yes.
 
-The migration currently supports SQLite. It stops at the first failed memory
-and reports how many memories were already migrated. Take a backup first.`,
+The migration supports SQLite and PostgreSQL. MIRA computes and validates every
+replacement vector before atomically updating the database and promoting a
+complete replacement HNSW index. A failed preparation leaves stored vectors
+unchanged. The configured model must be available to this running application.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !confirm {
 				return fmt.Errorf("reembed changes every stored embedding; rerun with --yes")
@@ -1108,7 +1162,12 @@ and reports how many memories were already migrated. Take a backup first.`,
 			var result struct {
 				Count int `json:"count"`
 			}
-			if handled, err := runDaemonOperation(cmd.Context(), cfg, "reembed", nil, &result); err != nil {
+			target := struct {
+				Model     string `json:"model"`
+				ModelHash string `json:"model_hash"`
+				Dimension int    `json:"dimension"`
+			}{cfg.Embeddings.CurrentModel, cfg.Embeddings.ModelHash, cfg.Embeddings.Dimension}
+			if handled, err := runDaemonOperation(cmd.Context(), cfg, "reembed", target, &result); err != nil {
 				return fmt.Errorf("reembed: %w", err)
 			} else if handled {
 				fmt.Printf("Reembedded %d memories successfully.\n", result.Count)
@@ -1119,9 +1178,9 @@ and reports how many memories were already migrated. Take a backup first.`,
 				return fmt.Errorf("reembed: failed to initialize application: %w", err)
 			}
 			defer application.Close()
-			count, err := application.ReembedAll(context.Background())
+			count, err := application.ReembedAllFor(context.Background(), target.Model, target.ModelHash, target.Dimension)
 			if err != nil {
-				return fmt.Errorf("reembed: migrated %d memories before failure: %w", count, err)
+				return fmt.Errorf("reembed: %w", err)
 			}
 			fmt.Printf("Reembedded %d memories successfully.\n", count)
 			return nil

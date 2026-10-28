@@ -1909,6 +1909,62 @@ func TestFilterCandidatesByKindDoesNotMutateInputSlice(t *testing.T) {
 	}
 }
 
+func TestRecallReservesBudgetForUserIdentityMemoriesFromGeneralWing(t *testing.T) {
+	preference := createTestCandidateWithData("user-preference", time.Now(), 100, 100)
+	preference.Verbatim.Kind = valueobjects.KindUser
+	preference.Verbatim.Content = "The user prefers concise French responses."
+	identity := createTestCandidateWithData("identity", time.Now(), 100, 100)
+	identity.Verbatim.Kind = valueobjects.KindIdentity
+	identity.Verbatim.Content = "The assistant is a coding agent."
+	project := createTestCandidateWithData("project", time.Now(), 100, 100)
+	project.Verbatim.Kind = valueobjects.KindProject
+	project.Verbatim.Content = "MIRA uses a shared local daemon."
+
+	queriedGeneral := false
+	store := &mockRecallVectorStore{searchFunc: func(_ context.Context, _ []float32, _ int, wing, _ *string) ([]*entities.Candidate, error) {
+		if wing != nil && *wing == "general" {
+			queriedGeneral = true
+			return []*entities.Candidate{preference, identity}, nil
+		}
+		return []*entities.Candidate{project}, nil
+	}}
+	config := DefaultRecallMemoryConfig()
+	config.DefaultBudget = 1000
+	config.EnableFTS5 = false
+	config.QueryExpansionEnabled = false
+	config.ThresholdFloor = 0
+	config.ThresholdCeiling = 1
+	uc := NewRecallMemory(store, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
+	wing := "project"
+	output, err := uc.Execute(context.Background(), RecallMemoryInput{
+		Query: "please apply my preferences",
+		Wing:  &wing,
+	})
+	if err != nil {
+		t.Fatalf("recall failed: %v", err)
+	}
+	if !queriedGeneral {
+		t.Fatal("recall did not search the general wing alongside the project wing")
+	}
+	selected := make(map[uuid.UUID]bool, len(output.Memories))
+	for _, memory := range output.Memories {
+		selected[memory.CandidateID] = true
+	}
+	for name, candidate := range map[string]*entities.Candidate{
+		"user preference": preference,
+		"identity memory": identity,
+		"project memory":  project,
+	} {
+		if !selected[candidate.ID()] {
+			t.Errorf("%s was not selected: %+v", name, output.Memories)
+		}
+	}
+	if output.TotalTokens > 800 {
+		t.Fatalf("selected estimated cost %d exceeds effective budget 800", output.TotalTokens)
+	}
+}
+
 func TestScoreCandidatesAppliesBoundedBeliefCalibration(t *testing.T) {
 	config := DefaultRecallMemoryConfig()
 	config.BeliefCalibration = func(uuid.UUID) float64 { return 9 }

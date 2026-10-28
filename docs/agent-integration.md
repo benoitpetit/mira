@@ -16,8 +16,10 @@ mira agent doctor
 ```
 
 The installation writes `.mira/agent.yaml`. `wing: auto` becomes a stable
-identifier derived from the normalized project path, so two projects do not
-accidentally share a memory wing.
+identifier derived from the normalized `origin` Git remote, so a checkout moved
+to another directory keeps its memory wing. Repositories without a readable
+`origin` use the normalized project path. Pass `--wing <name>` to choose or
+override the wing explicitly.
 
 | Policy | Automatic capture | Recall injection | Assistant capture |
 |---|---|---|---|
@@ -41,6 +43,11 @@ assistant captures, while secrets are still redacted. Tool output is never
 stored as user or assistant evidence. Secret redaction also runs at the shared
 memory write boundary, so MCP, REST, CLI, Go API, hook, and daemon-backed writes
 receive the same protection.
+
+For Windsurf assistant capture, MIRA uses `post_cascade_response_with_transcript`
+and reads only `planner_response` records from the latest user turn. Code,
+command, and other tool-action records are skipped. The older mixed
+`post_cascade_response` payload is no longer stored as assistant evidence.
 
 ## Client behavior
 

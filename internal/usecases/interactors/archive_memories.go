@@ -46,3 +46,16 @@ func (uc *ArchiveMemories) Execute(ctx context.Context) (*ArchiveMemoriesOutput,
 		Result: result,
 	}, nil
 }
+
+// Preview reports eligible memories without changing lifecycle state or indexes.
+func (uc *ArchiveMemories) Preview(ctx context.Context) (*ArchiveMemoriesOutput, error) {
+	previewRepo, ok := uc.statsRepo.(ports.ArchivePreviewRepository)
+	if !ok {
+		return nil, fmt.Errorf("archive preview is not supported by this repository")
+	}
+	result, err := previewRepo.PreviewArchiveOldMemories(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to preview archive: %w", err)
+	}
+	return &ArchiveMemoriesOutput{Result: result}, nil
+}

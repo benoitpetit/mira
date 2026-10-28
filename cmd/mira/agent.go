@@ -1044,9 +1044,29 @@ func configureWindsurfAgentHooks(path, promptCommand string, includeAssistant bo
 		}
 		hooks[event] = append(entries, map[string]any{"command": command})
 	}
+	remove := func(event, command string) {
+		entries, ok := hooks[event].([]any)
+		if !ok {
+			return
+		}
+		filtered := make([]any, 0, len(entries))
+		for _, entry := range entries {
+			item, isMap := entry.(map[string]any)
+			if !isMap || item["command"] != command {
+				filtered = append(filtered, entry)
+			}
+		}
+		if len(filtered) == 0 {
+			delete(hooks, event)
+		} else {
+			hooks[event] = filtered
+		}
+	}
 	add("pre_user_prompt", promptCommand)
+	remove("post_cascade_response", assistantCommand)
+	remove("post_cascade_response_with_transcript", assistantCommand)
 	if includeAssistant {
-		add("post_cascade_response", assistantCommand)
+		add("post_cascade_response_with_transcript", assistantCommand)
 	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
@@ -1121,8 +1141,9 @@ func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string
 		ThreadID      string `json:"thread_id"`
 		AgentAction   string `json:"agent_action_name"`
 		ToolInfo      struct {
-			UserPrompt string `json:"user_prompt"`
-			Response   string `json:"response"`
+			UserPrompt     string `json:"user_prompt"`
+			Response       string `json:"response"`
+			TranscriptPath string `json:"transcript_path"`
 		} `json:"tool_info"`
 	}
 	decoder := json.NewDecoder(input)
@@ -1141,9 +1162,18 @@ func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string
 	if event.Content == "" {
 		if event.EventName == agentbridge.EventSessionCompacted || event.EventName == agentbridge.EventSessionEnd {
 			event.Role = ""
+		} else if payload.AgentAction == "post_cascade_response_with_transcript" {
+			event.Role = agentbridge.RoleAssistant
+			content, err := readWindsurfAssistantResponse(payload.ToolInfo.TranscriptPath)
+			if err != nil {
+				return agentbridge.Event{}, err
+			}
+			event.Content = content
 		} else if eventName == agentbridge.EventResponseComplete || payload.HookEventName == "Stop" || payload.AgentAction == "post_cascade_response" {
 			event.Role = agentbridge.RoleAssistant
-			event.Content = firstNonEmpty(payload.LastAssistant, payload.ToolInfo.Response)
+			// Windsurf's post_cascade_response contains assistant turns mixed
+			// with tool actions. Only a separate assistant field is safe here.
+			event.Content = payload.LastAssistant
 		} else {
 			event.Role = agentbridge.RoleUser
 			event.Content = firstNonEmpty(payload.Prompt, payload.UserInput, payload.Message, payload.ToolInfo.UserPrompt)

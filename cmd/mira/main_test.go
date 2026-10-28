@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -387,6 +388,10 @@ func TestConfigureClientMemoryHooksAddsAssistantStopOnOptIn(t *testing.T) {
 
 func TestConfigureWindsurfMemoryHooksHonorsAssistantOptIn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hooks.json")
+	command := windsurfMemoryHookCommand("/bin/mira", "/project/.mira/config.yaml", "api")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"post_cascade_response":[{"command":`+strconv.Quote(command)+`},{"command":"other hook"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	data, err := configureWindsurfMemoryHooks(path, "/bin/mira", "/project/.mira/config.yaml", "api", false)
 	if err != nil {
 		t.Fatalf("configureWindsurfMemoryHooks failed: %v", err)
@@ -399,8 +404,8 @@ func TestConfigureWindsurfMemoryHooksHonorsAssistantOptIn(t *testing.T) {
 	if _, ok := hooks["pre_user_prompt"]; !ok {
 		t.Error("missing user prompt hook")
 	}
-	if _, ok := hooks["post_cascade_response"]; ok {
-		t.Error("assistant response hook should require opt-in")
+	if entries := hooks["post_cascade_response"].([]any); len(entries) != 1 {
+		t.Errorf("legacy mixed-response hook was not removed or user hook lost: %+v", entries)
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
@@ -412,8 +417,11 @@ func TestConfigureWindsurfMemoryHooksHonorsAssistantOptIn(t *testing.T) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := settings["hooks"].(map[string]any)["post_cascade_response"]; !ok {
-		t.Error("missing opted-in assistant response hook")
+	if _, ok := settings["hooks"].(map[string]any)["post_cascade_response_with_transcript"]; !ok {
+		t.Error("missing opted-in structured transcript hook")
+	}
+	if entries := settings["hooks"].(map[string]any)["post_cascade_response"].([]any); len(entries) != 1 {
+		t.Errorf("mixed-response MIRA hook remains or user hook lost: %+v", entries)
 	}
 }
 

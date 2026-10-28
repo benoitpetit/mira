@@ -101,7 +101,7 @@ Each memory is stored in three forms — full text (T0), structured facts (T1), 
 **MIRA provides:**
 
 - **Context Budget Allocation (CBA)** — combines eight core scoring signals and a bounded diversity modifier
-- **Triple representation (T0/T1/T2)** — adaptive rendering from full text down to a 5-token header
+- **Triple representation (T0/T1/T2)** — adaptive rendering from full text down to a compact summary with a T0 reference
 - **Hybrid search** — approximate HNSW vector search + backend-native lexical search, fused with Reciprocal Rank Fusion
 - **Causal graph** — automatic detection of cause-effect relationships between memories
 - **Clean architecture** — hexagonal, fully tested, extensible
@@ -118,7 +118,7 @@ Text input  →  T1/T2 extraction  →  SQLite (T0 + T1) + HNSW index (T2)
 
 When a memory is stored, the native extractor produces:
 
-- **T1** — a structured JSON fingerprint (~15% of original tokens)
+- **T1** — a structured JSON fingerprint (~15% of T0's estimated token cost)
 - **T2** — a 384-dimensional embedding for semantic search
 
 Both are derived atomically and stored alongside the original verbatim (T0).
@@ -129,16 +129,16 @@ Both are derived atomically and stored alongside the original verbatim (T0).
 Query  →  Embed  →  HNSW top-100 (+ SQL lexical)  →  RRF fusion  →  CBA scoring  →  Greedy selection
 ```
 
-The CBA algorithm selects memories greedily against a budget of whitespace-delimited units in rendered memory bodies. This is a deterministic approximation, not a model tokenizer count. It adjusts each memory's render mode (Verbatim / Fingerprint / Header) based on the remaining budget.
+The CBA selector greedily chooses the candidate with the best current score per estimated budget cost, then uses its richest representation that fits the remaining budget. Costs use a local estimate, not a model-specific tokenizer, and this heuristic does not guarantee a globally optimal selection.
 
 ### CBA Composite Score
 
-**S(m | S) = ρ × δ × η × q × β × (1−σ(S)) × τ(S) × χ(S) × υ(S)**, eligible when **ρ ≥ θ**
+**S(m | S) = ρ × δ × η × q × β × (1−σ(S)) × τ(S) × χ(S) × υ(S)**
 
 | Symbol | Dimension | Formula |
 |--------|-----------|---------|
 | ρ | Semantic relevance | cos(embedding_m, query) |
-| δ | Information density | sigmoid(facts / √rendered units) |
+| δ | Information density | sigmoid(facts / √stored content-size estimate) |
 | η | Temporal weight | exp(−λ × age) |
 | q | Quality envelope | extraction confidence × validation freshness × active lifecycle |
 | β | Belief calibration | bounded local calibration in [0.75, 1.2] |
@@ -146,13 +146,13 @@ The CBA algorithm selects memories greedily against a budget of whitespace-delim
 | τ | Session boost | Configured boost for active/previous session context |
 | χ | Causal relation factor | preserves and weights reliable causal neighbours |
 | υ | Diversity modifier | optional boost for newly covered subjects |
-| ρ ≥ θ | Relevance gate | candidate must meet the configured relevance floor; bounded fallback applies if none do |
 
 The eight core signals are ρ, δ, η, q, β, σ, τ and χ. `υ` is an optional
-diversity modifier. The relevance floor is a separate gate, not a score
-multiplier. Marginal scores are recomputed against the memories already
-selected, and non-active lifecycle rows are excluded. The heuristic does not
-guarantee globally optimal information per budget unit.
+diversity modifier. Relevance contributes once as a score signal. The adaptive
+eligibility filter is based on extraction confidence, not a second cosine
+threshold. Marginal scores are recomputed against already selected memories,
+and non-active lifecycle rows are excluded. The heuristic does not guarantee
+globally optimal information per budget unit.
 
 ---
 
@@ -165,7 +165,7 @@ The human brain does not record everything with the same fidelity. MIRA mimics t
 The complete original text, stored as UTF-8 (max 64 KB). Used when the budget allows full context.
 
 - **Storage:** full UTF-8 text
-- **Cost:** ~200 tokens
+- **Cost:** ~200 estimated tokens
 
 ### T1 — Fingerprint (Semantic Memory)
 
@@ -184,7 +184,7 @@ A structured canonical JSON with extracted facts, entities, decisions, and relat
 ```
 
 - **Storage:** canonical JSON
-- **Cost:** ~30 tokens (15% of T0)
+- **Cost:** ~30 estimated tokens (about 15% of T0)
 
 ### T2 — Embedding (Search Index)
 
@@ -207,10 +207,10 @@ A 384-dimensional float32 vector used exclusively for HNSW similarity search. Ne
 
 ## The CBA Algorithm
 
-### Algorithm (O(n²))
+### Greedy algorithm
 
 ```
-INPUT:  Query q, Budget B (tokens), Wing w, Room r
+INPUT:  Query q, Budget B (estimated tokens), Wing w, Room r
 OUTPUT: List of memories with render mode
 
 1. EMBEDDING
@@ -220,9 +220,9 @@ OUTPUT: List of memories with render mode
    C ← HNSW_Search(e_q, N=100, w, r)          // approximate nearest-neighbor candidates
    If HNSW not ready: C ← BruteForce_SQL(... )  // Portable fallback
 
-3. RELEVANCE PRUNING
-   C' ← { c ∈ C : ρ(c,q) ≥ configured_floor }
-   If C' = ∅: C' ← top-max_candidates(C) by ρ
+3. CONFIDENCE FILTER
+   C' ← candidates whose extraction confidence meets the adaptive threshold
+   If explicitly requested, include lower-confidence candidates
 
 4. INITIAL SCORING
    For each c ∈ C':
@@ -237,27 +237,29 @@ OUTPUT: List of memories with render mode
         causal ← confirmed relation factor against S
         session ← current/previous session factor
         diversity ← newly covered subject factor
-      c ← highest current score (UUID breaks ties)
-      mode, body, cost ← first representation that fits B − used
+      For each c, choose its richest available representation that fits B − used
+      cost(c) ← estimated budget cost of that rendered body
+      c ← highest current score / cost(c) (UUID breaks ties)
       If no representation fits: remove c from remaining; continue
-      Add c and body to S; used ← used + whitespace-unit count(body)
+      Add c and body to S; used ← used + cost(c)
       Remove c from remaining
 
 6. RETURN S in greedy selection order
 ```
 
+Each rendered body costs `ceil(max(1.3 × whitespace_words, Unicode_characters / 3.5))`.
 Queries with fewer than five whitespace-delimited words use 80% of the selected
-budget as their effective limit. `B` counts whitespace-delimited units in rendered memory bodies, excluding
-transport framing. It is a deterministic approximation, not a model-tokenizer
-count. The greedy heuristic does not guarantee a global optimum.
+budget. Transport framing is excluded. This is a planning estimate, not an
+exact count from the agent's tokenizer. The greedy heuristic does not guarantee
+a global optimum and can return no memories when no candidate passes the
+configured quality threshold.
 
 ### Adaptive Render Modes
 
-| Remaining budget | Mode | Tokens | Content |
-|-----------------|------|--------|---------|
-| < 100 | Header | 2–5 | `[type\|date\|wing]` |
-| < 1000 | Fingerprint | ~15% | Essential T1 facts |
-| ≥ 1000 | Verbatim | 100% | Full T0 text |
+| Available representations | Selection rule | Content |
+|-------------------------|-----------------|---------|
+| Verbatim, compressed summary, fingerprint, header | Use the richest representation that fits; candidate choice compares score per estimated cost | Full text or progressively shorter structured context |
+| Header | Includes a short summary when available, followed by the T0 reference | Brief context plus a path to load the source |
 
 ---
 
@@ -285,17 +287,20 @@ Candidates are grouped by cosine similarity ≥ 0.88. Near-duplicates collapse t
 
 The `memory_tags` table indexes extracted entities, subjects, and keywords. Candidates matching query tags receive a small additive relevance boost.
 
-### 5. Adaptive Threshold
+### 5. Adaptive Extraction-Confidence Threshold
 
-Instead of a fixed 0.6 floor, MIRA supports three dynamic methods:
+The configured method filters on extraction confidence, not semantic relevance:
 
 | Method | Description | Default |
 |--------|-------------|---------|
-| `iqr` | First quartile of score distribution | Yes |
+| `iqr` | First quartile of extraction-confidence values | Yes |
 | `elbow` | Largest derivative drop | |
 | `mean_stddev` | mean − stddev | |
 
-Threshold is clamped between 0.15 (floor) and 0.75 (ceiling).
+The threshold is clamped between 0.15 (floor) and 0.75 (ceiling). With fewer
+than three confidence values, the threshold is 0.3. If all candidates are
+filtered, recall can return no memories; `include_low_confidence` is an
+explicit exploratory option.
 
 ### 6. Heuristic Reranker (Optional)
 
@@ -644,9 +649,18 @@ bash scripts/restore-mira.sh .mira.backup.20260901 .mira --force
 # Rebuild the derived HNSW index from the authoritative SQL embeddings
 mira reindex
 
-# Migrate all embeddings to the configured model (backup first)
+# Migrate every embedding atomically to the configured model (backup first)
 mira reembed --yes
 ```
+
+If a local daemon is running, it must have loaded the same configured model,
+hash, and dimension as the CLI. Restart it after changing the embedding
+configuration, then run `mira reembed --yes`.
+
+Changing the configured model does not change database vectors until the
+transactional re-embedding succeeds. If it fails before promotion, restore the
+previous model configuration and restart MIRA before using recall; the old
+vectors remain authoritative.
 
 > **Your AI memory belongs to you.** No lock-in, no cloud dependency. Export, backup, or migrate at any time.
 
@@ -685,17 +699,17 @@ mira reembed --yes
 Query: Why did we choose PostgreSQL? | Budget: 2000
 Wing: backend-team
 
---- [1] FINGERPRINT (45 tokens) ---
+--- [1] FINGERPRINT (45 estimated tokens) ---
 Decision: PostgreSQL Migration
 Rejected: MySQL, MongoDB
 Reason: ACID, team expertise
 Approved by: CTO
 Assigned: Jean
 
---- [2] VERBATIM (120 tokens) ---
+--- [2] VERBATIM (120 estimated tokens) ---
 We decided to migrate to PostgreSQL for v2...
 
-=== Total: 165/2000 tokens (8.3%) ===
+=== Total: 165/2000 estimated tokens (8.3%) ===
 ```
 
 #### Causal Chain
@@ -732,7 +746,7 @@ storage:
 
 embeddings:
   current_model: "sentence-transformers/all-MiniLM-L6-v2"
-  model_hash: "a2d8f3e9"
+  model_hash: "e9e2c8815f70dad4"
   dimension: 384
   batch_size: 32
   cache_size: 1000
@@ -740,13 +754,15 @@ embeddings:
 hnsw:
   M: 32
   Ml: 0.25
+  seed: 42
   ef_construction: 0   # inactive — not supported by underlying library
   ef_search: 100
+  encryption_key: ""  # Optional; otherwise vectors.bin is not encrypted
 
 allocator:
   default_budget: 4000
   max_candidates: 100
-  early_pruning_threshold: 0.6
+  early_pruning_threshold: 0.6 # Deprecated compatibility field; recall uses extraction confidence
   session_window_seconds: 7200
   session_boost_beta: 0.2
   session_boost_max: 1.2
@@ -801,6 +817,7 @@ mcp:
   name: "mira"
   # mcp.version is set from the core build version at runtime.
   transport: "stdio"   # "stdio", "sse", or stateless "http" at /mcp
+  tool_profile: "full" # "full" advertises mira_* + soul_*; "minimal" advertises mira_* only
   address: "localhost:3001"
   auth_token: ""         # required for HTTP/SSE when address is not loopback
   timeout_seconds: 30
@@ -830,7 +847,9 @@ webhooks:
 
 Set `MIRA_SQLITE_KEY` to encrypt the SQLite database with SQLCipher. The key
 is applied before WAL is enabled, so a newly created database is encrypted from
-its first page. Keep the key outside the configuration file whenever possible.
+its first page. Set `MIRA_HNSW_KEY` or `hnsw.encryption_key` to encrypt the
+separate HNSW index. Encryption is opt-in: without these keys the database and
+vector index are not encrypted. Keep keys outside the configuration file.
 
 ---
 
@@ -842,14 +861,17 @@ MIRA stores memories locally by default and uses a local embedding model by defa
 
 The default embedding and native extraction paths run locally. If Ollama
 extraction or network MCP is enabled, requests use the configured endpoint.
-Agent-hook secret redaction applies to that hook capture path; direct MCP, REST,
-and CLI writes do not share an automatic secret rejection policy. Review and
-redact sensitive content before storing it.
+The shared memory-store use case redacts recognized secret patterns for hook,
+MCP, REST, and CLI writes. Redaction is pattern-based rather than a complete
+secret classifier, so review sensitive content before storing it.
 
 `mira_archive` explicitly archives eligible old session notes and debug logs
 using configured age thresholds. It is not a background retention scheduler;
 archived records remain stored and available in timeline history, while active
 recall excludes them. Use `mira_clear_memory` for permanent deletion.
+
+`mira gc` previews eligible records by default. Pass `--apply` to archive them;
+archived rows remain stored and can be restored.
 
 ### When to use each type
 
@@ -894,6 +916,10 @@ Agent identity and continuity are part of MIRA's core MCP surface. These tools
 share the MIRA database, recall pipeline and token budget; they are available
 automatically under the `soul_*` prefix.
 
+The default `mcp.tool_profile: full` advertises all 14 `mira_*` and 8 `soul_*`
+tools. Set it to `minimal` to advertise only the 14 `mira_*` tools; the
+built-in identity service remains available in the server.
+
 | Tool | Description | Main arguments |
 |------|-------------|----------------|
 | `soul_capture` | Capture and version identity from a conversation | `agent_id`, `conversation`, `model_id`, `session_id`, `behavioral_metrics` |
@@ -937,8 +963,11 @@ When recalling from a specific wing yields no results, `mira_recall` supports co
 ### Project and global memory
 
 Use a project name as the `wing` for project-specific memories. Shared preferences
-and conventions belong in the reserved `general` wing. A project recall can include
-that shared memory only when it has no useful project result:
+and conventions belong in the reserved `general` wing. When `kind` is omitted,
+recall also searches that wing for `user` and `identity` memories, reserving 20%
+of the effective estimated-token budget for them. Unused reserved budget remains
+available to the other results. Other `general` memories remain subject to
+`include_global` fallback behavior:
 
 ```bash
 # Store a shared preference
@@ -968,7 +997,11 @@ and the JSON, Markdown, and Mem0 export/import formats.
 
 ### Multilingual Search
 
-`mira_recall` can match paraphrases through embeddings and lexical retrieval. Cross-language results depend on the configured embedding model and are not guaranteed; relaxed fallback thresholds do not translate the query.
+`mira_recall` can match paraphrases through embeddings and lexical retrieval.
+The default `all-MiniLM-L6-v2` model is English-focused; cross-language results
+depend on the configured embedding model and are not guaranteed. Multilingual
+E5 is configurable, but French and code quality have not been measured here.
+The broader fallback search does not translate the query.
 
 ```json
 {
@@ -1089,8 +1122,7 @@ See [docs/API_REFERENCES.md](docs/API_REFERENCES.md) for full request/response s
 |-----------|------------|-------|
 | Store T0, T1, T2 | O(1) | Atomic insertion |
 | Vector search | Approximate nearest-neighbor search | HNSW ANN; latency depends on index, data, and host |
-| CBA scoring | O(n²) practical greedy selection | n = candidates |
-| Greedy allocation | O(n²) | Recomputes marginal scores after each selection |
+| CBA allocation | Greedy score-per-estimated-cost heuristic | No asymptotic or global-optimum guarantee is claimed |
 | Causal graph BFS | O(V+E) | V = nodes, E = edges |
 
 ### Benchmarking
@@ -1128,7 +1160,7 @@ separate backend-specific reports.
 - **LRU Cache** — 1000 entries for query embeddings
 - **HNSW Persistence** — fast index reload on restart
 - **SQLite WAL Mode** — concurrent read/write performance
-- **Adaptive Threshold** — lowered relevance floor for small corpora (< 10 memories)
+- **Adaptive Threshold** — filters low extraction-confidence candidates; it is not a small-corpus relevance floor
 - **Default Room Mapping** — auto-assigns standard rooms based on memory type
 
 ---
@@ -1244,7 +1276,7 @@ or download binaries from [GitHub Releases](https://github.com/benoitpetit/mira/
 
 ### Key Libraries
 
-- deterministic local token estimation — shared by MIRA recall and built-in identity memory, with no tokenizer dependency
+- local estimated-token cost calculation — shared by MIRA recall and built-in identity memory, with no tokenizer dependency
 - Native Go implementation — rule-based NLP/NER
 - [cybertron](https://github.com/nlpodyssey/cybertron) — Transformer embeddings
 - [hnsw](https://github.com/coder/hnsw) — HNSW graphs
@@ -1256,6 +1288,12 @@ or download binaries from [GitHub Releases](https://github.com/benoitpetit/mira/
 - **Dimensions:** 384
 - **Size:** ~80 MB
 - **Performance:** not published; depends on host, model runtime, and batch size
+
+The default MiniLM model is English-focused. MIRA also supports configuring
+[`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small)
+with the required `query:` / `passage:` prefixes and a transactional
+`mira reembed`. We have not yet measured French or code recall quality, so the
+default model remains unchanged until a representative evaluation is available.
 
 ---
 

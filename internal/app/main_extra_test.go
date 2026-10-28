@@ -192,6 +192,41 @@ func TestApplicationMCPServerPreservesAllToolDefinitions(t *testing.T) {
 	}
 }
 
+func TestMinimalMCPProfileHidesOnlySoulToolDefinitions(t *testing.T) {
+	controller := mcpserver.NewController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	soul := agentmemory.NewController(nil)
+	cfg := config.Default()
+	cfg.MCP.ToolProfile = "minimal"
+	application := &Application{config: cfg, controller: controller, agentMemoryCtrl: soul}
+
+	got, err := application.NewMCPServer().Request(context.Background(), "tools/list", json.RawMessage("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := got.(*mcptypes.ListToolsResult)
+	if !ok {
+		t.Fatalf("tools/list result type = %T", got)
+	}
+	want := controller.ToolDefinitions()
+	if len(want) != 14 || len(result.Tools) != len(want) {
+		t.Fatalf("minimal profile tools = %d, want %d MIRA tools", len(result.Tools), len(want))
+	}
+	if !reflect.DeepEqual(result.Tools, want) {
+		t.Fatal("minimal profile changed the MIRA tool definitions")
+	}
+	if len(soul.ToolDefinitions()) != 8 {
+		t.Fatalf("built-in identity tool definitions = %d, want 8; profile must only affect discovery", len(soul.ToolDefinitions()))
+	}
+}
+
+func TestReembedAllForRejectsStaleRuntimeModel(t *testing.T) {
+	cfg := config.Default()
+	application := &Application{config: cfg}
+	if _, err := application.ReembedAllFor(context.Background(), "intfloat/multilingual-e5-small", "new-hash", 384); err == nil || !strings.Contains(err.Error(), "restart the daemon") {
+		t.Fatalf("ReembedAllFor stale target error = %v, want daemon restart guidance", err)
+	}
+}
+
 func TestMCPCallWaitsForExclusiveMaintenanceWithoutSoulTools(t *testing.T) {
 	application := &Application{
 		config:     config.Default(),

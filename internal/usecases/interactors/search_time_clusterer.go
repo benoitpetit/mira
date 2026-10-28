@@ -1,8 +1,6 @@
 package interactors
 
 import (
-	"sort"
-
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/util"
 )
@@ -74,44 +72,4 @@ func clusterRepresentativeScore(candidate *entities.Candidate) float64 {
 		return 0
 	}
 	return candidate.Score
-}
-
-func earlyPruneCandidates(candidates []*entities.Candidate, relevanceFloor float64, fallbackLimit int) []*entities.Candidate {
-	filtered := make([]*entities.Candidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		if candidate != nil && (relevanceFloor <= 0 || clampRecallScore(candidate.Relevance) >= relevanceFloor) {
-			filtered = append(filtered, candidate)
-		}
-	}
-	if len(filtered) > 0 || len(candidates) == 0 || fallbackLimit <= 0 {
-		return filtered
-	}
-	// Preserve the most relevant evidence for sparse queries, with a configured
-	// bound and stable tie-breaking.
-	sort.Slice(filtered, func(i, j int) bool {
-		left, right := clampRecallScore(filtered[i].Relevance), clampRecallScore(filtered[j].Relevance)
-		if left == right {
-			return filtered[i].ID().String() < filtered[j].ID().String()
-		}
-		return left > right
-	})
-	// No candidate met the floor: build the fallback from all non-nil candidates.
-	if len(filtered) == 0 {
-		for _, candidate := range candidates {
-			if candidate != nil {
-				filtered = append(filtered, candidate)
-			}
-		}
-		sort.Slice(filtered, func(i, j int) bool {
-			left, right := clampRecallScore(filtered[i].Relevance), clampRecallScore(filtered[j].Relevance)
-			if left == right {
-				return filtered[i].ID().String() < filtered[j].ID().String()
-			}
-			return left > right
-		})
-	}
-	if len(filtered) > fallbackLimit {
-		filtered = filtered[:fallbackLimit]
-	}
-	return filtered
 }

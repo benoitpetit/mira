@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/benoitpetit/mira/internal/util"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -26,6 +28,56 @@ func TestDefaultConfig(t *testing.T) {
 	}
 	if cfg.MCP.MaxContentLength != 100000 {
 		t.Errorf("MCP.MaxContentLength = %d, want 100000", cfg.MCP.MaxContentLength)
+	}
+	if cfg.MCP.ToolProfile != "full" {
+		t.Errorf("MCP.ToolProfile = %q, want full", cfg.MCP.ToolProfile)
+	}
+}
+
+func TestMCPToolProfileValidation(t *testing.T) {
+	for _, profile := range []string{"full", "minimal"} {
+		cfg := Default()
+		cfg.MCP.ToolProfile = profile
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate profile %q: %v", profile, err)
+		}
+	}
+	cfg := Default()
+	cfg.MCP.ToolProfile = "unknown"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "mcp.tool_profile") {
+		t.Fatalf("Validate unknown profile error = %v, want mcp.tool_profile validation error", err)
+	}
+}
+
+func TestCustomEmbeddingModelDefaultsMatchingHash(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	content := "embeddings:\n  current_model: intfloat/multilingual-e5-small\n  dimension: 384\n"
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := util.ComputeModelHash("intfloat/multilingual-e5-small")
+	if cfg.Embeddings.ModelHash != want {
+		t.Fatalf("model hash = %q, want %q for configured model", cfg.Embeddings.ModelHash, want)
+	}
+}
+
+func TestConfiguredEmbeddingModelNormalizesStaleHash(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	content := "embeddings:\n  current_model: intfloat/multilingual-e5-small\n  model_hash: stale\n  dimension: 384\n"
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := util.ComputeModelHash("intfloat/multilingual-e5-small")
+	if cfg.Embeddings.ModelHash != want {
+		t.Fatalf("model hash = %q, want derived identity %q", cfg.Embeddings.ModelHash, want)
 	}
 }
 

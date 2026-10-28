@@ -97,30 +97,6 @@ func TestClusterCandidatesAvoidsTransitiveChains(t *testing.T) {
 	}
 }
 
-func TestEarlyPruneCandidatesUsesRelevanceFloor(t *testing.T) {
-	low := &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse("11111111-1111-1111-1111-111111111111")}, Relevance: .2, Score: .99}
-	high := &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse("22222222-2222-2222-2222-222222222222")}, Relevance: .7, Score: 0}
-
-	filtered := earlyPruneCandidates([]*entities.Candidate{low, high}, .6, 5)
-	if len(filtered) != 1 || filtered[0] != high {
-		t.Fatalf("relevance floor should keep the zero-score relevant candidate only, got %+v", filtered)
-	}
-}
-
-func TestEarlyPruneCandidatesFallbackUsesLimit(t *testing.T) {
-	makeCandidate := func(id string, relevance float64) *entities.Candidate {
-		return &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse(id)}, Relevance: relevance}
-	}
-	third := makeCandidate("33333333-3333-3333-3333-333333333333", .8)
-	tiedHigh := makeCandidate("22222222-2222-2222-2222-222222222222", .9)
-	lowestID := makeCandidate("11111111-1111-1111-1111-111111111111", .9)
-
-	got := earlyPruneCandidates([]*entities.Candidate{third, tiedHigh, nil, lowestID}, .95, 2)
-	if len(got) != 2 || got[0] != lowestID || got[1] != tiedHigh {
-		t.Fatalf("fallback should keep the two highest relevance candidates, tied by UUID; got %+v", got)
-	}
-}
-
 func TestClusterRepresentativeUsesCompositeScoreForZeroScore(t *testing.T) {
 	zero := &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse("00000000-0000-0000-0000-000000000001")}, Relevance: 1, Density: 1}
 	bestHighID := &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse("33333333-3333-3333-3333-333333333333")}, Relevance: .4, Density: .2, Score: .5}

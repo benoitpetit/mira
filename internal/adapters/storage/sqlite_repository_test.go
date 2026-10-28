@@ -726,6 +726,36 @@ func TestArchiveOldMemories(t *testing.T) {
 	}
 }
 
+func TestPreviewArchiveOldMemoriesDoesNotChangeMemoryState(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	oldNote := entities.NewVerbatim("old session note", "test", nil)
+	oldNote.CreatedAt = time.Now().Add(-45 * 24 * time.Hour)
+	oldNote.TokenCount = 31
+	if err := repo.StoreVerbatim(ctx, oldNote); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.StoreFingerprint(ctx, entities.NewFingerprint(oldNote.ID, valueobjects.TypeSessionNote, "hash")); err != nil {
+		t.Fatal(err)
+	}
+
+	preview, err := repo.PreviewArchiveOldMemories(ctx)
+	if err != nil {
+		t.Fatalf("PreviewArchiveOldMemories: %v", err)
+	}
+	if preview.SessionNotes != 1 || preview.TokensArchived != 31 {
+		t.Fatalf("preview = %+v, want one 31-token session note", preview)
+	}
+	stored, err := repo.GetVerbatimByID(ctx, oldNote.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.LifecycleState != entities.LifecycleActive {
+		t.Fatalf("preview changed lifecycle to %q", stored.LifecycleState)
+	}
+}
+
 func TestArchiveOldMemoriesReturnsTargetQueryErrors(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()

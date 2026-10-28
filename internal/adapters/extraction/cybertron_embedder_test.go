@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
+	"github.com/nlpodyssey/spago/mat"
 )
 
 type blockingTextEncoder struct {
@@ -24,6 +25,62 @@ type contextAwareTextEncoder struct {
 	encodeReturned chan struct{}
 	cancelObserved chan struct{}
 	closeCalls     atomic.Int32
+}
+
+type recordingTextEncoder struct {
+	inputs chan string
+	vector []float64
+}
+
+func (m *recordingTextEncoder) Encode(_ context.Context, text string, _ int) (textencoding.Response, error) {
+	m.inputs <- text
+	return textencoding.Response{Vector: mat.NewVecDense[float64](m.vector)}, nil
+}
+
+func (m *recordingTextEncoder) Close() error { return nil }
+
+func TestCybertronEmbedderUsesE5QueryAndPassagePrefixes(t *testing.T) {
+	model := &recordingTextEncoder{inputs: make(chan string, 2), vector: []float64{0.2, 0.8}}
+	embedder := &CybertronEmbedder{
+		modelPool: make(chan textencoding.Interface, 1),
+		allModels: []textencoding.Interface{model},
+		modelName: "intfloat/multilingual-e5-small",
+		dimension: 2,
+	}
+	embedder.modelPool <- model
+
+	if _, err := embedder.Encode(context.Background(), "La politique est conservée."); err != nil {
+		t.Fatalf("Encode passage: %v", err)
+	}
+	if got := <-model.inputs; got != "passage: La politique est conservée." {
+		t.Fatalf("passage input = %q", got)
+	}
+	queryEmbedder, ok := any(embedder).(interface {
+		EncodeQuery(context.Context, string) ([]float32, error)
+	})
+	if !ok {
+		t.Fatal("CybertronEmbedder does not support role-aware query encoding")
+	}
+	if _, err := queryEmbedder.EncodeQuery(context.Background(), "Quelle politique est conservée ?"); err != nil {
+		t.Fatalf("EncodeQuery: %v", err)
+	}
+	if got := <-model.inputs; got != "query: Quelle politique est conservée ?" {
+		t.Fatalf("query input = %q", got)
+	}
+}
+
+func TestCybertronEmbedderRejectsModelDimensionMismatch(t *testing.T) {
+	model := &recordingTextEncoder{inputs: make(chan string, 1), vector: []float64{0.1, 0.2, 0.3}}
+	embedder := &CybertronEmbedder{
+		modelPool: make(chan textencoding.Interface, 1),
+		allModels: []textencoding.Interface{model},
+		modelName: "intfloat/multilingual-e5-small",
+		dimension: 2,
+	}
+	embedder.modelPool <- model
+	if _, err := embedder.Encode(context.Background(), "a document"); err == nil || !strings.Contains(err.Error(), "dimension mismatch") {
+		t.Fatalf("Encode error = %v, want dimension mismatch", err)
+	}
 }
 
 func (m *contextAwareTextEncoder) Encode(ctx context.Context, _ string, _ int) (textencoding.Response, error) {

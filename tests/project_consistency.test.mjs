@@ -5,12 +5,14 @@ import test from "node:test";
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 
-const [readme, readmeFr, features, architecture, index, notice, licensing, gitignore] = await Promise.all([
+const [readme, readmeFr, features, architecture, index, api, benchmarkGuide, notice, licensing, gitignore] = await Promise.all([
   read("README.md"),
   read("README_FR.md"),
   read("docs/FEATURES.md"),
   read("docs/ARCHITECTURE.md"),
   read("docs/INDEX.md"),
+  read("docs/API_REFERENCES.md"),
+  read("benchmarks/README.md"),
   read("NOTICE.md"),
   read("docs/LICENSING.md"),
   read(".gitignore"),
@@ -22,10 +24,28 @@ test("public documentation uses the implemented eight-signal CBA model", () => {
     assert.doesNotMatch(doc, /6(?:-Dimensional| dimensions? de scoring| scoring dimensions)/i);
   }
 
-  assert.match(readme, /S\(m\) = ρ × δ × η × q × β × \(1−σ\) × τ × χ × υ × 𝟙\[ρ>θ\]/);
-  assert.match(readmeFr, /S\(m\) = ρ × δ × η × q × β × \(1−σ\) × τ × χ × υ × 𝟙\[ρ>θ\]/);
-  assert.match(architecture, /S\(m\) = ρ × δ × η × q × β × \(1-σ\) × τ × χ × υ × 𝟙\[ρ>θ\]/);
+  assert.match(readme, /S\(m \| S\) = ρ × δ × η × q × β × \(1−σ\(S\)\) × τ\(S\) × χ\(S\) × υ\(S\)/);
+  assert.match(readmeFr, /S\(m \| S\) = ρ × δ × η × q × β × \(1−σ\(S\)\) × τ\(S\) × χ\(S\) × υ\(S\)/);
+  assert.match(architecture, /S\(m\) = ρ × δ × η × q × β × \(1-σ\) × τ × χ × υ/);
   assert.match(features, /Eight-Signal Scoring/);
+  for (const doc of [readme, readmeFr, features, architecture, api]) {
+    assert.doesNotMatch(doc, /O\(n\s*log\s*n\)|O\(n²\)|O\(n\^2\)|approximation guarantees|approximation déterministe|deterministic approximation/i);
+  }
+});
+
+test("public docs match recall budgets, embedding limits, and tool profiles", () => {
+  assert.match(readme, /1\.3 × whitespace_words, Unicode_characters \/ 3\.5/);
+  assert.match(readmeFr, /1,3 × mots séparés par des espaces, caractères Unicode \/ 3,5/);
+  assert.match(api, /"budget_unit": "estimated_tokens"/);
+  assert.doesNotMatch(api, /rendered units/);
+  assert.match(features, /default MiniLM is English-focused/);
+  assert.match(readme, /mcp\.tool_profile: full/);
+  assert.match(readme, /`minimal` to advertise only the 14 `mira_\*` tools/);
+  assert.match(benchmarkGuide, /does not yet contain a LoCoMo or LongMemEval runner/);
+  assert.match(benchmarkGuide, /CC BY-NC 4\.0/);
+  assert.match(benchmarkGuide, /all nine selection factors/);
+  assert.match(readme, /shared memory-store use case redacts recognized secret patterns/);
+  assert.match(readme, /Encryption is opt-in/);
 });
 
 test("licensing language distinguishes source availability from OSI open source", () => {

@@ -50,8 +50,8 @@ func newCodexHookCmd() *cobra.Command {
 type windsurfHookInput struct {
 	Action   string `json:"agent_action_name"`
 	ToolInfo struct {
-		UserPrompt string `json:"user_prompt"`
-		Response   string `json:"response"`
+		UserPrompt     string `json:"user_prompt"`
+		TranscriptPath string `json:"transcript_path"`
 	} `json:"tool_info"`
 }
 
@@ -79,8 +79,12 @@ func newWindsurfHookCmd() *cobra.Command {
 			switch event.Action {
 			case "pre_user_prompt":
 				role, content, source = hookRoleUser, event.ToolInfo.UserPrompt, "windsurf_hook"
-			case "post_cascade_response":
-				role, content, source = hookRoleAssistant, event.ToolInfo.Response, "windsurf_hook"
+			case "post_cascade_response_with_transcript":
+				role, source = hookRoleAssistant, "windsurf_hook"
+				content, err = readWindsurfAssistantResponse(event.ToolInfo.TranscriptPath)
+				if err != nil {
+					return err
+				}
 			default:
 				return nil
 			}

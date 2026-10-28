@@ -322,23 +322,24 @@ Parameters:
 			Name: "mira_recall",
 			Description: `Retrieve relevant memories for a query using semantic similarity and session-aware ranking.
 
-Supports multilingual queries (English, French, Spanish, Italian, German, etc.) through cross-lingual embeddings.
-If the initial search yields sparse results, MIRA automatically broadens the search with relaxed thresholds.
+Accepts queries in any language. Cross-language matching depends on the configured embedding model and is not guaranteed; the default MiniLM model is English-focused.
+If the initial search is sparse, MIRA searches a wider dense candidate set and applies the same extraction-confidence filter. It does not translate the query.
+When kind is omitted, MIRA also searches the general wing for user and identity memories, reserving 20% of the effective estimated-token budget for them; unused budget remains available to other results.
 
-Returns the most relevant verbatims within the specified rendered-body unit budget, ranked by:
+Returns the most relevant verbatims within an estimated-token budget for rendered bodies, ranked by:
 1. Semantic similarity to the query (embedding-based, multilingual)
-2. Session recency boost (recent items in current session)
+2. Configured bounded boost for memories recalled earlier in the current session
 3. Causal relevance (items linked in decision chains)
 
 Parameters:
-  - query: Search text or question (works in any language)
-  - budget: Optional maximum of 100000 estimated tokens in rendered memory bodies; estimates use word count with overhead and Unicode character count, not a model tokenizer. Omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded.
+  - query: Search text or question; cross-language quality depends on the configured embedding model
+  - budget: Optional maximum of 100000 estimated tokens in rendered memory bodies; each body costs ceil(max(1.3 × whitespace words, Unicode characters / 3.5)), not an exact model-tokenizer count. Omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded.
   - wing: Filter to specific namespace/project
   - room: Filter to specific sub-category
 	  - kind: Filter to a business role: identity|user|project|task|knowledge|history
   - fallback_wings: Comma-separated fallback wings to search if primary wing yields no results
   - include_global: Also search the shared "general" wing if the project has no results
-  - session_id: Optional session identifier for multi-turn memory injection (boosts memories recalled in previous turns by +30%)
+  - session_id: Optional session identifier for multi-turn memory injection (applies the configured bounded boost)
   - exclude_memory_ids: Optional UUIDs already present in the current context
   - include_low_confidence: Include memories below the normal extraction-confidence floor for exploratory searches
 
@@ -350,13 +351,13 @@ Examples:
 			InputSchema: mcptypes.ToolInputSchema{
 				Type: "object",
 				Properties: map[string]interface{}{
-					"query":                  map[string]string{"type": "string", "description": "Query/search text (any language supported)"},
+					"query":                  map[string]string{"type": "string", "description": "Query/search text; cross-language quality depends on the configured embedding model"},
 					"budget":                 map[string]interface{}{"type": "integer", "minimum": 0, "maximum": valueobjects.MaxRecallBudget, "description": "Optional hard maximum of 100000 estimated tokens in rendered memory bodies (not a model tokenizer); omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded."},
 					"wing":                   map[string]string{"type": "string", "description": "Filter by wing/namespace"},
 					"room":                   map[string]string{"type": "string", "description": "Filter by room/sub-category"},
 					"kind":                   map[string]string{"type": "string", "description": "Filter by business role"},
 					"fallback_wings":         map[string]string{"type": "string", "description": "Comma-separated fallback wings to search if primary wing yields no results"},
-					"include_global":         map[string]string{"type": "boolean", "description": "Fall back to the shared general wing if the primary wing has no results"},
+					"include_global":         map[string]string{"type": "boolean", "description": "Fall back to other memory kinds in the shared general wing if the primary wing has no results; user and identity memories are searched automatically unless kind is specified"},
 					"session_id":             map[string]string{"type": "string", "description": "Session ID for multi-turn memory injection (optional)"},
 					"exclude_memory_ids":     map[string]interface{}{"type": "array", "items": map[string]string{"type": "string", "format": "uuid"}, "description": "Memory UUIDs already present in the current context"},
 					"include_low_confidence": map[string]string{"type": "boolean", "description": "Include lower-confidence memories for exploratory searches"},

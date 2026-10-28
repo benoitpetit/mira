@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -753,6 +754,82 @@ func TestHNSWStore_SetModelHash(t *testing.T) {
 	defer cleanup()
 	// Must not panic.
 	store.SetModelHash("abc123")
+}
+
+func TestHNSWStoreSeedMakesBuildAndReloadRepeatable(t *testing.T) {
+	const dimension = 3
+	_, repo, cleanup := setupTestStoreT(t, dimension)
+	defer cleanup()
+	ctx := context.Background()
+	vectors := [][]float32{
+		{1, 0, 0}, {0.95, 0.25, 0}, {0.8, 0.2, 0.3}, {0.2, 1, 0},
+		{0, 0.8, 0.6}, {0.1, 0.3, 1}, {-0.4, 0.2, 0.9}, {-0.8, 0.5, 0.1},
+	}
+	for _, vector := range vectors {
+		candidate := createTestCandidate(vector)
+		candidate.Verbatim.Wing = "seeded"
+		persistCandidate(t, repo, candidate)
+	}
+
+	options := DefaultHNSWOptions()
+	options.Seed = 4815162342
+	indexPath := filepath.Join(t.TempDir(), "seeded.bin")
+	first, err := NewHNSWStore(repo, dimension, indexPath, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.SetModelHash("test-model")
+	if err := first.BuildFromStore(ctx); err != nil {
+		t.Fatalf("first BuildFromStore: %v", err)
+	}
+	query := []float32{0.73, 0.41, 0.19}
+	firstResults, err := first.Search(ctx, query, 5, nil, nil)
+	if err != nil {
+		t.Fatalf("first Search: %v", err)
+	}
+	if err := first.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	second, err := NewHNSWStore(repo, dimension, "", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.SetModelHash("test-model")
+	if err := second.BuildFromStore(ctx); err != nil {
+		t.Fatalf("second BuildFromStore: %v", err)
+	}
+	secondResults, err := second.Search(ctx, query, 5, nil, nil)
+	if err != nil {
+		t.Fatalf("second Search: %v", err)
+	}
+	assertCandidateOrderEqual(t, firstResults, secondResults)
+
+	loaded, err := NewHNSWStore(repo, dimension, indexPath, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.SetModelHash("test-model")
+	if err := loaded.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	loadedResults, err := loaded.Search(ctx, query, 5, nil, nil)
+	if err != nil {
+		t.Fatalf("loaded Search: %v", err)
+	}
+	assertCandidateOrderEqual(t, firstResults, loadedResults)
+}
+
+func assertCandidateOrderEqual(t *testing.T, want, got []*entities.Candidate) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("result count = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if want[i].Verbatim.ID != got[i].Verbatim.ID {
+			t.Fatalf("result %d ID = %s, want %s", i, got[i].Verbatim.ID, want[i].Verbatim.ID)
+		}
+	}
 }
 
 func TestHNSWStoreBuildFromStoreKeepsIncompatibleEmbeddingsNotReady(t *testing.T) {

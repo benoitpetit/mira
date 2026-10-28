@@ -75,8 +75,30 @@ func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 	if err := node.Decode(&decoded); err != nil {
 		return err
 	}
+	embeddingsNode := yamlMappingValue(node, "embeddings")
+	if yamlMappingValue(embeddingsNode, "current_model") != nil && yamlMappingValue(embeddingsNode, "model_hash") == nil {
+		decoded.Embeddings.ModelHash = util.ComputeModelHash(decoded.Embeddings.CurrentModel)
+	}
 
 	*c = Config(decoded)
+	return nil
+}
+
+func yamlMappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.DocumentNode && len(node.Content) > 0 {
+		node = node.Content[0]
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
 	return nil
 }
 
@@ -149,6 +171,7 @@ type HNSWConfig struct {
 	Ml             float64 `yaml:"Ml"`
 	EfConstruction int     `yaml:"ef_construction"`
 	EfSearch       int     `yaml:"ef_search"`
+	Seed           int64   `yaml:"seed"`
 	// EncryptionKey is an optional passphrase used to encrypt vectors.bin at rest
 	// with AES-256-GCM.  Leave empty to disable encryption.
 	// Can also be set via the MIRA_HNSW_KEY environment variable (env takes precedence).
@@ -193,8 +216,10 @@ type EmbeddingsConfig struct {
 }
 
 type AllocatorConfig struct {
-	DefaultBudget          int                  `yaml:"default_budget"`
-	MaxCandidates          int                  `yaml:"max_candidates"`
+	DefaultBudget int `yaml:"default_budget"`
+	MaxCandidates int `yaml:"max_candidates"`
+	// EarlyPruningThreshold is retained for configuration compatibility; current
+	// recall eligibility is based on adaptive extraction confidence instead.
 	EarlyPruningThreshold  float64              `yaml:"early_pruning_threshold"`
 	SessionWindowSeconds   int                  `yaml:"session_window_seconds"`
 	SessionBoostBeta       float64              `yaml:"session_boost_beta"`
@@ -240,6 +265,7 @@ type MCPConfig struct {
 	Name           string `yaml:"name"`
 	Version        string `yaml:"version"`
 	Transport      string `yaml:"transport"`
+	ToolProfile    string `yaml:"tool_profile"`
 	TimeoutSeconds int    `yaml:"timeout_seconds"`
 	Address        string `yaml:"address"`
 	AuthToken      string `yaml:"auth_token,omitempty"`
@@ -358,6 +384,7 @@ func Default() *Config {
 			Name:             "mira",
 			Version:          CurrentVersion,
 			Transport:        TransportStdio,
+			ToolProfile:      "full",
 			TimeoutSeconds:   30,
 			Address:          "localhost:3001",
 			AuthToken:        "",
@@ -374,6 +401,7 @@ func Default() *Config {
 			Ml:             0.25,
 			EfConstruction: 0,
 			EfSearch:       100,
+			Seed:           42,
 		},
 		// Metrics configuration - monitoring
 		Metrics: MetricsConfig{
@@ -756,6 +784,14 @@ func (c *Config) Validate() error {
 	if c.MCP.Transport == "" {
 		c.MCP.Transport = TransportStdio
 	}
+	if c.MCP.ToolProfile == "" {
+		c.MCP.ToolProfile = "full"
+	}
+	switch c.MCP.ToolProfile {
+	case "full", "minimal":
+	default:
+		return fmt.Errorf("mcp.tool_profile must be full or minimal, got %q", c.MCP.ToolProfile)
+	}
 	// Validate transport
 	switch c.MCP.Transport {
 	case TransportStdio, TransportSSE, TransportHTTP:
@@ -789,10 +825,9 @@ func (c *Config) Validate() error {
 		c.MCP.MaxQueryLength = 10000
 	}
 
-	// Embeddings validation - ModelHash
-	if c.Embeddings.ModelHash == "" {
-		c.Embeddings.ModelHash = util.ComputeModelHash("sentence-transformers/all-MiniLM-L6-v2")
-	}
+	// ModelHash is derived from the selected model everywhere in the embedder
+	// pipeline; normalize stale hand-written values to that same identity.
+	c.Embeddings.ModelHash = util.ComputeModelHash(c.Embeddings.CurrentModel)
 
 	// Agent memory is built into MIRA. The former enabled switch is retained in
 	// the Go shape only for configuration compatibility and cannot disable it.
