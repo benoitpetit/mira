@@ -2574,3 +2574,55 @@ func TestLegacyAndTypedProvenanceMetadata(t *testing.T) {
 		t.Fatalf("round trip: %#v", row.Metadata)
 	}
 }
+
+func TestSQLiteRepositoryProvenanceCompatibility(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	legacy := entities.NewVerbatim("legacy content", "test-wing", nil)
+	legacy.Metadata = map[string]any{"old_field": "retained", "nested": map[string]any{"label": "old"}}
+	legacy.Metrics = map[string]any{"score": float64(7), "note": "retained"}
+	if err := repo.StoreVerbatim(ctx, legacy); err != nil {
+		t.Fatalf("store legacy row: %v", err)
+	}
+	var raw string
+	if err := repo.DB().QueryRowContext(ctx, "SELECT metadata FROM verbatim WHERE id = ?", legacy.ID[:]).Scan(&raw); err != nil {
+		t.Fatalf("read legacy metadata: %v", err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal([]byte(raw), &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := persisted["provenance"]; exists {
+		t.Fatalf("legacy fixture contains provenance: %s", raw)
+	}
+	got, err := repo.GetVerbatimByID(ctx, legacy.ID)
+	if err != nil {
+		t.Fatalf("read legacy row: %v", err)
+	}
+	unknown, ok := got.Metadata["provenance"].(entities.MemoryProvenance)
+	if !ok || unknown != (entities.MemoryProvenance{Source: "unknown", Role: "unknown", Client: "unknown", SessionID: "unknown"}) {
+		t.Fatalf("legacy provenance = %#v", got.Metadata["provenance"])
+	}
+	nested, ok := got.Metadata["nested"].(map[string]any)
+	if !ok || nested["label"] != "old" || got.Metadata["old_field"] != "retained" || got.Metrics["score"] != float64(7) || got.Metrics["note"] != "retained" {
+		t.Fatalf("legacy metadata or metrics changed: %#v %#v", got.Metadata, got.Metrics)
+	}
+
+	typed := entities.NewVerbatim("new content", "test-wing", nil)
+	want := entities.MemoryProvenance{Source: "agent_bridge", Role: "assistant", Client: "codex", SessionID: "session-1"}
+	typed.Metadata["provenance"] = want
+	typed.Metadata["other"] = "retained"
+	typed.Metrics = map[string]any{"score": float64(3)}
+	if err := repo.StoreVerbatim(ctx, typed); err != nil {
+		t.Fatalf("store typed provenance: %v", err)
+	}
+	got, err = repo.GetVerbatimByID(ctx, typed.ID)
+	if err != nil {
+		t.Fatalf("read typed provenance: %v", err)
+	}
+	provenance, ok := got.Metadata["provenance"].(entities.MemoryProvenance)
+	if !ok || provenance != want || got.Metadata["other"] != "retained" || got.Metrics["score"] != float64(3) {
+		t.Fatalf("typed round trip: metadata=%#v metrics=%#v", got.Metadata, got.Metrics)
+	}
+}
