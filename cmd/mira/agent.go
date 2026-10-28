@@ -10,10 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/benoitpetit/mira/internal/agentbridge"
 	"github.com/benoitpetit/mira/internal/agentinstall"
-	"github.com/benoitpetit/mira/internal/app"
+	"github.com/benoitpetit/mira/internal/daemon"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -1042,6 +1043,7 @@ func configureWindsurfAgentHooks(path, promptCommand string, includeAssistant bo
 
 func newAgentEventCmd() *cobra.Command {
 	var client, eventName, manifestPath string
+	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:          "event",
 		Hidden:       true,
@@ -1050,10 +1052,6 @@ func newAgentEventCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if client == "" || eventName == "" || manifestPath == "" {
 				return fmt.Errorf("agent event requires --client, --event, and --manifest")
-			}
-			manifest, err := agentinstall.LoadManifest(manifestPath)
-			if err != nil {
-				return fmt.Errorf("load agent manifest: %w", err)
 			}
 			event, err := normalizeAgentEvent(cmd.InOrStdin(), client, eventName, manifestPath)
 			if err != nil {
@@ -1064,15 +1062,14 @@ func newAgentEventCmd() *cobra.Command {
 				return err
 			}
 			applyStoragePath(cfg)
-			prepareHookConfig(cfg)
-			application, err := app.NewApplication(cfg)
-			if err != nil {
-				return fmt.Errorf("initialize MIRA for agent event: %w", err)
+			if timeout <= 0 {
+				timeout = daemonHookTimeout
 			}
-			defer application.Close()
-			result, err := agentbridge.New(agentbridge.NewMiraBackend(application), manifest).Handle(context.Background(), event)
-			if err != nil {
-				return err
+			result := agentbridge.Result{Continue: true}
+			if state, stateErr := daemon.ReadState(daemon.StatePath(cfg.Storage.Path)); stateErr == nil {
+				if token, tokenErr := daemonToken(cfg, false); tokenErr == nil {
+					result, _ = forwardAgentEvent(cmd.Context(), daemon.NewClient(state.Address, token, timeout), event)
+				}
 			}
 			output, err := agentbridge.RenderHookOutput(client, eventName, result)
 			if err != nil {
@@ -1085,7 +1082,16 @@ func newAgentEventCmd() *cobra.Command {
 	cmd.Flags().StringVar(&client, "client", "", "agent client name")
 	cmd.Flags().StringVar(&eventName, "event", "", "normalized event name")
 	cmd.Flags().StringVar(&manifestPath, "manifest", "", "path to .mira/agent.yaml")
+	cmd.Flags().DurationVar(&timeout, "timeout", daemonHookTimeout, "maximum time to wait for the local MIRA daemon")
 	return cmd
+}
+
+func forwardAgentEvent(ctx context.Context, client *daemon.Client, event agentbridge.Event) (agentbridge.Result, error) {
+	result, err := client.AgentEvent(ctx, event)
+	if err != nil {
+		return agentbridge.Result{Continue: true}, nil
+	}
+	return result, nil
 }
 
 func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string) (agentbridge.Event, error) {

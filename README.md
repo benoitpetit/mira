@@ -494,8 +494,16 @@ unzip mira-windows-amd64.exe.zip
 ### 2. Start the MCP Server
 
 ```bash
-# Stdio mode — for Claude Desktop, Cursor, etc.
+# Stdio mode — proxies through one project-local daemon for all clients
 ./mira --config .mira/config.yaml start
+
+# Manage the shared database, embedder, and index owner
+./mira --config .mira/config.yaml daemon start
+./mira --config .mira/config.yaml daemon status
+./mira --config .mira/config.yaml daemon stop
+
+# Optional direct stdio mode (requires the daemon to be stopped)
+./mira --config .mira/config.yaml server --standalone
 
 # With a custom config file
 ./mira --config ./config.yaml server

@@ -80,6 +80,7 @@ func main() {
 		newInitCmd(),
 		newSetupCmd(),
 		newServerCmd(),
+		newDaemonCmd(),
 		newMigrateCmd(),
 		newReindexCmd(),
 		newReembedCmd(),
@@ -981,6 +982,11 @@ Examples:
 				return fmt.Errorf("invalid configuration: %w", err)
 			}
 
+			standalone, _ := cmd.Flags().GetBool("standalone")
+			if shouldUseDaemonProxy(cfg.MCP.Transport, standalone) {
+				return serveDaemonProxy(cmd.Context(), cfg)
+			}
+
 			application, err := app.NewApplication(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to start application: %w", err)
@@ -993,6 +999,7 @@ Examples:
 	cmd.Flags().String("transport", "", "MCP transport: stdio (default), sse, or http")
 	cmd.Flags().String("mcp-addr", "", "bind address for sse/http transport (default localhost:3001)")
 	cmd.Flags().String("mcp-token", "", "bearer token for MCP HTTP transport on non-loopback addresses")
+	cmd.Flags().Bool("standalone", false, "run this stdio server directly instead of proxying to the project daemon")
 
 	// REST API
 	cmd.Flags().Bool("with-api", false, "enable the REST HTTP API server")
@@ -1025,6 +1032,13 @@ func newMigrateCmd() *cobra.Command {
 				return err
 			}
 			applyStoragePath(cfg)
+			var daemonReady map[string]bool
+			if handled, err := runDaemonOperation(cmd.Context(), cfg, "migrate", nil, &daemonReady); err != nil {
+				return fmt.Errorf("migration failed: %w", err)
+			} else if handled {
+				fmt.Println("Database migrations completed successfully.")
+				return nil
+			}
 			application, err := app.NewApplication(cfg)
 			if err != nil {
 				return fmt.Errorf("migration failed: %w", err)
@@ -1051,6 +1065,13 @@ migration workflow before changing the configured embedding model.`,
 				return err
 			}
 			applyStoragePath(cfg)
+			var result map[string]bool
+			if handled, err := runDaemonOperation(cmd.Context(), cfg, "reindex", nil, &result); err != nil {
+				return fmt.Errorf("reindex: %w", err)
+			} else if handled {
+				fmt.Println("HNSW index rebuilt successfully.")
+				return nil
+			}
 			application, err := app.NewApplication(cfg)
 			if err != nil {
 				return fmt.Errorf("reindex: failed to initialize application: %w", err)
@@ -1084,6 +1105,15 @@ and reports how many memories were already migrated. Take a backup first.`,
 				return err
 			}
 			applyStoragePath(cfg)
+			var result struct {
+				Count int `json:"count"`
+			}
+			if handled, err := runDaemonOperation(cmd.Context(), cfg, "reembed", nil, &result); err != nil {
+				return fmt.Errorf("reembed: %w", err)
+			} else if handled {
+				fmt.Printf("Reembedded %d memories successfully.\n", result.Count)
+				return nil
+			}
 			application, err := app.NewApplication(cfg)
 			if err != nil {
 				return fmt.Errorf("reembed: failed to initialize application: %w", err)
@@ -1119,16 +1149,21 @@ Use --json for machine-readable output (same data, JSON format).`,
 				return err
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
-			if err != nil {
-				return fmt.Errorf("doctor: failed to initialize application: %w", err)
-			}
-			defer application.Close()
-
-			ctx := context.Background()
-			out, err := application.GetStatusUC().Execute(ctx)
+			var out *interactors.GetStatusOutput
+			handled, err := runDaemonOperation(cmd.Context(), cfg, "doctor", nil, &out)
 			if err != nil {
 				return fmt.Errorf("doctor: failed to get status: %w", err)
+			}
+			if !handled {
+				application, err := app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("doctor: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+				out, err = application.GetStatusUC().Execute(cmd.Context())
+				if err != nil {
+					return fmt.Errorf("doctor: failed to get status: %w", err)
+				}
 			}
 
 			if asJSON {
@@ -1254,16 +1289,21 @@ For a human-readable report use: mira doctor`,
 				return err
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
-			if err != nil {
-				return fmt.Errorf("status: failed to initialize application: %w", err)
-			}
-			defer application.Close()
-
-			ctx := context.Background()
-			out, err := application.GetStatusUC().Execute(ctx)
+			var out *interactors.GetStatusOutput
+			handled, err := runDaemonOperation(cmd.Context(), cfg, "status", nil, &out)
 			if err != nil {
 				return fmt.Errorf("status: %w", err)
+			}
+			if !handled {
+				application, err := app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("status: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+				out, err = application.GetStatusUC().Execute(cmd.Context())
+				if err != nil {
+					return fmt.Errorf("status: %w", err)
+				}
 			}
 
 			enc := json.NewEncoder(os.Stdout)
@@ -1305,13 +1345,6 @@ Examples:
 				return err
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
-			if err != nil {
-				return fmt.Errorf("query: failed to initialize application: %w", err)
-			}
-			defer application.Close()
-
-			ctx := context.Background()
 			input := interactors.RecallMemoryInput{
 				Query:  query,
 				Budget: budget,
@@ -1333,9 +1366,21 @@ Examples:
 				input.FallbackWings = []string{generalWing}
 			}
 
-			out, err := application.RecallMemoryUC().Execute(ctx, input)
+			var out *interactors.RecallMemoryOutput
+			handled, err := runDaemonOperation(cmd.Context(), cfg, "query", input, &out)
 			if err != nil {
 				return fmt.Errorf("query failed: %w", err)
+			}
+			if !handled {
+				application, err := app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("query: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+				out, err = application.RecallMemoryUC().Execute(cmd.Context(), input)
+				if err != nil {
+					return fmt.Errorf("query failed: %w", err)
+				}
 			}
 
 			if asJSON {
@@ -1412,12 +1457,6 @@ Examples:
 				return err
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
-			if err != nil {
-				return fmt.Errorf("store: failed to initialize application: %w", err)
-			}
-			defer application.Close()
-
 			input := interactors.StoreMemoryInput{
 				Content: content,
 				Wing:    wing,
@@ -1448,10 +1487,21 @@ Examples:
 				input.Kind = &kind
 			}
 
-			ctx := context.Background()
-			out, err := application.StoreMemoryUC().Execute(ctx, input)
+			var out *interactors.StoreMemoryOutput
+			handled, err := runDaemonOperation(cmd.Context(), cfg, "store", input, &out)
 			if err != nil {
 				return fmt.Errorf("store failed: %w", err)
+			}
+			if !handled {
+				application, err := app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("store: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+				out, err = application.StoreMemoryUC().Execute(cmd.Context(), input)
+				if err != nil {
+					return fmt.Errorf("store failed: %w", err)
+				}
 			}
 
 			if asJSON {
@@ -1526,15 +1576,21 @@ Examples:
 				return err
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
+			input := interactors.DeleteMemoryInput{ID: id}
+			var deleted map[string]bool
+			handled, err := runDaemonOperation(cmd.Context(), cfg, "delete", input, &deleted)
 			if err != nil {
-				return fmt.Errorf("delete: failed to initialize application: %w", err)
-			}
-			defer application.Close()
-
-			ctx := context.Background()
-			if err := application.DeleteMemoryUC().Execute(ctx, interactors.DeleteMemoryInput{ID: id}); err != nil {
 				return fmt.Errorf("delete failed: %w", err)
+			}
+			if !handled {
+				application, err := app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("delete: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+				if err := application.DeleteMemoryUC().Execute(cmd.Context(), input); err != nil {
+					return fmt.Errorf("delete failed: %w", err)
+				}
 			}
 			fmt.Printf("Deleted %s\n", id)
 			return nil
@@ -1609,31 +1665,47 @@ Examples:
 				return err
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
+			client, daemonRunning, err := activeDaemonClient(cmd.Context(), cfg)
 			if err != nil {
-				return fmt.Errorf("export: failed to initialize application: %w", err)
+				return fmt.Errorf("export: %w", err)
 			}
-			defer application.Close()
-
-			ctx := context.Background()
-
-			tlOut, err := application.GetTimelineUC().Execute(ctx, interactors.GetTimelineInput{
+			var application *app.Application
+			if !daemonRunning {
+				application, err = app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("export: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+			}
+			input := interactors.GetTimelineInput{
 				Wing:  wing,
 				Limit: limit,
-			})
+			}
+			var tlOut *interactors.GetTimelineOutput
+			if daemonRunning {
+				err = client.Operation(cmd.Context(), "timeline", input, &tlOut)
+			} else {
+				tlOut, err = application.GetTimelineUC().Execute(cmd.Context(), input)
+			}
 			if err != nil {
 				return fmt.Errorf("export: timeline error: %w", err)
 			}
 
 			records := make([]exportRecord, 0, len(tlOut.Items))
-			loadUC := application.LoadMemoryUC()
 			for _, item := range tlOut.Items {
 				id, parseErr := uuid.Parse(item.ID)
 				if parseErr != nil {
 					log.Printf("export: skip invalid ID %q: %v", item.ID, parseErr)
 					continue
 				}
-				loaded, loadErr := loadUC.Execute(ctx, interactors.LoadMemoryInput{ID: id})
+				var loaded *interactors.LoadMemoryOutput
+				var loadErr error
+				loadInput := interactors.LoadMemoryInput{ID: id}
+				if daemonRunning {
+					loadErr = client.Operation(cmd.Context(), "load", loadInput, &loaded)
+				} else {
+					loaded, loadErr = application.LoadMemoryUC().Execute(cmd.Context(), loadInput)
+				}
 				if loadErr != nil || loaded.Verbatim == nil {
 					log.Printf("export: skip %s: %v", item.ID, loadErr)
 					continue
@@ -1841,14 +1913,18 @@ Examples:
 				return err
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
+			client, daemonRunning, err := activeDaemonClient(cmd.Context(), cfg)
 			if err != nil {
-				return fmt.Errorf("import: failed to initialize application: %w", err)
+				return fmt.Errorf("import: %w", err)
 			}
-			defer application.Close()
-
-			ctx := context.Background()
-			storeUC := application.StoreMemoryUC()
+			var application *app.Application
+			if !daemonRunning {
+				application, err = app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("import: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+			}
 			var imported, failed int
 
 			for _, rec := range records {
@@ -1859,7 +1935,14 @@ Examples:
 					continue
 				}
 
-				if _, storeErr := storeUC.Execute(ctx, input); storeErr != nil {
+				var storeErr error
+				if daemonRunning {
+					var result *interactors.StoreMemoryOutput
+					storeErr = client.Operation(cmd.Context(), "store", input, &result)
+				} else {
+					_, storeErr = application.StoreMemoryUC().Execute(cmd.Context(), input)
+				}
+				if storeErr != nil {
 					log.Printf("import: failed to store record: %v", storeErr)
 					failed++
 					continue
@@ -2152,16 +2235,28 @@ Examples:
 				return nil
 			}
 			applyStoragePath(cfg)
-			application, err := app.NewApplication(cfg)
+			client, daemonRunning, err := activeDaemonClient(cmd.Context(), cfg)
 			if err != nil {
-				return fmt.Errorf("ingest: failed to initialize application: %w", err)
+				return fmt.Errorf("ingest: %w", err)
 			}
-			defer application.Close()
+			var application *app.Application
+			if !daemonRunning {
+				application, err = app.NewApplication(cfg)
+				if err != nil {
+					return fmt.Errorf("ingest: failed to initialize application: %w", err)
+				}
+				defer application.Close()
+			}
 
 			stored, failed := 0, 0
-			storeUC := application.StoreMemoryUC()
 			for index, input := range inputs {
-				_, storeErr := storeUC.Execute(context.Background(), input)
+				var storeErr error
+				if daemonRunning {
+					var result *interactors.StoreMemoryOutput
+					storeErr = client.Operation(cmd.Context(), "store", input, &result)
+				} else {
+					_, storeErr = application.StoreMemoryUC().Execute(cmd.Context(), input)
+				}
 				if storeErr != nil {
 					log.Printf("ingest: failed to store message %d: %v", index+1, storeErr)
 					failed++
@@ -2191,15 +2286,26 @@ func ingestConversationStream(wing string, room *string, includeAssistant bool, 
 	}
 	if !dryRun {
 		applyStoragePath(cfg)
-		application, err := app.NewApplication(cfg)
+		client, daemonRunning, err := activeDaemonClient(context.Background(), cfg)
 		if err != nil {
-			return fmt.Errorf("ingest: failed to initialize application: %w", err)
+			return fmt.Errorf("ingest: %w", err)
 		}
-		defer application.Close()
-		storeUC := application.StoreMemoryUC()
-		store = func(ctx context.Context, input interactors.StoreMemoryInput) error {
-			_, err := storeUC.Execute(ctx, input)
-			return err
+		if daemonRunning {
+			store = func(ctx context.Context, input interactors.StoreMemoryInput) error {
+				var result *interactors.StoreMemoryOutput
+				return client.Operation(ctx, "store", input, &result)
+			}
+		} else {
+			application, err := app.NewApplication(cfg)
+			if err != nil {
+				return fmt.Errorf("ingest: failed to initialize application: %w", err)
+			}
+			defer application.Close()
+			storeUC := application.StoreMemoryUC()
+			store = func(ctx context.Context, input interactors.StoreMemoryInput) error {
+				_, err := storeUC.Execute(ctx, input)
+				return err
+			}
 		}
 	}
 

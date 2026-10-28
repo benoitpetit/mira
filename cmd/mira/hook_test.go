@@ -1,25 +1,15 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/benoitpetit/mira/internal/config"
+	"github.com/benoitpetit/mira/internal/agentbridge"
+	"github.com/benoitpetit/mira/internal/daemon"
 )
-
-func TestPrepareHookConfigDisablesBackgroundServices(t *testing.T) {
-	cfg := config.Default()
-	cfg.Metrics.Enabled = true
-	cfg.Webhooks.Enabled = true
-	cfg.API.Enabled = true
-	cfg.AgentMemory.Enabled = true
-
-	prepareHookConfig(cfg)
-
-	if cfg.Metrics.Enabled || cfg.Webhooks.Enabled || cfg.API.Enabled || !cfg.AgentMemory.Enabled {
-		t.Fatal("hook configuration must disable all background services")
-	}
-}
 
 func TestRedactHookCaptureContentRemovesSecretsBeforeStorage(t *testing.T) {
 	content, ok := redactHookCaptureContent("Remember the deployment bearer sk-test-secret-1234567890 for later.", 20)
@@ -28,6 +18,18 @@ func TestRedactHookCaptureContentRemovesSecretsBeforeStorage(t *testing.T) {
 	}
 	if strings.Contains(content, "sk-test-secret") || !strings.Contains(content, "[REDACTED") {
 		t.Fatalf("hook capture leaked a secret: %q", content)
+	}
+}
+
+func TestLegacyHookCaptureTimeoutFailsOpen(t *testing.T) {
+	address := "127.0.0.1:3210"
+	handler := daemon.NewHandlerWithCapture(nil, address, "secret", nil, nil, func(ctx context.Context, _ agentbridge.CaptureInput) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	client := daemon.NewClientWithHTTPClient(address, "secret", &http.Client{Timeout: 20 * time.Millisecond, Transport: daemonHandlerRoundTripper{handler}})
+	if err := forwardHookCapture(context.Background(), client, agentbridge.CaptureInput{Client: "codex", Role: agentbridge.RoleUser, Content: "Remember this"}); err != nil {
+		t.Fatalf("hook timeout blocked the agent: %v", err)
 	}
 }
 

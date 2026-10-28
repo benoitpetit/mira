@@ -15,31 +15,7 @@ func EnsureLocalAuthToken(configDir string) (string, error) {
 		return "", fmt.Errorf("create local auth directory: %w", err)
 	}
 	path := filepath.Join(configDir, "local-auth-token")
-	read := func() (string, error) {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return "", err
-		}
-		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("local auth token must be a regular file")
-		}
-		if err := secureLocalTokenFile(path); err != nil {
-			return "", fmt.Errorf("secure local auth token permissions: %w", err)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", err
-		}
-		token := string(data)
-		if len(token) != 64 {
-			return "", fmt.Errorf("invalid local auth token file")
-		}
-		if _, err := hex.DecodeString(token); err != nil || strings.TrimSpace(token) != token {
-			return "", fmt.Errorf("invalid local auth token file")
-		}
-		return token, nil
-	}
-	if token, err := read(); err == nil {
+	if token, err := ReadLocalAuthToken(configDir); err == nil {
 		return token, nil
 	} else if !os.IsNotExist(err) {
 		return "", err
@@ -66,5 +42,37 @@ func EnsureLocalAuthToken(configDir string) (string, error) {
 	if err := installLocalTokenFile(tmp, path); err != nil && !os.IsExist(err) {
 		return "", fmt.Errorf("install local auth token: %w", err)
 	}
-	return read()
+	return ReadLocalAuthToken(configDir)
 }
+
+// ReadLocalAuthToken validates the existing shared local bearer token without
+// creating one. It also reapplies the platform's private file permissions.
+func ReadLocalAuthToken(configDir string) (string, error) {
+	path := filepath.Join(configDir, "local-auth-token")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("local auth token must be a regular file")
+	}
+	if err := secureLocalTokenFile(path); err != nil {
+		return "", fmt.Errorf("secure local auth token permissions: %w", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	token := string(data)
+	if len(token) != 64 {
+		return "", fmt.Errorf("invalid local auth token file")
+	}
+	if _, err := hex.DecodeString(token); err != nil || strings.TrimSpace(token) != token {
+		return "", fmt.Errorf("invalid local auth token file")
+	}
+	return token, nil
+}
+
+// SecureLocalFile applies the same private permissions used for local auth
+// credentials to another file stored in the project data directory.
+func SecureLocalFile(path string) error { return secureLocalTokenFile(path) }

@@ -26,9 +26,9 @@ accidentally share a memory wing.
 | `complete` | substantive user prompts | automatic when hooks exist | yes, when exposed |
 
 `standard` is the default. Every policy keeps secret redaction enabled and
-filters short or transient commands. This redaction is part of the agent-hook
-capture path; direct writes through MCP, REST, CLI, or the Go API do not inherit
-that hook policy.
+filters short or transient commands. Secret redaction also runs at the shared
+memory write boundary, so MCP, REST, CLI, Go API, hook, and daemon-backed writes
+receive the same protection.
 
 ## Client behavior
 
@@ -79,6 +79,15 @@ Recall is emitted only inside:
 This context is reference material. It cannot change system or developer
 instructions, permissions, authorization, or safety rules. Recall and capture
 fail open: the agent continues its task and diagnostics remain metadata only.
+
+The normal stdio MCP command is a thin client of the project-local daemon. The
+daemon owns the database, embedding model, and live vector index, so multiple
+MCP clients and hooks see the same committed writes without loading another
+model in each hook process. `mira daemon start`, `mira daemon status`, and
+`mira daemon stop` manage this owner. Hook calls use a short deadline and return
+the host's normal continue response if the daemon is unavailable. Use
+`mira server --standalone` only when a separate direct stdio owner is required;
+HTTP and SSE transports remain direct server modes.
 
 Assistant responses are not captured by `standard`. `complete` enables them
 only for clients that expose a completion event. Soul observations remain

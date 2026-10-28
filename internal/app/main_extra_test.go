@@ -3,12 +3,14 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,9 +19,13 @@ import (
 
 	"github.com/benoitpetit/mira/internal/adapters/storage"
 	"github.com/benoitpetit/mira/internal/adapters/vector"
+	"github.com/benoitpetit/mira/internal/agentmemory"
 	"github.com/benoitpetit/mira/internal/config"
+	mcpserver "github.com/benoitpetit/mira/internal/interfaces/mcp"
+	"github.com/benoitpetit/mira/internal/ownerlock"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
+	mcptypes "github.com/mark3labs/mcp-go/mcp"
 )
 
 type closeTrackingEmbedder struct {
@@ -124,6 +130,91 @@ func TestNewApplication_Minimal(t *testing.T) {
 	}
 	if err := app.Close(); err != nil {
 		t.Errorf("Close: %v", err)
+	}
+}
+
+func TestNewApplicationRejectsExistingDataDirectoryOwner(t *testing.T) {
+	cfg := minimalCfg(t)
+	owner, err := ownerlock.AcquireOwnerLock(cfg.Storage.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+
+	_, err = NewApplication(cfg)
+	if err == nil || !strings.Contains(err.Error(), "already owned") {
+		t.Fatalf("NewApplication error = %v, want an existing-owner error before storage initialization", err)
+	}
+}
+
+func TestApplicationCloseReleasesDataDirectoryOwner(t *testing.T) {
+	path := t.TempDir()
+	owner, err := ownerlock.AcquireOwnerLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &Application{ownerLock: owner}
+	if second, err := ownerlock.AcquireOwnerLock(path); err == nil {
+		second.Close()
+		t.Fatal("second application owner acquired the data directory")
+	}
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := ownerlock.AcquireOwnerLock(path)
+	if err != nil {
+		t.Fatalf("data directory owner lock was not released by Close: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplicationMCPServerPreservesAllToolDefinitions(t *testing.T) {
+	controller := mcpserver.NewController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	soul := agentmemory.NewController(nil)
+	application := &Application{config: config.Default(), controller: controller, agentMemoryCtrl: soul}
+
+	got, err := application.NewMCPServer().Request(context.Background(), "tools/list", json.RawMessage("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := got.(*mcptypes.ListToolsResult)
+	if !ok {
+		t.Fatalf("tools/list result type = %T", got)
+	}
+	want := append(controller.ToolDefinitions(), soul.ToolDefinitions()...)
+	if len(want) != 22 {
+		t.Fatalf("baseline tool definition count = %d, want 22", len(want))
+	}
+	if !reflect.DeepEqual(result.Tools, want) {
+		t.Fatalf("proxy MCP server changed registered tool definitions")
+	}
+}
+
+func TestMCPCallWaitsForExclusiveMaintenanceWithoutSoulTools(t *testing.T) {
+	application := &Application{
+		config:     config.Default(),
+		controller: mcpserver.NewController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
+	}
+	server := application.NewMCPServer()
+	application.operationMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := server.Request(context.Background(), "tools/call", json.RawMessage(`{"name":"mira_store","arguments":{"content":"test"}}`))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		application.operationMu.Unlock()
+		t.Fatalf("MCP operation bypassed the maintenance lock: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	application.operationMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("MCP operation remained blocked after maintenance completed")
 	}
 }
 

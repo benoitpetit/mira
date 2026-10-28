@@ -115,6 +115,7 @@ type Handler struct {
 	agentMemoryStatus AgentMemoryStatusQuerier
 	maxContentLength  int
 	maxRequestBody    int64
+	operationLock     func() func()
 }
 
 const (
@@ -186,6 +187,10 @@ func (h *Handler) SetAgentMemoryQuerier(q AgentMemoryStatusQuerier) {
 		h.agentMemoryStatus = q
 	}
 }
+
+// SetOperationLock pauses REST operations while the application rebuilds or
+// reembeds the shared vector index.
+func (h *Handler) SetOperationLock(lock func() func()) { h.operationLock = lock }
 
 // RegisterRoutes mounts all routes on mux using Go 1.22+ method+path patterns.
 // More-specific fixed paths (e.g. /recall, /search) are registered before the
@@ -798,6 +803,10 @@ func NewServer(h *Handler, addr, masterToken string, wingTokens map[string][]str
 			maxBody = maxRESTRequestBody
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		if h.operationLock != nil {
+			release := h.operationLock()
+			defer release()
+		}
 		next.ServeHTTP(w, r)
 	})
 

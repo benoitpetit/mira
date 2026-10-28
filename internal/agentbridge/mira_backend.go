@@ -48,21 +48,29 @@ func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 		return fmt.Errorf("invalid capture role %q", input.Role)
 	}
 	room := strings.TrimSpace(input.Room)
+	source := strings.TrimSpace(input.Source)
+	if source == "" {
+		source = "agent_bridge"
+	}
 	var roomRef *string
 	if room != "" {
 		roomRef = &room
 	}
+	metrics := map[string]any{
+		"source":     source,
+		"role":       input.Role,
+		"session_id": input.SessionID,
+		"thread_id":  input.ThreadID,
+	}
+	for key, value := range input.Metrics {
+		metrics[key] = value
+	}
 	_, err := b.storeMemory.Execute(ctx, interactors.StoreMemoryInput{
 		Content:    input.Content,
-		Provenance: &entities.MemoryProvenance{Source: input.Source, Role: input.Role, Client: input.Client, SessionID: input.SessionID},
+		Provenance: &entities.MemoryProvenance{Source: source, Role: input.Role, Client: input.Client, SessionID: input.SessionID},
 		Wing:       input.Wing,
 		Room:       roomRef,
-		Metrics: map[string]any{
-			"source":     "agent_bridge",
-			"role":       input.Role,
-			"session_id": input.SessionID,
-			"thread_id":  input.ThreadID,
-		},
+		Metrics:    metrics,
 	})
 	return err
 }

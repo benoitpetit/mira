@@ -30,6 +30,7 @@ import (
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	mcpserver "github.com/benoitpetit/mira/internal/interfaces/mcp"
 	restserver "github.com/benoitpetit/mira/internal/interfaces/rest"
+	"github.com/benoitpetit/mira/internal/ownerlock"
 	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
@@ -41,6 +42,7 @@ import (
 // Application holds all dependencies
 type Application struct {
 	config              *config.Config
+	ownerLock           *ownerlock.OwnerLock
 	mcpAuthToken        string
 	restAuthToken       string
 	metricsAuthToken    string
@@ -73,6 +75,8 @@ type Application struct {
 	metricsServer       *http.Server
 	startTime           time.Time
 	closeOnce           sync.Once
+	backgroundOnce      sync.Once
+	operationMu         sync.RWMutex
 	closeDone           chan struct{}
 	closeErr            error
 	buildCancel         context.CancelFunc // cancels HNSW build goroutine
@@ -89,6 +93,11 @@ func NewApplication(cfg *config.Config) (app *Application, err error) {
 	if err := application.initHTTPAuth(); err != nil {
 		return nil, err
 	}
+	lock, err := ownerlock.AcquireOwnerLock(cfg.Storage.Path)
+	if err != nil {
+		return nil, fmt.Errorf("acquire data directory owner lock: %w", err)
+	}
+	application.ownerLock = lock
 
 	app = application
 	defer func() {
@@ -615,6 +624,7 @@ func (a *Application) initRestAPI() {
 		policyRepo,
 	)
 	h.SetMaxContentLength(a.config.MCP.MaxContentLength)
+	h.SetOperationLock(a.BeginOperation)
 	readTimeout := time.Duration(a.config.API.ReadTimeout) * time.Second
 	writeTimeout := time.Duration(a.config.API.WriteTimeout) * time.Second
 	a.restServer = restserver.NewServer(h, a.config.API.Address, a.restAuthToken, a.config.API.WingTokens, readTimeout, writeTimeout)
@@ -703,6 +713,11 @@ func (a *Application) closeResources() error {
 			closeErr = errors.Join(closeErr, fmt.Errorf("failed to close repository: %w", err))
 		}
 	}
+	if a.ownerLock != nil {
+		if err := a.ownerLock.Close(); err != nil {
+			closeErr = errors.Join(closeErr, fmt.Errorf("failed to release data directory owner lock: %w", err))
+		}
+	}
 	return closeErr
 }
 
@@ -710,6 +725,8 @@ func (a *Application) closeResources() error {
 // embedding rows in the repository. It is safe to call after a failed write,
 // a checksum mismatch, or an interrupted background build.
 func (a *Application) RebuildVectorIndex(ctx context.Context) error {
+	a.operationMu.Lock()
+	defer a.operationMu.Unlock()
 	if a.hnswIndex == nil {
 		return fmt.Errorf("hnsw index is not enabled")
 	}
@@ -724,6 +741,8 @@ func (a *Application) RebuildVectorIndex(ctx context.Context) error {
 // model hash in T1/T2. The command is intentionally explicit because it can
 // be expensive on large memory stores.
 func (a *Application) ReembedAll(ctx context.Context) (int, error) {
+	a.operationMu.Lock()
+	defer a.operationMu.Unlock()
 	if a.config.Storage.Type == "postgres" {
 		return a.reembedAllPostgres(ctx)
 	}
@@ -817,6 +836,13 @@ func (a *Application) ReembedAll(ctx context.Context) (int, error) {
 	return updated, nil
 }
 
+// BeginOperation holds the shared runtime open while a normal memory operation
+// runs. Reindex and reembed take the exclusive side of the same lock.
+func (a *Application) BeginOperation() func() {
+	a.operationMu.RLock()
+	return a.operationMu.RUnlock
+}
+
 func (a *Application) reembedAllPostgres(ctx context.Context) (int, error) {
 	rows, err := a.repository.DB().QueryContext(ctx, `SELECT id, content FROM verbatim ORDER BY created_at, id`)
 	if err != nil {
@@ -900,6 +926,25 @@ func (a *Application) Run() error {
 	return a.runWithSignals(sigChan, 5*time.Second)
 }
 
+// StartBackgroundServices starts the configured webhook and REST services once.
+// It is shared by the direct server and the local daemon so both modes retain
+// the same configured application features.
+func (a *Application) StartBackgroundServices() {
+	a.backgroundOnce.Do(func() {
+		if a.webhookManager != nil {
+			a.webhookManager.Start()
+		}
+		if a.restServer != nil {
+			go func() {
+				slog.Info("rest api listening", "addr", a.restServer.Addr)
+				if err := a.restServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+					slog.Error("rest server error", "error", err)
+				}
+			}()
+		}
+	})
+}
+
 func (a *Application) runWithSignals(sigChan <-chan os.Signal, shutdownTimeout time.Duration) error {
 	var shutdownCtx context.Context
 	var shutdownCancel context.CancelFunc
@@ -919,62 +964,12 @@ func (a *Application) runWithSignals(sigChan <-chan os.Signal, shutdownTimeout t
 		}
 	}()
 
-	if a.webhookManager != nil {
-		a.webhookManager.Start()
-	}
+	a.StartBackgroundServices()
 
-	s := server.NewDefaultServer(a.config.MCP.Name, a.config.MCP.Version)
-
-	// Advertise tools capability in the initialize handshake.
-	// The default handler only advertises Resources, so Claude Code never
-	// requests tools/list without this override.
-	name, version := a.config.MCP.Name, a.config.MCP.Version
-	s.HandleInitialize(func(ctx context.Context, _ mcptypes.ClientCapabilities, _ mcptypes.Implementation, _ string) (*mcptypes.InitializeResult, error) {
-		return &mcptypes.InitializeResult{
-			ProtocolVersion: "2024-11-05",
-			ServerInfo:      mcptypes.Implementation{Name: name, Version: version},
-			Capabilities: mcptypes.ServerCapabilities{
-				Tools: &struct {
-					ListChanged bool `json:"listChanged"`
-				}{ListChanged: false},
-			},
-		}, nil
-	})
-
-	if a.agentMemoryCtrl != nil {
-		miraTools := a.controller.ToolDefinitions()
-		agentMemoryTools := a.agentMemoryCtrl.ToolDefinitions()
-		allTools := make([]mcptypes.Tool, 0, len(miraTools)+len(agentMemoryTools))
-		allTools = append(allTools, miraTools...)
-		allTools = append(allTools, agentMemoryTools...)
-		slog.Info("MCP tools registered", "mira", len(miraTools), "soul", len(agentMemoryTools), "total", len(allTools))
-
-		s.HandleListTools(func(ctx context.Context, cursor *string) (*mcptypes.ListToolsResult, error) {
-			return &mcptypes.ListToolsResult{Tools: allTools}, nil
-		})
-		s.HandleCallTool(func(ctx context.Context, name string, arguments map[string]interface{}) (*mcptypes.CallToolResult, error) {
-			if strings.HasPrefix(name, agentmemory.ToolPrefix) {
-				return a.agentMemoryCtrl.Call(ctx, name, arguments)
-			}
-			return a.controller.Call(ctx, name, arguments)
-		})
-	} else {
-		a.controller.RegisterTools(s)
-		slog.Info("MCP tools registered", "mira", len(a.controller.ToolDefinitions()))
-	}
+	s := a.NewMCPServer()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
-	// Start the optional REST API server in a background goroutine.
-	if a.restServer != nil {
-		go func() {
-			slog.Info("rest api listening", "addr", a.restServer.Addr)
-			if err := a.restServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				slog.Error("rest server error", "error", err)
-			}
-		}()
-	}
 
 	errChan := make(chan error, 1)
 	var sseServer *mcpserver.SSEServer
@@ -1042,6 +1037,55 @@ func (a *Application) runWithSignals(sigChan <-chan os.Signal, shutdownTimeout t
 	case <-ctx.Done():
 		return nil
 	}
+}
+
+// NewMCPServer assembles MIRA's MCP server for the configured application.
+// The same tool registry is used by direct transports and the local daemon.
+func (a *Application) NewMCPServer() server.MCPServer {
+	s := server.NewDefaultServer(a.config.MCP.Name, a.config.MCP.Version)
+	name, version := a.config.MCP.Name, a.config.MCP.Version
+	s.HandleInitialize(func(ctx context.Context, _ mcptypes.ClientCapabilities, _ mcptypes.Implementation, _ string) (*mcptypes.InitializeResult, error) {
+		return &mcptypes.InitializeResult{
+			ProtocolVersion: "2024-11-05",
+			ServerInfo:      mcptypes.Implementation{Name: name, Version: version},
+			Capabilities: mcptypes.ServerCapabilities{
+				Tools: &struct {
+					ListChanged bool `json:"listChanged"`
+				}{ListChanged: false},
+			},
+		}, nil
+	})
+	if a.agentMemoryCtrl != nil {
+		miraTools := a.controller.ToolDefinitions()
+		agentMemoryTools := a.agentMemoryCtrl.ToolDefinitions()
+		allTools := make([]mcptypes.Tool, 0, len(miraTools)+len(agentMemoryTools))
+		allTools = append(allTools, miraTools...)
+		allTools = append(allTools, agentMemoryTools...)
+		slog.Info("MCP tools registered", "mira", len(miraTools), "soul", len(agentMemoryTools), "total", len(allTools))
+		s.HandleListTools(func(ctx context.Context, cursor *string) (*mcptypes.ListToolsResult, error) {
+			return &mcptypes.ListToolsResult{Tools: allTools}, nil
+		})
+		s.HandleCallTool(func(ctx context.Context, name string, arguments map[string]interface{}) (*mcptypes.CallToolResult, error) {
+			release := a.BeginOperation()
+			defer release()
+			if strings.HasPrefix(name, agentmemory.ToolPrefix) {
+				return a.agentMemoryCtrl.Call(ctx, name, arguments)
+			}
+			return a.controller.Call(ctx, name, arguments)
+		})
+	} else {
+		miraTools := a.controller.ToolDefinitions()
+		s.HandleListTools(func(ctx context.Context, cursor *string) (*mcptypes.ListToolsResult, error) {
+			return &mcptypes.ListToolsResult{Tools: miraTools}, nil
+		})
+		s.HandleCallTool(func(ctx context.Context, name string, arguments map[string]interface{}) (*mcptypes.CallToolResult, error) {
+			release := a.BeginOperation()
+			defer release()
+			return a.controller.Call(ctx, name, arguments)
+		})
+		slog.Info("MCP tools registered", "mira", len(miraTools))
+	}
+	return s
 }
 
 // ── Constructor helpers ──────────────────────────────────────────────────────

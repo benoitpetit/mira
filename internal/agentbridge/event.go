@@ -38,14 +38,15 @@ type Event struct {
 }
 
 type CaptureInput struct {
-	Client    string
-	Source    string
-	Role      string
-	Content   string
-	Wing      string
-	Room      string
-	SessionID string
-	ThreadID  string
+	Client    string         `json:"client"`
+	Source    string         `json:"source"`
+	Role      string         `json:"role"`
+	Content   string         `json:"content"`
+	Wing      string         `json:"wing"`
+	Room      string         `json:"room,omitempty"`
+	SessionID string         `json:"session_id,omitempty"`
+	ThreadID  string         `json:"thread_id,omitempty"`
+	Metrics   map[string]any `json:"metrics,omitempty"`
 }
 
 type SoulObservation struct {

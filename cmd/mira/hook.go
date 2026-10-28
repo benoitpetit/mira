@@ -7,9 +7,9 @@ import (
 	"io"
 	"os"
 
+	"github.com/benoitpetit/mira/internal/agentbridge"
 	"github.com/benoitpetit/mira/internal/agentinstall"
-	"github.com/benoitpetit/mira/internal/app"
-	"github.com/benoitpetit/mira/internal/config"
+	"github.com/benoitpetit/mira/internal/daemon"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/spf13/cobra"
 )
@@ -165,28 +165,28 @@ func storeHookMemory(client, source, role, content, wing, room string, minChars 
 
 	cfg, err := loadConfig()
 	if err != nil {
-		return err
+		return nil // hook integrations are fail-open when local MIRA is unavailable
 	}
 	applyStoragePath(cfg)
-	prepareHookConfig(cfg)
-	application, err := app.NewApplication(cfg)
+	state, err := daemon.ReadState(daemon.StatePath(cfg.Storage.Path))
 	if err != nil {
-		return fmt.Errorf("initialize MIRA for %s hook: %w", client, err)
+		return nil
 	}
-	defer application.Close()
-	_, err = application.StoreMemoryUC().Execute(context.Background(), input)
-	return err
+	token, err := daemonToken(cfg, false)
+	if err != nil {
+		return nil
+	}
+	return forwardHookCapture(context.Background(), daemon.NewClient(state.Address, token, daemonHookTimeout), agentbridge.CaptureInput{
+		Client: client, Source: source, Role: role, Content: input.Content, Wing: input.Wing, Room: room,
+		SessionID: sessionID, ThreadID: threadID, Metrics: input.Metrics,
+	})
+}
+
+func forwardHookCapture(ctx context.Context, client *daemon.Client, input agentbridge.CaptureInput) error {
+	_ = client.Capture(ctx, input)
+	return nil
 }
 
 func redactHookCaptureContent(content string, minChars int) (string, bool) {
 	return agentinstall.PrepareCaptureContent(content, minChars)
-}
-
-// prepareHookConfig keeps short-lived client hook invocations focused on memory
-// capture. Their process must not expose servers or start long-running services.
-// Storage, embedding and extraction settings remain those of the project.
-func prepareHookConfig(cfg *config.Config) {
-	cfg.Metrics.Enabled = false
-	cfg.Webhooks.Enabled = false
-	cfg.API.Enabled = false
 }
