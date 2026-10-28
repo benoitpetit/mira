@@ -2317,6 +2317,24 @@ Examples:
 	}
 }
 
+func redactConfigSecrets(cfg *config.Config) {
+	if cfg.API.AuthToken != "" {
+		cfg.API.AuthToken = "[redacted]"
+	}
+	if cfg.MCP.AuthToken != "" {
+		cfg.MCP.AuthToken = "[redacted]"
+	}
+	if cfg.Metrics.AuthToken != "" {
+		cfg.Metrics.AuthToken = "[redacted]"
+	}
+	if cfg.HNSW.EncryptionKey != "" {
+		cfg.HNSW.EncryptionKey = "[redacted]"
+	}
+	if len(cfg.API.WingTokens) > 0 {
+		cfg.API.WingTokens = map[string][]string{"[redacted]": {"[redacted]"}}
+	}
+}
+
 func newConfigShowCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -2336,16 +2354,7 @@ Examples:
 			}
 			applyStoragePath(cfg)
 
-			// Redact sensitive fields
-			if cfg.API.AuthToken != "" {
-				cfg.API.AuthToken = "[redacted]"
-			}
-			if cfg.HNSW.EncryptionKey != "" {
-				cfg.HNSW.EncryptionKey = "[redacted]"
-			}
-			for k := range cfg.API.WingTokens {
-				cfg.API.WingTokens[k] = []string{"[redacted]"}
-			}
+			redactConfigSecrets(cfg)
 
 			if asJSON {
 				enc := json.NewEncoder(os.Stdout)

@@ -212,15 +212,12 @@ func loggingMiddleware(next http.Handler) http.Handler {
 func authMiddleware(masterToken string, wingTokens map[string][]string, repo ports.PolicyRepository, next http.Handler) http.Handler {
 	noAuth := masterToken == "" && len(wingTokens) == 0 && repo == nil
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Always-public documentation and dashboard assets.
-		if isPublicRESTPath(r.URL.Path) {
+		if r.Method == http.MethodGet && isPublicRESTPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		// No auth configured at all — allow everything
 		if noAuth {
-			next.ServeHTTP(w, r)
+			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 

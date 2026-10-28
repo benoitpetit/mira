@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
+	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
@@ -763,14 +764,30 @@ func NewServer(h *Handler, addr, masterToken string, wingTokens map[string][]str
 	if h.audit != nil {
 		rootHandler = auditMiddleware(h.audit, rootHandler)
 	}
-	if masterToken != "" || len(wingTokens) > 0 || h.policy != nil {
-		rootHandler = authMiddleware(masterToken, wingTokens, h.policy, rootHandler)
-	}
+	rootHandler = authMiddleware(masterToken, wingTokens, h.policy, rootHandler)
 	rootHandler = rateLimitMiddleware(100, 1*time.Minute, rootHandler) // 100 requests per minute per IP
 	rootHandler = loggingMiddleware(rootHandler)
 	rootHandler = recoveryMiddleware(rootHandler)
 	next := rootHandler
 	rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		// The dashboard shell contains no private data and must load before its
+		// token prompt. Its Host and Origin are still checked.
+		checkRequest := r
+		if r.Method == http.MethodGet && isPublicRESTPath(r.URL.Path) && bearer == "" {
+			checkRequest = r.Clone(r.Context())
+			checkRequest.Header = r.Header.Clone()
+			checkRequest.Header.Set("Authorization", "Bearer public-shell")
+			bearer = "public-shell"
+		}
+		if err := security.ValidateLocalRequest(checkRequest, addr, bearer); err != nil {
+			if err == security.ErrInvalidHost {
+				http.Error(w, "forbidden", http.StatusForbidden)
+			} else {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+			}
+			return
+		}
 		maxBody := h.maxRequestBody
 		if maxBody <= 0 {
 			maxBody = maxRESTRequestBody

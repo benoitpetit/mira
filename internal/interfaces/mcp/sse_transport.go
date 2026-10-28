@@ -1,0 +1,146 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/benoitpetit/mira/internal/security"
+	"github.com/google/uuid"
+	"github.com/mark3labs/mcp-go/server"
+)
+
+type SSEServer struct {
+	mcp            server.MCPServer
+	address, token string
+	sessions       sync.Map
+	srv            *http.Server
+}
+type sseSession struct {
+	mu      sync.Mutex
+	writer  http.ResponseWriter
+	flusher http.Flusher
+	done    chan struct{}
+	once    sync.Once
+}
+
+func NewSSEServer(m server.MCPServer, address, token string) *SSEServer {
+	s := &SSEServer{mcp: m, address: address, token: token}
+	s.srv = &http.Server{Addr: address, Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	return s
+}
+func (s *SSEServer) Start() error {
+	return s.srv.ListenAndServe()
+}
+func (s *SSEServer) Shutdown(ctx context.Context) error {
+	s.sessions.Range(func(_, v any) bool {
+		session := v.(*sseSession)
+		session.once.Do(func() { close(session.done) })
+		return true
+	})
+	if s.srv != nil {
+		return s.srv.Shutdown(ctx)
+	}
+	return nil
+}
+func (s *SSEServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if err := security.ValidateLocalRequest(r, s.address, s.token); err != nil {
+		if err == security.ErrInvalidHost {
+			http.Error(w, "forbidden", http.StatusForbidden)
+		} else {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
+		return
+	}
+	switch r.URL.Path {
+	case "/sse":
+		s.stream(w, r)
+	case "/message":
+		s.message(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+func (s *SSEServer) stream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	id := uuid.NewString()
+	session := &sseSession{writer: w, flusher: flusher, done: make(chan struct{})}
+	s.sessions.Store(id, session)
+	defer s.sessions.Delete(id)
+	fmt.Fprintf(w, "event: endpoint\ndata: http://%s/message?sessionId=%s\n\n", r.Host, id)
+	flusher.Flush()
+	select {
+	case <-r.Context().Done():
+	case <-session.done:
+	}
+	session.once.Do(func() { close(session.done) })
+	session.mu.Lock()
+	session.mu.Unlock()
+}
+func (s *SSEServer) message(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeHTTPRPCError(w, nil, 400, -32600, "Method not allowed")
+		return
+	}
+	id := r.URL.Query().Get("sessionId")
+	value, ok := s.sessions.Load(id)
+	if !ok {
+		writeHTTPRPCError(w, nil, 400, -32602, "Invalid session ID")
+		return
+	}
+	var request server.JSONRPCRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&request); err != nil {
+		writeHTTPRPCError(w, nil, 400, -32700, "Parse error")
+		return
+	}
+	if request.JSONRPC != "2.0" {
+		writeHTTPRPCError(w, request.ID, 400, -32600, "Invalid JSON-RPC version")
+		return
+	}
+	result, err := s.mcp.Request(r.Context(), request.Method, request.Params)
+	if err != nil {
+		writeHTTPRPCError(w, request.ID, 400, -32603, err.Error())
+		return
+	}
+	response := server.JSONRPCResponse{JSONRPC: "2.0", ID: request.ID, Result: result}
+	data, err := json.Marshal(response)
+	if err != nil {
+		http.Error(w, "internal error", 500)
+		return
+	}
+	session := value.(*sseSession)
+	session.mu.Lock()
+	select {
+	case <-session.done:
+		session.mu.Unlock()
+		http.Error(w, "session closed", 410)
+		return
+	default:
+	}
+	_, err = fmt.Fprintf(session.writer, "event: message\ndata: %s\n\n", data)
+	if err == nil {
+		session.flusher.Flush()
+	}
+	session.mu.Unlock()
+	if err != nil {
+		http.Error(w, "session closed", 410)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = w.Write(data)
+}

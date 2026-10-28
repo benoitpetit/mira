@@ -30,6 +30,7 @@ import (
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	mcpserver "github.com/benoitpetit/mira/internal/interfaces/mcp"
 	restserver "github.com/benoitpetit/mira/internal/interfaces/rest"
+	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
@@ -40,6 +41,9 @@ import (
 // Application holds all dependencies
 type Application struct {
 	config              *config.Config
+	mcpAuthToken        string
+	restAuthToken       string
+	metricsAuthToken    string
 	repository          ports.Repository
 	embedder            ports.Embedder
 	extractor           ports.Extractor //nolint:staticcheck // consolidation still requires the composite legacy interface
@@ -82,6 +86,10 @@ func NewApplication(cfg *config.Config) (app *Application, err error) {
 		return nil, fmt.Errorf("configuration must not be nil")
 	}
 	application := &Application{config: cfg, startTime: time.Now()}
+	if err := application.initHTTPAuth(); err != nil {
+		return nil, err
+	}
+
 	app = application
 	defer func() {
 		if err != nil {
@@ -114,6 +122,31 @@ func NewApplication(cfg *config.Config) (app *Application, err error) {
 }
 
 // ── Private init helpers ─────────────────────────────────────────────────────
+
+// initHTTPAuth resolves transport credentials without putting generated secrets in config output.
+func (a *Application) initHTTPAuth() error {
+	if err := a.config.ValidateHTTPBindings(); err != nil {
+		return err
+	}
+	a.mcpAuthToken, a.restAuthToken, a.metricsAuthToken = a.config.MCP.AuthToken, a.config.API.AuthToken, a.config.Metrics.AuthToken
+	needToken := ((a.config.MCP.Transport == "http" || a.config.MCP.Transport == "sse") && a.config.MCP.AuthToken == "") || (a.config.API.Enabled && a.config.API.AuthToken == "" && len(a.config.API.WingTokens) == 0) || (a.config.Metrics.Enabled && a.config.Metrics.AuthToken == "")
+	if needToken {
+		token, tokenErr := config.EnsureLocalAuthToken(a.config.Storage.Path)
+		if tokenErr != nil {
+			return tokenErr
+		}
+		if a.mcpAuthToken == "" {
+			a.mcpAuthToken = token
+		}
+		if a.restAuthToken == "" && len(a.config.API.WingTokens) == 0 {
+			a.restAuthToken = token
+		}
+		if a.metricsAuthToken == "" {
+			a.metricsAuthToken = token
+		}
+	}
+	return nil
+}
 
 // initStorage creates the data directory and opens the repository based on config type.
 func (a *Application) initStorage(dbPath string) error {
@@ -243,8 +276,18 @@ func (a *Application) initMetrics() {
 		mux.Handle("/health/live", healthChecker.LivenessHandler())
 		mux.Handle("/health/ready", healthChecker.ReadinessHandler())
 		a.metricsServer = &http.Server{
-			Addr:         a.config.Metrics.PrometheusAddr,
-			Handler:      mux,
+			Addr: a.config.Metrics.PrometheusAddr,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := security.ValidateLocalRequest(r, a.config.Metrics.PrometheusAddr, a.metricsAuthToken); err != nil {
+					if err == security.ErrInvalidHost {
+						http.Error(w, "forbidden", http.StatusForbidden)
+					} else {
+						http.Error(w, "unauthorized", http.StatusUnauthorized)
+					}
+					return
+				}
+				mux.ServeHTTP(w, r)
+			}),
 			ReadTimeout:  10 * time.Second,
 			WriteTimeout: 10 * time.Second,
 		}
@@ -574,7 +617,7 @@ func (a *Application) initRestAPI() {
 	h.SetMaxContentLength(a.config.MCP.MaxContentLength)
 	readTimeout := time.Duration(a.config.API.ReadTimeout) * time.Second
 	writeTimeout := time.Duration(a.config.API.WriteTimeout) * time.Second
-	a.restServer = restserver.NewServer(h, a.config.API.Address, a.config.API.AuthToken, a.config.API.WingTokens, readTimeout, writeTimeout)
+	a.restServer = restserver.NewServer(h, a.config.API.Address, a.restAuthToken, a.config.API.WingTokens, readTimeout, writeTimeout)
 	if a.agentMemoryApp != nil {
 		h.SetAgentMemoryQuerier(a.agentMemoryApp)
 	}
@@ -934,8 +977,14 @@ func (a *Application) runWithSignals(sigChan <-chan os.Signal, shutdownTimeout t
 	}
 
 	errChan := make(chan error, 1)
-	var sseServer *server.SSEServer
+	var sseServer *mcpserver.SSEServer
 	var httpHandler *mcpserver.MCPServerHandler
+	if a.config.MCP.Transport == "sse" {
+		sseServer = mcpserver.NewSSEServer(s, a.config.MCP.Address, a.mcpAuthToken)
+	}
+	if a.config.MCP.Transport == "http" {
+		httpHandler = mcpserver.NewMCPServerHandlerWithAuth(s, a.mcpAuthToken)
+	}
 	go func() {
 		slog.Info("mcp server ready",
 			"name", a.config.MCP.Name,
@@ -947,10 +996,8 @@ func (a *Application) runWithSignals(sigChan <-chan os.Signal, shutdownTimeout t
 		case "stdio":
 			errChan <- server.ServeStdio(s)
 		case "sse":
-			sseServer = server.NewSSEServer(s, "http://"+a.config.MCP.Address)
-			errChan <- sseServer.Start(a.config.MCP.Address)
+			errChan <- sseServer.Start()
 		case "http":
-			httpHandler = mcpserver.NewMCPServerHandlerWithAuth(s, a.config.MCP.AuthToken)
 			errChan <- httpHandler.Start(a.config.MCP.Address)
 		default:
 			errChan <- fmt.Errorf("unsupported transport: %s (stdio, sse, or http supported)", a.config.MCP.Transport)

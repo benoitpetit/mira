@@ -11,9 +11,10 @@ import (
 )
 
 func TestMCPHTTPTransportInitialize(t *testing.T) {
-	h := NewMCPServerHandler(server.NewDefaultServer("mira-test", "1.0.0"), "unused")
+	h := NewMCPServerHandlerWithAuth(server.NewDefaultServer("mira-test", "1.0.0"), "secret")
 	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
-	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:3001/mcp", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
@@ -30,8 +31,8 @@ func TestMCPHTTPTransportInitialize(t *testing.T) {
 }
 
 func TestMCPHTTPTransportRejectsSSEPath(t *testing.T) {
-	h := NewMCPServerHandler(server.NewDefaultServer("mira-test", "1.0.0"), "unused")
-	req := httptest.NewRequest(http.MethodGet, "/sse", nil)
+	h := NewMCPServerHandlerWithAuth(server.NewDefaultServer("mira-test", "1.0.0"), "secret")
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:3001/sse", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -43,14 +44,14 @@ func TestMCPHTTPTransportAuth(t *testing.T) {
 	h := NewMCPServerHandlerWithAuth(server.NewDefaultServer("mira-test", "1.0.0"), "secret")
 	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 
-	unauthorized := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	unauthorized := httptest.NewRequest(http.MethodPost, "http://localhost:3001/mcp", bytes.NewReader(body))
 	unauthorizedRec := httptest.NewRecorder()
 	h.ServeHTTP(unauthorizedRec, unauthorized)
 	if unauthorizedRec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthorized status = %d, want 401", unauthorizedRec.Code)
 	}
 
-	authorized := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	authorized := httptest.NewRequest(http.MethodPost, "http://localhost:3001/mcp", bytes.NewReader(body))
 	authorized.Header.Set("Authorization", "Bearer secret")
 	authorizedRec := httptest.NewRecorder()
 	h.ServeHTTP(authorizedRec, authorized)

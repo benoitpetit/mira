@@ -3,21 +3,22 @@ package mcp
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/benoitpetit/mira/internal/security"
 	"github.com/mark3labs/mcp-go/server"
 )
 
 // MCPServerHandler exposes JSON-RPC requests at POST /mcp.
 type MCPServerHandler struct {
-	mcpServer server.MCPServer
-	authToken string
-	srv       *http.Server
+	mcpServer   server.MCPServer
+	authToken   string
+	bindAddress string
+	srv         *http.Server
 }
 
 func NewMCPServerHandler(mcpServer server.MCPServer, _ string) *MCPServerHandler {
@@ -27,10 +28,11 @@ func NewMCPServerHandler(mcpServer server.MCPServer, _ string) *MCPServerHandler
 // NewMCPServerHandlerWithAuth creates a stateless HTTP transport. When a token
 // is configured, every request must provide Authorization: Bearer <token>.
 func NewMCPServerHandlerWithAuth(mcpServer server.MCPServer, authToken string) *MCPServerHandler {
-	return &MCPServerHandler{mcpServer: mcpServer, authToken: authToken}
+	return &MCPServerHandler{mcpServer: mcpServer, authToken: authToken, bindAddress: "localhost:3001"}
 }
 
 func (h *MCPServerHandler) Start(addr string) error {
+	h.bindAddress = addr
 	h.srv = &http.Server{
 		Addr:         addr,
 		Handler:      h,
@@ -50,7 +52,11 @@ func (h *MCPServerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if h.authToken != "" && !authorizedBearer(r, h.authToken) {
+	if err := security.ValidateLocalRequest(r, h.bindAddress, h.authToken); err != nil {
+		if err == security.ErrInvalidHost {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="mira-mcp"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -88,19 +94,6 @@ func (h *MCPServerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ID:      request.ID,
 		Result:  result,
 	})
-}
-
-func authorizedBearer(r *http.Request, expected string) bool {
-	const prefix = "Bearer "
-	header := r.Header.Get("Authorization")
-	if len(header) < len(prefix) || header[:len(prefix)] != prefix {
-		return false
-	}
-	got := header[len(prefix):]
-	if len(got) != len(expected) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
 }
 
 func writeHTTPRPCError(w http.ResponseWriter, id interface{}, status, code int, message string) {

@@ -510,8 +510,8 @@ unzip mira-windows-amd64.exe.zip
 # Enable the optional REST API
 ./mira server --with-api --api-addr :8080 --api-token my-secret
 
-# Prometheus metrics (default: :9090)
-./mira server --prometheus-addr :9091
+# Prometheus metrics (default: 127.0.0.1:9090)
+./mira server --prometheus-addr 127.0.0.1:9091
 
 # Disable Prometheus metrics
 ./mira server --no-metrics
@@ -794,7 +794,7 @@ mcp:
   # mcp.version is set from the core build version at runtime.
   transport: "stdio"   # "stdio", "sse", or stateless "http" at /mcp
   address: "localhost:3001"
-  auth_token: ""         # required for HTTP when address is not loopback
+  auth_token: ""         # required for HTTP/SSE when address is not loopback
   timeout_seconds: 30
 
 # Optional REST HTTP API
@@ -1260,3 +1260,7 @@ _"Memory is the sap of artificial intelligence."_
 [API Reference](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md)
 
 </div>
+
+### Local HTTP authentication
+
+MCP HTTP, SSE, REST API data, metrics and health endpoints require a bearer token. When a loopback listener has no configured token, MIRA creates a shared random token in `<storage.path>/local-auth-token`, protected for the current user. Read that file locally to configure clients; never put it in logs or version control. `mcp.auth_token`, `api.auth_token`, API wing tokens and `metrics.auth_token` remain supported. Non-loopback listeners require explicit credentials. Host and Origin must match the listener. The REST dashboard shell and OpenAPI document can load without a token on the configured host; the dashboard asks for credentials before accessing data.

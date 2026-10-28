@@ -519,7 +519,7 @@ unzip mira-windows-amd64.exe.zip
 ./mira server --with-api --api-addr :8080 --api-token mon-secret
 
 # Métriques Prometheus (défaut : :9090)
-./mira server --prometheus-addr :9091
+./mira server --prometheus-addr 127.0.0.1:9091
 
 # Désactiver les métriques Prometheus
 ./mira server --no-metrics
@@ -1280,3 +1280,7 @@ _« La mémoire est la sève de l'intelligence artificielle. »_
 [Référence API](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md)
 
 </div>
+
+### Authentification HTTP locale
+
+MCP HTTP, SSE, les données REST, les métriques et les endpoints de santé exigent un jeton bearer. Pour une écoute locale sans jeton configuré, MIRA crée un jeton aléatoire partagé dans `<storage.path>/local-auth-token`, protégé pour l'utilisateur courant. Lisez ce fichier localement pour configurer les clients ; ne le publiez pas. Les jetons configurés restent utilisables. Une écoute hors loopback exige des identifiants explicites. Host et Origin doivent correspondre à l'adresse d'écoute. Le tableau de bord et le document OpenAPI restent accessibles sur l'hôte configuré ; le tableau de bord demande le jeton avant d'accéder aux données.

@@ -193,6 +193,7 @@ type suite struct {
 	audit       *fakeAudit
 	handler     *rest.Handler
 	server      *httptest.Server
+	token       string
 }
 
 func newSuite(t *testing.T) *suite {
@@ -218,15 +219,23 @@ func newSuite(t *testing.T) *suite {
 		s.archive, s.causal, s.status, s.audit, nil,
 	)
 	s.handler = h
-	srv := rest.NewServer(h, ":0", "", nil, 5*time.Second, 5*time.Second)
-	s.server = httptest.NewServer(srv.Handler)
+	s.token = "suite-token"
+	s.server = httptest.NewUnstartedServer(nil)
+	srv := rest.NewServer(h, s.server.Listener.Addr().String(), s.token, nil, 5*time.Second, 5*time.Second)
+	s.server.Config.Handler = srv.Handler
+	s.server.Start()
 	t.Cleanup(s.server.Close)
 	return s
 }
 
 func (s *suite) post(path string, body any) *http.Response {
 	b, _ := json.Marshal(body)
-	resp, err := http.Post(s.server.URL+path, "application/json", bytes.NewReader(b))
+	req, _ := http.NewRequest(http.MethodPost, s.server.URL+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if s.token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		panic(err)
 	}
@@ -234,7 +243,11 @@ func (s *suite) post(path string, body any) *http.Response {
 }
 
 func (s *suite) get(path string) *http.Response {
-	resp, err := http.Get(s.server.URL + path)
+	req, _ := http.NewRequest(http.MethodGet, s.server.URL+path, nil)
+	if s.token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		panic(err)
 	}
@@ -251,6 +264,9 @@ func (s *suite) do(method, path string, body any) *http.Response {
 	}
 	req, _ := http.NewRequest(method, s.server.URL+path, buf)
 	req.Header.Set("Content-Type", "application/json")
+	if s.token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		panic(err)
@@ -297,6 +313,7 @@ func TestHandleStore_MissingContent(t *testing.T) {
 func TestHandleStore_BadJSON(t *testing.T) {
 	s := newSuite(t)
 	req, _ := http.NewRequest(http.MethodPost, s.server.URL+"/api/v1/memories", bytes.NewBufferString("not-json"))
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusBadRequest {
@@ -856,11 +873,14 @@ func TestHandleStatus_IncludesAgentMemory(t *testing.T) {
 			TraitCount:      4,
 		}},
 	}})
-	srv := rest.NewServer(h, ":0", "", nil, 5*time.Second, 5*time.Second)
-	server := httptest.NewServer(srv.Handler)
+	server := httptest.NewUnstartedServer(nil)
+	srv := rest.NewServer(h, server.Listener.Addr().String(), "secret", nil, 5*time.Second, 5*time.Second)
+	server.Config.Handler = srv.Handler
+	server.Start()
 	t.Cleanup(server.Close)
-
-	resp, err := http.Get(server.URL + "/api/v1/status")
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/status", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -913,8 +933,10 @@ func newSuiteWithAuth(t *testing.T, token string) *suite {
 		s.search, s.consolidate, s.clear, s.timeline,
 		s.archive, s.causal, s.status, s.audit, nil,
 	)
-	srv := rest.NewServer(h, ":0", token, nil, 5*time.Second, 5*time.Second)
-	s.server = httptest.NewServer(srv.Handler)
+	s.server = httptest.NewUnstartedServer(nil)
+	srv := rest.NewServer(h, s.server.Listener.Addr().String(), token, nil, 5*time.Second, 5*time.Second)
+	s.server.Config.Handler = srv.Handler
+	s.server.Start()
 	t.Cleanup(s.server.Close)
 	return s
 }
@@ -991,8 +1013,10 @@ func newSuiteWithWings(t *testing.T, wingTokens map[string][]string) *suite {
 		s.search, s.consolidate, s.clear, s.timeline,
 		s.archive, s.causal, s.status, s.audit, nil,
 	)
-	srv := rest.NewServer(h, ":0", "", wingTokens, 5*time.Second, 5*time.Second)
-	s.server = httptest.NewServer(srv.Handler)
+	s.server = httptest.NewUnstartedServer(nil)
+	srv := rest.NewServer(h, s.server.Listener.Addr().String(), "", wingTokens, 5*time.Second, 5*time.Second)
+	s.server.Config.Handler = srv.Handler
+	s.server.Start()
 	t.Cleanup(s.server.Close)
 	return s
 }
@@ -1145,6 +1169,7 @@ func TestHandleUpdate_BadJSON(t *testing.T) {
 	s := newSuite(t)
 	id := uuid.New()
 	req, _ := http.NewRequest(http.MethodPut, s.server.URL+"/api/v1/memories/"+id.String(), bytes.NewBufferString("not-json"))
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusBadRequest {
@@ -1177,6 +1202,7 @@ func TestHandleUpdate_InternalError(t *testing.T) {
 func TestHandleRecall_BadJSON(t *testing.T) {
 	s := newSuite(t)
 	req, _ := http.NewRequest(http.MethodPost, s.server.URL+"/api/v1/memories/recall", bytes.NewBufferString("not-json"))
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusBadRequest {
@@ -1198,6 +1224,7 @@ func TestHandleRecall_InternalError(t *testing.T) {
 func TestHandleSearch_BadJSON(t *testing.T) {
 	s := newSuite(t)
 	req, _ := http.NewRequest(http.MethodPost, s.server.URL+"/api/v1/memories/search", bytes.NewBufferString("not-json"))
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusBadRequest {
@@ -1227,6 +1254,7 @@ func TestHandleSearch_InternalError(t *testing.T) {
 func TestHandleConsolidate_BadJSON(t *testing.T) {
 	s := newSuite(t)
 	req, _ := http.NewRequest(http.MethodPost, s.server.URL+"/api/v1/memories/consolidate", bytes.NewBufferString("not-json"))
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusBadRequest {
@@ -1292,8 +1320,9 @@ func TestHandleTimeline_InvalidTypeIsBadRequest(t *testing.T) {
 		&fakeArchive{}, &fakeCausal{}, &fakeStatus{}, nil, nil,
 	)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/timeline?type=invalid_type", nil)
-	rest.NewServer(handler, ":0", "", nil, time.Second, time.Second).Handler.ServeHTTP(recorder, request)
+	request := httptest.NewRequest(http.MethodGet, "http://localhost:8080/api/v1/timeline?type=invalid_type", nil)
+	request.Header.Set("Authorization", "Bearer secret")
+	rest.NewServer(handler, "localhost:8080", "secret", nil, time.Second, time.Second).Handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d; body: %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
 	}

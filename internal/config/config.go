@@ -476,6 +476,7 @@ func (c *Config) Save(path string) error {
 type MetricsConfig struct {
 	Enabled        bool   `yaml:"enabled"`
 	PrometheusAddr string `yaml:"prometheus_addr"`
+	AuthToken      string `yaml:"auth_token,omitempty"`
 	ReportInterval int    `yaml:"report_interval_seconds"`
 }
 
@@ -648,6 +649,9 @@ func (c *Config) Validate() error {
 		if c.Metrics.PrometheusAddr == "" {
 			c.Metrics.PrometheusAddr = "127.0.0.1:9090"
 		}
+		if !isLoopbackListenAddress(c.Metrics.PrometheusAddr) && strings.TrimSpace(c.Metrics.AuthToken) == "" {
+			return fmt.Errorf("metrics.auth_token is required when metrics.prometheus_addr is not loopback")
+		}
 		if c.Metrics.ReportInterval <= 0 {
 			c.Metrics.ReportInterval = 60
 		}
@@ -768,10 +772,7 @@ func (c *Config) Validate() error {
 	if envToken := os.Getenv("MIRA_MCP_TOKEN"); envToken != "" {
 		c.MCP.AuthToken = envToken
 	}
-	if c.MCP.Transport == TransportSSE && !isLoopbackListenAddress(c.MCP.Address) {
-		return fmt.Errorf("mcp SSE transport has no built-in authentication; bind mcp.address to localhost/127.0.0.1")
-	}
-	if c.MCP.Transport == TransportHTTP && !isLoopbackListenAddress(c.MCP.Address) && strings.TrimSpace(c.MCP.AuthToken) == "" {
+	if (c.MCP.Transport == TransportHTTP || c.MCP.Transport == TransportSSE) && !isLoopbackListenAddress(c.MCP.Address) && strings.TrimSpace(c.MCP.AuthToken) == "" {
 		return fmt.Errorf("mcp.auth_token is required when mcp.address is not loopback")
 	}
 	// Validation limits defaults
@@ -827,6 +828,20 @@ func (c *Config) Validate() error {
 		c.AgentMemory.Memory.MaxMiraMemories = 5
 	}
 
+	return nil
+}
+
+// ValidateHTTPBindings rejects unauthenticated listeners outside loopback.
+func (c *Config) ValidateHTTPBindings() error {
+	if c.Metrics.Enabled && !isLoopbackListenAddress(c.Metrics.PrometheusAddr) && strings.TrimSpace(c.Metrics.AuthToken) == "" {
+		return fmt.Errorf("metrics.auth_token is required when metrics.prometheus_addr is not loopback")
+	}
+	if c.API.Enabled && !isLoopbackListenAddress(c.API.Address) && strings.TrimSpace(c.API.AuthToken) == "" && len(c.API.WingTokens) == 0 {
+		return fmt.Errorf("api.auth_token or api.wing_tokens is required when api.address is not loopback")
+	}
+	if (c.MCP.Transport == TransportHTTP || c.MCP.Transport == TransportSSE) && !isLoopbackListenAddress(c.MCP.Address) && strings.TrimSpace(c.MCP.AuthToken) == "" {
+		return fmt.Errorf("mcp.auth_token is required when mcp.address is not loopback")
+	}
 	return nil
 }
 
