@@ -3,12 +3,14 @@ package agentbridge
 import (
 	"context"
 	"fmt"
-	"github.com/benoitpetit/mira/internal/domain/entities"
 	"strings"
+	"time"
 
 	"github.com/benoitpetit/mira/internal/agentmemory"
 	"github.com/benoitpetit/mira/internal/app"
+	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
+	"github.com/google/uuid"
 )
 
 // MiraBackend adapts the existing use cases to the short-lived bridge. It
@@ -43,9 +45,83 @@ func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing
 	return strings.Join(parts, "\n"), nil
 }
 
+func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID) (string, []uuid.UUID, error) {
+	if b == nil || b.application == nil {
+		return "", nil, nil
+	}
+	wingRef := strings.TrimSpace(wing)
+	output, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
+		Query: query, Budget: budget, Wing: &wingRef, SessionID: &sessionID, ExcludeMemoryIDs: excluded,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	parts := make([]string, 0, len(output.Memories))
+	ids := make([]uuid.UUID, 0, len(output.Memories))
+	for _, memory := range output.Memories {
+		if memory == nil || strings.TrimSpace(memory.Rendered) == "" {
+			continue
+		}
+		parts = append(parts, memory.Rendered)
+		ids = append(ids, memory.CandidateID)
+	}
+	return strings.Join(parts, "\n"), ids, nil
+}
+
+func (b *MiraBackend) LoadInjected(ctx context.Context, sessionID string) ([]uuid.UUID, error) {
+	if b == nil || b.application == nil {
+		return nil, nil
+	}
+	store := b.application.SessionInjectionStore()
+	if store == nil {
+		return nil, nil
+	}
+	return store.LoadInjected(ctx, sessionID)
+}
+
+func (b *MiraBackend) MarkInjected(ctx context.Context, sessionID string, ids []uuid.UUID) error {
+	if b == nil || b.application == nil {
+		return nil
+	}
+	store := b.application.SessionInjectionStore()
+	if store == nil {
+		return nil
+	}
+	return store.MarkInjected(ctx, sessionID, ids, time.Now().Add(b.application.SessionInjectionTTL()))
+}
+
+func (b *MiraBackend) ResetInjected(ctx context.Context, sessionID string) error {
+	if b == nil || b.application == nil {
+		return nil
+	}
+	store := b.application.SessionInjectionStore()
+	if store == nil {
+		return nil
+	}
+	return store.ResetInjected(ctx, sessionID)
+}
+
 func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 	if input.Role != RoleUser && input.Role != RoleAssistant {
 		return fmt.Errorf("invalid capture role %q", input.Role)
+	}
+	if b == nil || b.storeMemory == nil {
+		return fmt.Errorf("MIRA capture backend is not configured")
+	}
+	mode := input.CaptureMode
+	if mode == "" {
+		mode = CaptureModeClassified
+	}
+	class := input.CaptureClass
+	if class == "" {
+		class = ClassifyCaptureContent(input.Content)
+	}
+	if !ShouldCapture(mode, class) {
+		return nil
+	}
+	validUntil := input.ValidUntil
+	if validUntil == nil {
+		validUntil = TransientCaptureExpiry(class, mode, input.TransientTTLHours, time.Now())
 	}
 	room := strings.TrimSpace(input.Room)
 	source := strings.TrimSpace(input.Source)
@@ -57,10 +133,11 @@ func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 		roomRef = &room
 	}
 	metrics := map[string]any{
-		"source":     source,
-		"role":       input.Role,
-		"session_id": input.SessionID,
-		"thread_id":  input.ThreadID,
+		"source":        source,
+		"role":          input.Role,
+		"session_id":    input.SessionID,
+		"thread_id":     input.ThreadID,
+		"capture_class": class,
 	}
 	for key, value := range input.Metrics {
 		metrics[key] = value
@@ -71,6 +148,7 @@ func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 		Wing:       input.Wing,
 		Room:       roomRef,
 		Metrics:    metrics,
+		ValidUntil: validUntil,
 	})
 	return err
 }

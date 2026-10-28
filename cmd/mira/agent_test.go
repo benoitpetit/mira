@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/benoitpetit/mira/internal/agentbridge"
 	"github.com/benoitpetit/mira/internal/agentinstall"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -135,7 +136,11 @@ func TestAgentHooksInstallSessionStartForCodexAndClaude(t *testing.T) {
 				t.Fatal(err)
 			}
 			hooks := settings["hooks"].(map[string]any)
-			for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
+			events := []string{"SessionStart", "UserPromptSubmit"}
+			if client == clientClaudeCode {
+				events = append(events, "PreCompact", "SessionEnd")
+			}
+			for _, event := range events {
 				if _, ok := hooks[event]; !ok {
 					t.Errorf("missing %s hook", event)
 				}
@@ -171,6 +176,26 @@ func TestNormalizeAgentEventAdaptsClientHookPayloads(t *testing.T) {
 	}
 }
 
+func TestNormalizeClaudeLifecycleEventsWithoutContent(t *testing.T) {
+	for _, tt := range []struct {
+		hook string
+		want string
+	}{
+		{hook: "PreCompact", want: agentbridge.EventSessionCompacted},
+		{hook: "SessionEnd", want: agentbridge.EventSessionEnd},
+	} {
+		t.Run(tt.hook, func(t *testing.T) {
+			event, err := normalizeAgentEvent(strings.NewReader(`{"hook_event_name":"`+tt.hook+`","session_id":"lifecycle-session"}`), "claude-code", "session-start", "manifest")
+			if err != nil {
+				t.Fatalf("lifecycle payload rejected: %v", err)
+			}
+			if event.EventName != tt.want || event.SessionID != "lifecycle-session" || event.Content != "" {
+				t.Fatalf("unexpected normalized lifecycle event: %+v", event)
+			}
+		})
+	}
+}
+
 func TestAgentInstallCursorIsIdempotentAndWritesManagedFiles(t *testing.T) {
 	projectDir := t.TempDir()
 	initCmd := newInitCmd()
@@ -183,7 +208,7 @@ func TestAgentInstallCursorIsIdempotentAndWritesManagedFiles(t *testing.T) {
 		cmd := newAgentCmd()
 		var output bytes.Buffer
 		cmd.SetOut(&output)
-		cmd.SetArgs([]string{"install", "--client", "cursor", "--mira-config", configPath, "--policy", "standard"})
+		cmd.SetArgs([]string{"install", "--client", "cursor", "--mira-config", configPath, "--policy", "standard", "--capture-mode", "full", "--transient-ttl-hours", "24"})
 		if err := cmd.Execute(); err != nil {
 			t.Fatalf("agent install failed: %v", err)
 		}
@@ -199,6 +224,10 @@ func TestAgentInstallCursorIsIdempotentAndWritesManagedFiles(t *testing.T) {
 	}
 	if !strings.Contains(string(manifest), "policy: standard") {
 		t.Fatalf("manifest missing policy: %s", manifest)
+	}
+	loadedManifest, err := agentinstall.LoadManifest(manifestPath)
+	if err != nil || loadedManifest.Capture.Mode != agentinstall.CaptureModeFull || loadedManifest.Capture.TransientTTLHours != 24 {
+		t.Fatalf("capture mode and TTL were not installed: manifest=%+v err=%v", loadedManifest.Capture, err)
 	}
 	rules, err := os.ReadFile(filepath.Join(projectDir, ".cursor", "rules", "mira.mdc"))
 	if err != nil {

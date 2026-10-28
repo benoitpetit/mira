@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/benoitpetit/mira/internal/agentinstall"
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/testsupport"
+	"github.com/google/uuid"
 )
 
 type fakeBackend struct {
@@ -23,6 +26,48 @@ type recallCall struct {
 	query  string
 	budget int
 	wing   string
+}
+
+type persistentSessionBackend struct {
+	*fakeBackend
+	mu         sync.Mutex
+	injected   map[string][]uuid.UUID
+	memoryID   uuid.UUID
+	excluded   []uuid.UUID
+	resetCount int
+}
+
+func (b *persistentSessionBackend) LoadInjected(_ context.Context, sessionID string) ([]uuid.UUID, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]uuid.UUID(nil), b.injected[sessionID]...), nil
+}
+
+func (b *persistentSessionBackend) RecallSession(_ context.Context, _ string, _ int, _ string, _ string, excluded []uuid.UUID) (string, []uuid.UUID, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.excluded = append([]uuid.UUID(nil), excluded...)
+	for _, id := range excluded {
+		if id == b.memoryID {
+			return "", nil, nil
+		}
+	}
+	return b.recallText, []uuid.UUID{b.memoryID}, nil
+}
+
+func (b *persistentSessionBackend) MarkInjected(_ context.Context, sessionID string, ids []uuid.UUID) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.injected[sessionID] = append(b.injected[sessionID], ids...)
+	return nil
+}
+
+func (b *persistentSessionBackend) ResetInjected(_ context.Context, sessionID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.injected, sessionID)
+	b.resetCount++
+	return nil
 }
 
 type soulBackend struct {
@@ -79,7 +124,7 @@ func TestHandlePromptCapturesRedactedSubstantiveUserContent(t *testing.T) {
 	backend := &fakeBackend{}
 	manifest := agentinstall.DefaultManifest("claude-code", t.TempDir())
 	bridge := New(backend, manifest)
-	content := "Use PostgreSQL for production and api_key=sk-test-secret"
+	content := "We decided to use PostgreSQL for production and api_key=sk-test-secret"
 
 	result, err := bridge.Handle(context.Background(), Event{
 		Client:    "claude-code",
@@ -112,7 +157,7 @@ func TestHandleAssistantCaptureRequiresCompletePolicy(t *testing.T) {
 				Client:    "codex",
 				EventName: EventResponseComplete,
 				Role:      RoleAssistant,
-				Content:   "The implementation should keep memory local and bounded.",
+				Content:   "We decided to keep memory local and bounded.",
 				SessionID: "session-3",
 				Wing:      manifest.Wing,
 			})
@@ -131,7 +176,7 @@ func TestHandleDeduplicatesSameSessionContent(t *testing.T) {
 	backend := &fakeBackend{}
 	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
 	bridge := New(backend, manifest)
-	event := Event{Client: "codex", EventName: EventPromptSubmit, Role: RoleUser, Content: "Keep the memory store local to this project.", SessionID: "same", Wing: manifest.Wing}
+	event := Event{Client: "codex", EventName: EventPromptSubmit, Role: RoleUser, Content: "We decided to keep the memory store local to this project.", SessionID: "same", Wing: manifest.Wing}
 	first, err := bridge.Handle(context.Background(), event)
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +214,7 @@ func TestHandleUsesSeparateSoulAndMemoryBudgetsAndObservesCompleteAssistant(t *t
 
 	result, err := bridge.Handle(context.Background(), Event{
 		Client: "codex", EventName: EventResponseComplete, Role: RoleAssistant,
-		Content: "The implementation remains local, bounded and reviewable.", SessionID: "soul-session", Wing: manifest.Wing,
+		Content: "We decided to keep the implementation local, bounded and reviewable.", SessionID: "soul-session", Wing: manifest.Wing,
 	})
 	if err != nil || !result.Continue || len(backend.soulObservations) != 1 {
 		t.Fatalf("assistant soul observation failed: err=%v result=%+v observations=%+v", err, result, backend.soulObservations)
@@ -209,13 +254,32 @@ func TestCaptureRejectsToolOutput(t *testing.T) {
 		t.Fatal("tool output accepted or stored")
 	}
 	for _, role := range []string{RoleUser, RoleAssistant} {
-		if err := backend.Capture(context.Background(), CaptureInput{Role: role, Content: "ordinary evidence", Source: "agent_bridge", Client: "codex", SessionID: "s", Wing: "w"}); err != nil {
+		if err := backend.Capture(context.Background(), CaptureInput{Role: role, Content: "ordinary evidence", Source: "agent_bridge", Client: "codex", SessionID: "s", Wing: "w", CaptureMode: CaptureModeFull}); err != nil {
 			t.Fatal(err)
 		}
 		provenance, ok := fixture.Memory.Metadata["provenance"].(entities.MemoryProvenance)
 		if !ok || provenance.Role != role {
 			t.Fatalf("role lost: %#v", provenance)
 		}
+	}
+}
+
+func TestMiraBackendPersistsTransientCaptureExpiry(t *testing.T) {
+	fixture := testsupport.New()
+	t.Cleanup(fixture.Cleanup)
+	backend := &MiraBackend{storeMemory: fixture.Store()}
+	err := backend.Capture(context.Background(), CaptureInput{
+		Role: RoleUser, Content: "Please summarize this file in three bullets.", Wing: "project",
+		CaptureMode: CaptureModeFull, CaptureClass: CaptureClassTransient, TransientTTLHours: 2,
+	})
+	if err != nil {
+		t.Fatalf("capture transient content: %v", err)
+	}
+	if fixture.Memory == nil || fixture.Memory.ValidUntil == nil {
+		t.Fatal("transient memory was stored without an expiry")
+	}
+	if fixture.Memory.ValidUntil.Before(time.Now().Add(2*time.Hour-time.Minute)) || fixture.Memory.ValidUntil.After(time.Now().Add(2*time.Hour+time.Minute)) {
+		t.Fatalf("transient memory expiry is not two hours: %v", fixture.Memory.ValidUntil)
 	}
 }
 
@@ -237,6 +301,11 @@ func (b *hookBoundaryBackend) Recall(context.Context, string, int, string) (stri
 	}
 	return b.fixture.Memory.Content, nil
 }
+func (b *hookBoundaryBackend) RecallSession(ctx context.Context, query string, budget int, wing, _ string, _ []uuid.UUID) (string, []uuid.UUID, error) {
+	memory, err := b.Recall(ctx, query, budget, wing)
+	return memory, nil, err
+}
+
 func TestHookCaptureUsesSharedRedactionBoundary(t *testing.T) {
 	fixture := testsupport.New()
 	t.Cleanup(fixture.Cleanup)
@@ -244,7 +313,7 @@ func TestHookCaptureUsesSharedRedactionBoundary(t *testing.T) {
 	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
 	manifest.Soul.Enabled = false
 	bridge := New(backend, manifest)
-	result, err := bridge.Handle(context.Background(), Event{Client: "codex", EventName: EventPromptSubmit, Role: RoleUser, Content: `Remember this {"password":"hunter two"} for the project`, SessionID: "s", Wing: "w"})
+	result, err := bridge.Handle(context.Background(), Event{Client: "codex", EventName: EventPromptSubmit, Role: RoleUser, Content: `Remember that decision {"password":"hunter two"} for the project`, SessionID: "s", Wing: "w"})
 	if err != nil || !result.Captured || fixture.Memory == nil || fixture.Embedding == nil || fixture.Candidate == nil {
 		t.Fatalf("capture failed: %+v %v", result, err)
 	}
@@ -255,5 +324,95 @@ func TestHookCaptureUsesSharedRedactionBoundary(t *testing.T) {
 	result, err = bridge.Handle(context.Background(), Event{Client: "codex", EventName: EventSessionStart, SessionID: "s", Wing: "w"})
 	if err != nil || result.Context == "" || strings.Contains(result.Context, "hunter two") || strings.Contains(fixture.Input, "hunter two") || strings.Contains(fixture.Memory.Content, "hunter two") || strings.Contains(fixture.Candidate.Verbatim.Content, "hunter two") {
 		t.Fatalf("secret in hook pipeline: %+v %v", result, err)
+	}
+}
+
+func TestCaptureClassifiesDecisionAndTransientInstruction(t *testing.T) {
+	backend := &fakeBackend{}
+	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
+	bridge := New(backend, manifest)
+	transient := Event{Client: "codex", EventName: EventPromptSubmit, Role: RoleUser, Content: "Please summarize this file in three bullets.", SessionID: "capture", Wing: manifest.Wing}
+	result, err := bridge.Handle(context.Background(), transient)
+	if err != nil || result.Captured || len(backend.captures) != 0 {
+		t.Fatalf("classified mode retained a transient instruction: result=%+v err=%v captures=%+v", result, err, backend.captures)
+	}
+	durable := transient
+	durable.Content = "We decided to keep the memory store local to this project."
+	result, err = bridge.Handle(context.Background(), durable)
+	if err != nil || !result.Captured || len(backend.captures) != 1 || backend.captures[0].CaptureClass != CaptureClassDurable {
+		t.Fatalf("classified mode dropped durable evidence: result=%+v err=%v captures=%+v", result, err, backend.captures)
+	}
+}
+
+func TestTransientCaptureGetsConfiguredTTL(t *testing.T) {
+	backend := &fakeBackend{}
+	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
+	manifest.Capture.Mode = CaptureModeFull
+	manifest.Capture.TransientTTLHours = 2
+	bridge := New(backend, manifest)
+	before := time.Now().Add(2 * time.Hour)
+	result, err := bridge.Handle(context.Background(), Event{
+		Client: "codex", EventName: EventPromptSubmit, Role: RoleUser,
+		Content: "Please summarize this file in three bullets.", SessionID: "ttl", Wing: manifest.Wing,
+	})
+	if err != nil || !result.Captured || len(backend.captures) != 1 || backend.captures[0].ValidUntil == nil {
+		t.Fatalf("full mode did not capture transient content with expiry: result=%+v err=%v captures=%+v", result, err, backend.captures)
+	}
+	if backend.captures[0].CaptureClass != CaptureClassTransient || backend.captures[0].ValidUntil.Before(before) || backend.captures[0].ValidUntil.After(time.Now().Add(2*time.Hour+time.Minute)) {
+		t.Fatalf("unexpected transient expiry: %+v", backend.captures[0])
+	}
+}
+
+func TestCaptureClassifierRecognizesFrenchDurableEvidence(t *testing.T) {
+	for _, content := range []string{
+		"Nous avons décidé de garder les données localement.",
+		"La préférence est de conserver le mode actuel.",
+	} {
+		if got := ClassifyCaptureContent(content); got != CaptureClassDurable {
+			t.Errorf("ClassifyCaptureContent(%q) = %q, want durable", content, got)
+		}
+	}
+}
+
+func TestSessionCompactionResetsInjectedIDs(t *testing.T) {
+	backend := &persistentSessionBackend{fakeBackend: &fakeBackend{}, injected: map[string][]uuid.UUID{"session": {uuid.New()}}, memoryID: uuid.New()}
+	bridge := New(backend, agentinstall.DefaultManifest("codex", t.TempDir()))
+	for _, eventName := range []string{EventSessionCompacted, EventSessionEnd} {
+		result, err := bridge.Handle(context.Background(), Event{Client: "claude-code", EventName: eventName, SessionID: "session"})
+		if err != nil || !result.Continue {
+			t.Fatalf("lifecycle event %q failed: result=%+v err=%v", eventName, result, err)
+		}
+	}
+	if backend.resetCount != 2 || len(backend.injected["session"]) != 0 {
+		t.Fatalf("injected memory state was not reset: resets=%d ids=%v", backend.resetCount, backend.injected["session"])
+	}
+}
+
+func TestInjectionStatePersistsAcrossHookProcesses(t *testing.T) {
+	backend := &persistentSessionBackend{
+		fakeBackend: &fakeBackend{recallText: "A relevant project decision."},
+		injected:    make(map[string][]uuid.UUID),
+		memoryID:    uuid.New(),
+	}
+	manifest := agentinstall.DefaultManifest("claude-code", t.TempDir())
+	firstProcess := New(backend, manifest)
+	first, err := firstProcess.Handle(context.Background(), Event{Client: "claude-code", EventName: EventPromptSubmit, Role: RoleUser, Content: "What should I do next?", SessionID: "persistent", Wing: manifest.Wing})
+	if err != nil || first.Context == "" {
+		t.Fatalf("first hook process did not inject memory: result=%+v err=%v", first, err)
+	}
+
+	secondProcess := New(backend, manifest)
+	second, err := secondProcess.Handle(context.Background(), Event{Client: "claude-code", EventName: EventPromptSubmit, Role: RoleUser, Content: "What should I do now?", SessionID: "persistent", Wing: manifest.Wing})
+	if err != nil || second.Context != "" || len(backend.excluded) != 1 || backend.excluded[0] != backend.memoryID {
+		t.Fatalf("second hook process re-injected an existing memory: result=%+v err=%v excluded=%v", second, err, backend.excluded)
+	}
+
+	if _, err := secondProcess.Handle(context.Background(), Event{Client: "claude-code", EventName: EventSessionCompacted, SessionID: "persistent"}); err != nil {
+		t.Fatal(err)
+	}
+	afterCompaction := New(backend, manifest)
+	after, err := afterCompaction.Handle(context.Background(), Event{Client: "claude-code", EventName: EventPromptSubmit, Role: RoleUser, Content: "Continue with the project decision.", SessionID: "persistent", Wing: manifest.Wing})
+	if err != nil || after.Context == "" {
+		t.Fatalf("memory was not eligible after compaction: result=%+v err=%v", after, err)
 	}
 }

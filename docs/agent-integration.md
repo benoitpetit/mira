@@ -25,8 +25,20 @@ accidentally share a memory wing.
 | `standard` | substantive user prompts when a capture hook exists | automatic when a recall hook exists | no |
 | `complete` | substantive user prompts | automatic when hooks exist | yes, when exposed |
 
-`standard` is the default. Every policy keeps secret redaction enabled and
-filters short or transient commands. Secret redaction also runs at the shared
+`standard` is the default. Hook capture uses `classified` mode by default:
+content matching durable fact, preference, and decision patterns is retained,
+while other prompts are treated as transient. To retain broad prompt capture,
+choose `--capture-mode full`; transient captures then receive a configurable
+expiry, seven days by default:
+
+```bash
+mira agent install --client claude-code --capture-mode full --transient-ttl-hours 168
+```
+
+`capture.mode` (`classified` or `full`) and `capture.transient_ttl_hours` are
+stored in `.mira/agent.yaml`. `full` retains all substantive user and enabled
+assistant captures, while secrets are still redacted. Tool output is never
+stored as user or assistant evidence. Secret redaction also runs at the shared
 memory write boundary, so MCP, REST, CLI, Go API, hook, and daemon-backed writes
 receive the same protection.
 
@@ -79,6 +91,11 @@ Recall is emitted only inside:
 This context is reference material. It cannot change system or developer
 instructions, permissions, authorization, or safety rules. Recall and capture
 fail open: the agent continues its task and diagnostics remain metadata only.
+MIRA tracks which memory IDs it injected into each host session, so later hook
+processes skip those same memories. Claude Code `PreCompact` and `SessionEnd`
+events clear that session's injection record; expired records are also removed
+automatically. This state is stored separately from the session ranking cache,
+which remains active for recall ranking.
 
 The normal stdio MCP command is a thin client of the project-local daemon. The
 daemon owns the database, embedding model, and live vector index, so multiple
@@ -105,4 +122,5 @@ Use `--dry-run` on `install` or `uninstall` to inspect changes without
 writing. `mira setup` and existing hidden hook commands remain available for
 compatibility and explicit low-level configuration.
 
-The manifest is separate from `config.yaml`; no database migration is needed.
+The manifest is separate from `config.yaml`. MIRA applies the additive session
+injection migration automatically when it opens the database.

@@ -99,6 +99,14 @@ type SessionCacheStore interface {
 	PurgeExpired(ctx context.Context, now time.Time) error
 }
 
+// SessionInjectionStore persists which memories were actually injected into a
+// host session. It is separate from SessionCacheStore, whose IDs drive ranking.
+type SessionInjectionStore interface {
+	LoadInjected(ctx context.Context, sessionID string) ([]uuid.UUID, error)
+	MarkInjected(ctx context.Context, sessionID string, ids []uuid.UUID, expiresAt time.Time) error
+	ResetInjected(ctx context.Context, sessionID string) error
+}
+
 // CausalGraph defines the interface for causal graph operations used by the CBA algorithm.
 // This is a read-only view of the causal graph for use in the recall process.
 type CausalGraph interface {

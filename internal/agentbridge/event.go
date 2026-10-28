@@ -11,14 +11,18 @@ import (
 	"html"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/benoitpetit/mira/internal/agentinstall"
+	"github.com/google/uuid"
 )
 
 const (
 	EventSessionStart     = "session-start"
 	EventPromptSubmit     = "prompt-submit"
 	EventResponseComplete = "response-complete"
+	EventSessionCompacted = "session-compacted"
+	EventSessionEnd       = "session-end"
 
 	RoleUser      = "user"
 	RoleAssistant = "assistant"
@@ -38,15 +42,19 @@ type Event struct {
 }
 
 type CaptureInput struct {
-	Client    string         `json:"client"`
-	Source    string         `json:"source"`
-	Role      string         `json:"role"`
-	Content   string         `json:"content"`
-	Wing      string         `json:"wing"`
-	Room      string         `json:"room,omitempty"`
-	SessionID string         `json:"session_id,omitempty"`
-	ThreadID  string         `json:"thread_id,omitempty"`
-	Metrics   map[string]any `json:"metrics,omitempty"`
+	Client            string         `json:"client"`
+	Source            string         `json:"source"`
+	Role              string         `json:"role"`
+	Content           string         `json:"content"`
+	Wing              string         `json:"wing"`
+	Room              string         `json:"room,omitempty"`
+	SessionID         string         `json:"session_id,omitempty"`
+	ThreadID          string         `json:"thread_id,omitempty"`
+	Metrics           map[string]any `json:"metrics,omitempty"`
+	CaptureMode       string         `json:"capture_mode,omitempty"`
+	CaptureClass      string         `json:"capture_class,omitempty"`
+	TransientTTLHours int            `json:"transient_ttl_hours,omitempty"`
+	ValidUntil        *time.Time     `json:"valid_until,omitempty"`
 }
 
 type SoulObservation struct {
@@ -70,6 +78,13 @@ type SoulBackend interface {
 	SoulObserve(ctx context.Context, observation SoulObservation) error
 }
 
+type SessionRecallBackend interface {
+	LoadInjected(ctx context.Context, sessionID string) ([]uuid.UUID, error)
+	RecallSession(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID) (string, []uuid.UUID, error)
+	MarkInjected(ctx context.Context, sessionID string, ids []uuid.UUID) error
+	ResetInjected(ctx context.Context, sessionID string) error
+}
+
 type Result struct {
 	Continue    bool     `json:"continue"`
 	Context     string   `json:"context,omitempty"`
@@ -81,8 +96,9 @@ type Bridge struct {
 	backend  Backend
 	manifest agentinstall.Manifest
 
-	mu   sync.Mutex
-	seen map[string]struct{}
+	mu              sync.Mutex
+	seen            map[string]struct{}
+	sessionRecallMu sync.Mutex
 }
 
 func New(backend Backend, manifest agentinstall.Manifest) *Bridge {
@@ -96,6 +112,16 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 	}
 	if err := validateEvent(event); err != nil {
 		return Result{}, err
+	}
+	if event.EventName == EventSessionCompacted || event.EventName == EventSessionEnd {
+		if sessionBackend, ok := b.backend.(SessionRecallBackend); ok && strings.TrimSpace(event.SessionID) != "" {
+			b.sessionRecallMu.Lock()
+			if err := sessionBackend.ResetInjected(ctx, event.SessionID); err != nil {
+				result.Diagnostics = append(result.Diagnostics, "injection state reset unavailable")
+			}
+			b.sessionRecallMu.Unlock()
+		}
+		return result, nil
 	}
 
 	wing := strings.TrimSpace(event.Wing)
@@ -121,26 +147,63 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 				result.Diagnostics = append(result.Diagnostics, "soul recall unavailable")
 			}
 		}
-		memory, err := b.backend.Recall(ctx, query, memoryBudget, wing)
+		var memory string
+		var recalledIDs []uuid.UUID
+		var err error
+		sessionBackend, supportsSessionState := b.backend.(SessionRecallBackend)
+		if supportsSessionState && strings.TrimSpace(event.SessionID) != "" {
+			b.sessionRecallMu.Lock()
+			excludedIDs, stateErr := sessionBackend.LoadInjected(ctx, event.SessionID)
+			if stateErr != nil {
+				result.Diagnostics = append(result.Diagnostics, "injection state unavailable")
+				excludedIDs = nil
+			}
+			memory, recalledIDs, err = sessionBackend.RecallSession(ctx, query, memoryBudget, wing, event.SessionID, excludedIDs)
+			if err == nil {
+				if contextText := renderReferenceContextParts(identity, memory, b.manifest.Recall.BudgetTokens); contextText != "" {
+					result.Context = contextText
+					if len(recalledIDs) > 0 {
+						if markErr := sessionBackend.MarkInjected(ctx, event.SessionID, recalledIDs); markErr != nil {
+							result.Diagnostics = append(result.Diagnostics, "injection state persistence unavailable")
+						}
+					}
+				}
+			}
+			b.sessionRecallMu.Unlock()
+		} else {
+			memory, err = b.backend.Recall(ctx, query, memoryBudget, wing)
+			if err == nil {
+				if contextText := renderReferenceContextParts(identity, memory, b.manifest.Recall.BudgetTokens); contextText != "" {
+					result.Context = contextText
+				}
+			}
+		}
 		if err != nil {
 			result.Diagnostics = append(result.Diagnostics, "recall unavailable")
-		} else if contextText := renderReferenceContextParts(identity, memory, b.manifest.Recall.BudgetTokens); contextText != "" {
-			result.Context = contextText
 		}
 	}
 
 	if b.shouldCapture(event) {
 		content, accepted := agentinstall.PrepareCaptureContent(event.Content, b.manifest.Capture.MinChars)
 		if accepted {
-			key := captureKey(event, content, wing)
-			if b.markSeen(key) {
-				if err := b.backend.Capture(ctx, CaptureInput{
-					Role: event.Role, Content: content, Wing: wing, Room: event.Room, Client: event.Client, Source: "agent_bridge",
-					SessionID: event.SessionID, ThreadID: event.ThreadID,
-				}); err != nil {
-					result.Diagnostics = append(result.Diagnostics, "capture unavailable")
-				} else {
-					result.Captured = true
+			captureMode := b.manifest.Capture.Mode
+			if captureMode == "" {
+				captureMode = CaptureModeClassified
+			}
+			captureClass := ClassifyCaptureContent(content)
+			if ShouldCapture(captureMode, captureClass) {
+				key := captureKey(event, content, wing)
+				if b.markSeen(key) {
+					if err := b.backend.Capture(ctx, CaptureInput{
+						Role: event.Role, Content: content, Wing: wing, Room: event.Room, Client: event.Client, Source: "agent_bridge",
+						SessionID: event.SessionID, ThreadID: event.ThreadID, CaptureMode: captureMode,
+						CaptureClass: captureClass, TransientTTLHours: b.manifest.Capture.TransientTTLHours,
+						ValidUntil: TransientCaptureExpiry(captureClass, captureMode, b.manifest.Capture.TransientTTLHours, time.Now()),
+					}); err != nil {
+						result.Diagnostics = append(result.Diagnostics, "capture unavailable")
+					} else {
+						result.Captured = true
+					}
 				}
 			}
 		}
@@ -184,11 +247,11 @@ func (b *Bridge) markSeen(key string) bool {
 
 func validateEvent(event Event) error {
 	switch event.EventName {
-	case EventSessionStart, EventPromptSubmit, EventResponseComplete:
+	case EventSessionStart, EventPromptSubmit, EventResponseComplete, EventSessionCompacted, EventSessionEnd:
 	default:
 		return fmt.Errorf("unsupported agent event %q", event.EventName)
 	}
-	if event.EventName != EventSessionStart && strings.TrimSpace(event.Content) == "" {
+	if (event.EventName == EventPromptSubmit || event.EventName == EventResponseComplete) && strings.TrimSpace(event.Content) == "" {
 		return errors.New("agent event content is required")
 	}
 	if event.EventName == EventPromptSubmit && event.Role != RoleUser {

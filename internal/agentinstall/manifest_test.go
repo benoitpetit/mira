@@ -19,6 +19,9 @@ func TestDefaultManifestUsesPrudentStandardPolicy(t *testing.T) {
 	if manifest.Capture.AssistantResponses || !manifest.Capture.RedactSecrets {
 		t.Fatalf("prudent defaults leaked assistant capture or disabled redaction: %+v", manifest.Capture)
 	}
+	if manifest.Capture.Mode != CaptureModeClassified || manifest.Capture.TransientTTLHours != defaultTransientTTLHours {
+		t.Fatalf("unexpected capture defaults: mode=%q ttl_hours=%d", manifest.Capture.Mode, manifest.Capture.TransientTTLHours)
+	}
 	if !manifest.Recall.Enabled || manifest.Recall.BudgetTokens <= 0 {
 		t.Fatalf("unexpected recall defaults: %+v", manifest.Recall)
 	}
@@ -33,6 +36,8 @@ func TestManifestRoundTripsYAMLAndPreservesDefaults(t *testing.T) {
 	manifest.RecallMode = IntegrationHook
 	manifest.CaptureMode = IntegrationHook
 	manifest.Capture.MinChars = 32
+	manifest.Capture.Mode = CaptureModeFull
+	manifest.Capture.TransientTTLHours = 48
 	manifest.Recall.BudgetTokens = 720
 
 	if err := SaveManifest(path, manifest); err != nil {
@@ -42,7 +47,7 @@ func TestManifestRoundTripsYAMLAndPreservesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest failed: %v", err)
 	}
-	if got.Client != manifest.Client || got.Wing != manifest.Wing || got.ClientConfigPath != manifest.ClientConfigPath || got.HookConfigPath != manifest.HookConfigPath || got.RecallMode != IntegrationHook || got.CaptureMode != IntegrationHook || got.Capture.MinChars != 32 || got.Recall.BudgetTokens != 720 {
+	if got.Client != manifest.Client || got.Wing != manifest.Wing || got.ClientConfigPath != manifest.ClientConfigPath || got.HookConfigPath != manifest.HookConfigPath || got.RecallMode != IntegrationHook || got.CaptureMode != IntegrationHook || got.Capture.MinChars != 32 || got.Capture.Mode != CaptureModeFull || got.Capture.TransientTTLHours != 48 || got.Recall.BudgetTokens != 720 {
 		t.Fatalf("round trip changed manifest: got %+v want %+v", got, manifest)
 	}
 	if got.Capture.AssistantResponses || !got.Capture.RedactSecrets {

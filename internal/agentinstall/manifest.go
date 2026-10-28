@@ -17,8 +17,11 @@ const (
 	ScopeProject = "project"
 	ScopeUser    = "user"
 
-	defaultRecallBudget = 800
-	defaultMinChars     = 20
+	defaultRecallBudget      = 800
+	defaultMinChars          = 20
+	defaultTransientTTLHours = 168
+	CaptureModeClassified    = "classified"
+	CaptureModeFull          = "full"
 )
 
 var wingPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
@@ -43,11 +46,13 @@ type Manifest struct {
 }
 
 type CaptureConfig struct {
-	UserPrompts         bool `yaml:"user_prompts"`
-	AssistantResponses  bool `yaml:"assistant_responses"`
-	MinChars            int  `yaml:"min_chars"`
-	RedactSecrets       bool `yaml:"redact_secrets"`
-	DeduplicateSessions bool `yaml:"deduplicate_sessions"`
+	UserPrompts         bool   `yaml:"user_prompts"`
+	AssistantResponses  bool   `yaml:"assistant_responses"`
+	MinChars            int    `yaml:"min_chars"`
+	RedactSecrets       bool   `yaml:"redact_secrets"`
+	DeduplicateSessions bool   `yaml:"deduplicate_sessions"`
+	Mode                string `yaml:"mode"`
+	TransientTTLHours   int    `yaml:"transient_ttl_hours"`
 }
 
 type RecallConfig struct {
@@ -93,11 +98,13 @@ type rawManifestFile struct {
 		CaptureMode      string `yaml:"capture_mode"`
 	} `yaml:"agent"`
 	Capture struct {
-		UserPrompts         *bool `yaml:"user_prompts"`
-		AssistantResponses  *bool `yaml:"assistant_responses"`
-		MinChars            *int  `yaml:"min_chars"`
-		RedactSecrets       *bool `yaml:"redact_secrets"`
-		DeduplicateSessions *bool `yaml:"deduplicate_sessions"`
+		UserPrompts         *bool  `yaml:"user_prompts"`
+		AssistantResponses  *bool  `yaml:"assistant_responses"`
+		MinChars            *int   `yaml:"min_chars"`
+		RedactSecrets       *bool  `yaml:"redact_secrets"`
+		DeduplicateSessions *bool  `yaml:"deduplicate_sessions"`
+		Mode                string `yaml:"mode"`
+		TransientTTLHours   *int   `yaml:"transient_ttl_hours"`
 	} `yaml:"capture"`
 	Recall struct {
 		Enabled      *bool `yaml:"enabled"`
@@ -128,6 +135,8 @@ func DefaultManifest(client, projectRoot string) Manifest {
 			MinChars:            defaultMinChars,
 			RedactSecrets:       true,
 			DeduplicateSessions: true,
+			Mode:                CaptureModeClassified,
+			TransientTTLHours:   defaultTransientTTLHours,
 		},
 		Recall:      RecallConfig{Enabled: true, BeforeTask: true, SessionStart: true, BudgetTokens: defaultRecallBudget},
 		Soul:        SoulConfig{Enabled: true, ObserveAssistant: false, AutoApplyTraits: false},
@@ -178,6 +187,12 @@ func LoadManifest(path string) (Manifest, error) {
 	}
 	if raw.Capture.DeduplicateSessions != nil {
 		manifest.Capture.DeduplicateSessions = *raw.Capture.DeduplicateSessions
+	}
+	if raw.Capture.Mode != "" {
+		manifest.Capture.Mode = raw.Capture.Mode
+	}
+	if raw.Capture.TransientTTLHours != nil {
+		manifest.Capture.TransientTTLHours = *raw.Capture.TransientTTLHours
 	}
 	if raw.Recall.Enabled != nil {
 		manifest.Recall.Enabled = *raw.Recall.Enabled
@@ -271,6 +286,12 @@ func (m Manifest) Validate() error {
 	}
 	if m.Capture.MinChars < 0 || m.Capture.MinChars > 10000 {
 		return fmt.Errorf("agent manifest capture.min_chars must be between 0 and 10000")
+	}
+	if m.Capture.Mode != "" && m.Capture.Mode != CaptureModeClassified && m.Capture.Mode != CaptureModeFull {
+		return fmt.Errorf("agent manifest capture.mode %q is invalid: use classified or full", m.Capture.Mode)
+	}
+	if m.Capture.TransientTTLHours < 0 || m.Capture.TransientTTLHours > 8760 {
+		return fmt.Errorf("agent manifest capture.transient_ttl_hours must be between 0 and 8760")
 	}
 	if m.Recall.BudgetTokens < 0 || m.Recall.BudgetTokens > 10000 {
 		return fmt.Errorf("agent manifest recall.budget_tokens must be between 0 and 10000")

@@ -41,45 +41,46 @@ import (
 
 // Application holds all dependencies
 type Application struct {
-	config              *config.Config
-	ownerLock           *ownerlock.OwnerLock
-	mcpAuthToken        string
-	restAuthToken       string
-	metricsAuthToken    string
-	repository          ports.Repository
-	embedder            ports.Embedder
-	extractor           ports.Extractor //nolint:staticcheck // consolidation still requires the composite legacy interface
-	vectorStore         ports.VectorStore
-	overlapCache        ports.OverlapCache
-	hnswIndex           *vector.HNSWStore
-	storeMemory         *interactors.StoreMemory
-	recallMemory        *interactors.RecallMemory
-	loadMemory          *interactors.LoadMemory
-	getTimeline         *interactors.GetTimeline
-	getStatus           *interactors.GetStatus
-	getCausalChain      *interactors.GetCausalChain
-	archiveMemories     *interactors.ArchiveMemories
-	clearMemory         *interactors.ClearMemory
-	deleteMemory        *interactors.DeleteMemory
-	searchSemantic      *interactors.SearchSemantic
-	updateMemory        *interactors.UpdateMemory
-	consolidateMemories *interactors.ConsolidateMemories
-	compressMemories    *interactors.CompressMemories
-	renderer            *interactors.DefaultFingerprintRenderer
-	controller          *mcpserver.Controller
-	webhookManager      ports.WebhookManager
-	metricsCollector    ports.MetricsCollector
-	agentMemoryApp      *agentmemory.Runtime
-	agentMemoryCtrl     *agentmemory.Controller
-	restServer          *http.Server
-	metricsServer       *http.Server
-	startTime           time.Time
-	closeOnce           sync.Once
-	backgroundOnce      sync.Once
-	operationMu         sync.RWMutex
-	closeDone           chan struct{}
-	closeErr            error
-	buildCancel         context.CancelFunc // cancels HNSW build goroutine
+	config                *config.Config
+	ownerLock             *ownerlock.OwnerLock
+	mcpAuthToken          string
+	restAuthToken         string
+	metricsAuthToken      string
+	repository            ports.Repository
+	sessionInjectionStore ports.SessionInjectionStore
+	embedder              ports.Embedder
+	extractor             ports.Extractor //nolint:staticcheck // consolidation still requires the composite legacy interface
+	vectorStore           ports.VectorStore
+	overlapCache          ports.OverlapCache
+	hnswIndex             *vector.HNSWStore
+	storeMemory           *interactors.StoreMemory
+	recallMemory          *interactors.RecallMemory
+	loadMemory            *interactors.LoadMemory
+	getTimeline           *interactors.GetTimeline
+	getStatus             *interactors.GetStatus
+	getCausalChain        *interactors.GetCausalChain
+	archiveMemories       *interactors.ArchiveMemories
+	clearMemory           *interactors.ClearMemory
+	deleteMemory          *interactors.DeleteMemory
+	searchSemantic        *interactors.SearchSemantic
+	updateMemory          *interactors.UpdateMemory
+	consolidateMemories   *interactors.ConsolidateMemories
+	compressMemories      *interactors.CompressMemories
+	renderer              *interactors.DefaultFingerprintRenderer
+	controller            *mcpserver.Controller
+	webhookManager        ports.WebhookManager
+	metricsCollector      ports.MetricsCollector
+	agentMemoryApp        *agentmemory.Runtime
+	agentMemoryCtrl       *agentmemory.Controller
+	restServer            *http.Server
+	metricsServer         *http.Server
+	startTime             time.Time
+	closeOnce             sync.Once
+	backgroundOnce        sync.Once
+	operationMu           sync.RWMutex
+	closeDone             chan struct{}
+	closeErr              error
+	buildCancel           context.CancelFunc // cancels HNSW build goroutine
 }
 
 // NewApplication creates and wires all dependencies.
@@ -499,6 +500,7 @@ func (a *Application) initWebhooks() {
 func (a *Application) initUseCases() {
 	cfg := a.config
 	repo := a.repository
+	a.sessionInjectionStore = vector.NewSQLSessionInjectionStore(repo.DB(), cfg.Storage.Type)
 
 	a.renderer = interactors.NewDefaultFingerprintRenderer()
 
@@ -1130,6 +1132,18 @@ func (a *Application) CompressMemoriesUC() *interactors.CompressMemories {
 
 // AgentMemoryApplication returns the embedded agent-memory engine.
 func (a *Application) AgentMemoryApplication() *agentmemory.Runtime { return a.agentMemoryApp }
+
+func (a *Application) SessionInjectionStore() ports.SessionInjectionStore {
+	return a.sessionInjectionStore
+}
+
+func (a *Application) SessionInjectionTTL() time.Duration {
+	seconds := a.config.Allocator.SessionCacheTTLSeconds
+	if seconds <= 0 {
+		seconds = 1800
+	}
+	return time.Duration(seconds) * time.Second
+}
 
 // ── Internal helpers ─────────────────────────────────────────────────────────
 

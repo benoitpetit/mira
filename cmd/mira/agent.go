@@ -41,7 +41,8 @@ const (
 )
 
 func newAgentInstallCmd() *cobra.Command {
-	var client, scope, policyName, wing, miraConfig, clientConfig, manifestPath, binaryPath, projectRoot string
+	var client, scope, policyName, wing, miraConfig, clientConfig, manifestPath, binaryPath, projectRoot, captureMode string
+	var transientTTLHours int
 	var dryRun, force bool
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -49,6 +50,7 @@ func newAgentInstallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runAgentInstall(cmd, agentInstallOptions{
 				Client: client, Scope: scope, Policy: policyName, Wing: wing,
+				CaptureMode: captureMode, TransientTTLHours: transientTTLHours,
 				MiraConfig: miraConfig, ClientConfig: clientConfig, ManifestPath: manifestPath,
 				BinaryPath: binaryPath, ProjectRoot: projectRoot, DryRun: dryRun, Force: force,
 			})
@@ -57,6 +59,8 @@ func newAgentInstallCmd() *cobra.Command {
 	cmd.Flags().StringVar(&client, "client", "auto", "agent client: auto, codex, claude-code, windsurf, cursor, claude-desktop, hermes, opencode, pi")
 	cmd.Flags().StringVar(&scope, "scope", agentinstall.ScopeProject, "installation scope: project or user")
 	cmd.Flags().StringVar(&policyName, "policy", string(agentinstall.PolicyStandard), "capture policy: minimal, standard, or complete")
+	cmd.Flags().StringVar(&captureMode, "capture-mode", agentinstall.CaptureModeClassified, "capture classification mode: classified or full")
+	cmd.Flags().IntVar(&transientTTLHours, "transient-ttl-hours", 168, "expiry for transient captures in full mode (1-8760 hours)")
 	cmd.Flags().StringVar(&wing, "wing", "auto", "MIRA wing, or auto for a stable project wing")
 	cmd.Flags().StringVar(&miraConfig, "mira-config", "", "path to MIRA config.yaml")
 	cmd.Flags().StringVar(&clientConfig, "client-config", "", "explicit client JSON configuration path")
@@ -233,6 +237,8 @@ func projectRootFromAgentManifest(path string) string {
 
 type agentInstallOptions struct {
 	Client, Scope, Policy, Wing            string
+	CaptureMode                            string
+	TransientTTLHours                      int
 	MiraConfig, ClientConfig, ManifestPath string
 	BinaryPath, ProjectRoot                string
 	DryRun, Force                          bool
@@ -274,6 +280,12 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 	manifest.RecallMode, manifest.CaptureMode = clientSpec.Modes(policy)
 	manifest.Capture.UserPrompts = policy.CaptureUserPrompts()
 	manifest.Capture.AssistantResponses = policy.CaptureAssistantResponses()
+	if options.CaptureMode != "" {
+		manifest.Capture.Mode = options.CaptureMode
+	}
+	if options.TransientTTLHours > 0 {
+		manifest.Capture.TransientTTLHours = options.TransientTTLHours
+	}
 	manifest.Soul.ObserveAssistant = policy == agentinstall.PolicyComplete
 	if err := manifest.Validate(); err != nil {
 		return err
@@ -983,6 +995,8 @@ func installAgentHooks(cmd *cobra.Command, client, projectRoot, home string, opt
 		specs := []memoryHookSpec{
 			{event: "SessionStart", command: commandFor(agentbridge.EventSessionStart)},
 			{event: "UserPromptSubmit", command: commandFor(agentbridge.EventPromptSubmit)},
+			{event: "PreCompact", command: commandFor(agentbridge.EventSessionCompacted)},
+			{event: "SessionEnd", command: commandFor(agentbridge.EventSessionEnd)},
 		}
 		if includeAssistant {
 			specs = append(specs, memoryHookSpec{event: "Stop", command: commandFor(agentbridge.EventResponseComplete)})
@@ -1119,8 +1133,15 @@ func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string
 		Client: client, EventName: eventName, Role: payload.Role, Content: payload.Content,
 		SessionID: payload.SessionID, ThreadID: payload.ThreadID, ManifestPath: manifestPath,
 	}
+	if payload.HookEventName == "PreCompact" {
+		event.EventName = agentbridge.EventSessionCompacted
+	} else if payload.HookEventName == "SessionEnd" {
+		event.EventName = agentbridge.EventSessionEnd
+	}
 	if event.Content == "" {
-		if eventName == agentbridge.EventResponseComplete || payload.HookEventName == "Stop" || payload.AgentAction == "post_cascade_response" {
+		if event.EventName == agentbridge.EventSessionCompacted || event.EventName == agentbridge.EventSessionEnd {
+			event.Role = ""
+		} else if eventName == agentbridge.EventResponseComplete || payload.HookEventName == "Stop" || payload.AgentAction == "post_cascade_response" {
 			event.Role = agentbridge.RoleAssistant
 			event.Content = firstNonEmpty(payload.LastAssistant, payload.ToolInfo.Response)
 		} else {
