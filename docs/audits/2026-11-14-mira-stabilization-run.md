@@ -83,7 +83,7 @@ Inventory complete. No production source, corpus, model, database, or commit his
 
 ## Intégration locale sur main (2026-11-27)
 
-- Trois commits fonctionnels/audit initiaux ont été créés sur `main`, sans réécriture des 11 commits antérieurs : `72f6560 fix: stabilize MIRA runtime and embedding compatibility`, `43e49bc feat: add reproducible MIRA evaluation reports` et `c44cf4b docs: record MIRA stabilization evidence and limits`. Deux commits documentaires ultérieurs enregistrent le build propre et le nettoyage de ses fichiers temporaires. L’identité locale par commande est `benoitpetit <110.benp@gmail.com>`; aucune configuration Git globale n’a été modifiée.
+- Les changements ont été intégrés par commits locaux cohérents sur `main`, sans réécriture des 11 commits antérieurs : `72f6560` (runtime/embeddings), `43e49bc` (évaluation), `c44cf4b` (audit initial), `4c32c46` et `039a4a0` (build/cleanup), `ee022be` (chargeur incrémental) et `48d114d` (mise à jour documentaire de cette mitigation). L’identité locale par commande est `benoitpetit <110.benp@gmail.com>`; aucune configuration Git globale n’a été modifiée.
 - `node --test tests/*.test.mjs` passe : 9 réussis, 0 échec, 0 ignoré. Le test MCP ciblé passe également pour les profils `full` (22 outils) et `minimal` (14 outils).
 - Ces commits ne publient rien et ne poussent pas vers le remote. Le premier binaire `CGO_ENABLED=1`/`fts5` avait été construit avant les commits, avec `vcs.modified=true`; le build propre après intégration est consigné ci-dessous.
 - Le suivi E5 reste suspendu à la demande de l’utilisateur; l’état du conteneur et les journaux n’ont pas été consultés après cette demande.
@@ -93,7 +93,7 @@ Inventory complete. No production source, corpus, model, database, or commit his
 - `go build -tags fts5 -o tmp/mira-final-clean-20261127T182641Z.exe ./cmd/mira` a terminé avec code 0. Le binaire de 54,262,987 octets démarre et affiche `mira version 0.8.6`.
 - `go version -m` confirme `vcs.revision=c44cf4bbf44ee7e329b223651ecb8eb9891d37c0`, `vcs.modified=false`, Go 1.27.0, `GOOS=windows`, `GOARCH=amd64`, `CGO_ENABLED=1` et `-tags=fts5`. Le résultat est un build propre de la révision locale.
 - Go a également affiché un avertissement d’accès refusé en écrivant son cache module dans `C:\Users\bensm\go\pkg\mod\cache\download`; la compilation a néanmoins terminé avec code 0, et l’exécutable a été lancé puis inspecté avec succès. Les trois exécutables temporaires de vérification ont été supprimés; aucun ancien fichier de `tmp/` n’a été supprimé.
-- Immédiatement après ce build, seuls des documents avaient été ajustés. Le commit `ee022be` a ensuite modifié le chargeur de datasets; ce binaire ne valide donc plus le code courant. Le worktree a été propre avant ce nouveau changement; `main` reste local, sans push.
+- Immédiatement après ce build, seuls des documents avaient été ajustés. Le commit `ee022be` a ensuite modifié le chargeur de datasets; le build décrit dans cette section ne validait donc plus le code courant jusqu’à la reconstruction finale décrite plus bas. `main` reste local, sans push.
 
 ## Réduction mémoire du chargeur de corpus (2026-11-27)
 
@@ -101,3 +101,9 @@ Inventory complete. No production source, corpus, model, database, or commit his
 - `TestDecodeConversationArrayProcessesRecordsIncrementally` utilise un lecteur à barrière pour démontrer qu’un record est transformé avant que le second soit disponible. Les tests du chargeur (LoCoMo, LongMemEval, preuves, réponses gold, provenance/checksum) passent; la suite complète `go test -p 1 -tags fts5 ./internal/benchmark -count=1` passe sous Windows avec CGO/FTS5. `git diff --check` passe, avec les seuls avis LF/CRLF habituels.
 - Ce résultat prouve le décodage incrémental, pas une empreinte mémoire réelle plus faible de la campagne complète. Aucun corpus réel ni conteneur n’a été relancé; la mesure bornée LongMemEval MiniLM reste à faire après vérification que les ressources sont disponibles. Le suivi E5 n’a pas été repris, conformément à la demande de l’utilisateur.
 - Le binaire propre précédemment construit depuis `c44cf4b` est antérieur à ce changement; il faudra rebâtir depuis le nouveau code final avant de clôturer Task 7.
+
+## Build après chargeur incrémental (2026-11-27)
+
+- Depuis le HEAD propre `48d114d`, le build `go build -tags fts5 -o tmp/mira-current-clean-20261127T184751Z.exe ./cmd/mira` a terminé avec code 0. Le binaire démarre et affiche `mira version 0.8.6`.
+- `go version -m` confirme `vcs.revision=48d114db019301ddf3659b248434b40f0e42bef5`, `vcs.modified=false`, Go 1.27.0, `GOOS=windows`, `GOARCH=amd64`, `CGO_ENABLED=1` et `-tags=fts5`. Le commit contient le chargeur `ee022be`; aucun changement de code n’a suivi ce build.
+- Go a émis l’avertissement d’accès refusé sur son cache module utilisateur déjà observé, mais la compilation a retourné code 0 et l’exécutable a été lancé puis inspecté avec succès. L’exécutable temporaire a été supprimé après vérification; les caches et journaux préexistants de `tmp/` restent en place.

@@ -129,7 +129,7 @@
 - [x] Aligner les versions, descriptions de modèles, sécurité, transports, budgets estimés, benchmarks et fonctionnalités réellement disponibles. Les contrôles de cohérence documentaire passent; l’état et le protocole des campagnes réelles ont été clarifiés sans annoncer de score LongMemEval.
 - [x] Rédiger les notes `Unreleased` correspondant aux changements retenus; la version reste 0.8.6 jusqu’à satisfaction des portes de stabilisation.
 - [x] Vérifier le remplacement de l’ancien exporter de snapshot et garder `export-site` derrière ses contrôles de rapport officiel et de commit propre.
-- [ ] Rebâtir les artefacts avec CGO et FTS5 selon les cibles prises en charge; vérifier `--version` et `go version -m` pour confirmer que la révision correspond au code final et que `CGO_ENABLED=1`. Le build propre du 2026-11-27 depuis `c44cf4b` est antérieur au changement du chargeur `ee022be`; il doit être refait sur le code actuel.
+- [x] Rebâtir les artefacts avec CGO et FTS5 selon les cibles prises en charge; vérifier `--version` et `go version -m` pour confirmer que la révision correspond au code final et que `CGO_ENABLED=1`. Le 2026-11-27, le binaire Windows/amd64 MIRA 0.8.6 a été reconstruit depuis `48d114d` (incluant `ee022be`) avec `CGO_ENABLED=1`, le tag `fts5` et `vcs.modified=false`; il démarre correctement.
 
 **Critère de sortie :** documentation cohérente avec la version et les preuves; binaire issu du commit final; aucun export officiel d’un rapport dirty ou incomplet.
 
