@@ -129,18 +129,18 @@
 - [x] Aligner les versions, descriptions de modèles, sécurité, transports, budgets estimés, benchmarks et fonctionnalités réellement disponibles. Les contrôles de cohérence documentaire passent; l’état et le protocole des campagnes réelles ont été clarifiés sans annoncer de score LongMemEval.
 - [x] Rédiger les notes `Unreleased` correspondant aux changements retenus; la version reste 0.8.6 jusqu’à satisfaction des portes de stabilisation.
 - [x] Vérifier le remplacement de l’ancien exporter de snapshot et garder `export-site` derrière ses contrôles de rapport officiel et de commit propre.
-- [ ] Rebâtir les artefacts avec CGO et FTS5 selon les cibles prises en charge; vérifier `--version` et `go version -m` pour confirmer que la révision correspond au code final et que `CGO_ENABLED=1`.
+- [x] Rebâtir les artefacts avec CGO et FTS5 selon les cibles prises en charge; vérifier `--version` et `go version -m` pour confirmer que la révision correspond au code final et que `CGO_ENABLED=1`. Le 2026-11-27, le binaire Windows/amd64 MIRA 0.8.6 a été reconstruit depuis `c44cf4b` avec `CGO_ENABLED=1`, le tag `fts5` et `vcs.modified=false`.
 
 **Critère de sortie :** documentation cohérente avec la version et les preuves; binaire issu du commit final; aucun export officiel d’un rapport dirty ou incomplet.
 
 ### Task 8 : porte finale de stabilisation
 
-- [ ] Rejouer les vérifications ciblées des tâches 2–4 puis tous les jobs CI de la tâche 5 après le dernier changement.
-- [x] Exécuter `git diff --check` et `git diff --cached --check` (2026-11-16; code de sortie 0, avertissements de conversion LF/CRLF uniquement).
-- [ ] Examiner le diff final, les fichiers supprimés, tous les fichiers non suivis et les limites d’ignorance avant staging.
-- [ ] Confirmer que les corpus, modèles, bases, secrets et rapports contenant du texte brut ne sont pas suivis.
-- [ ] Confirmer que MiniLM demeure le défaut si les seuils E5 ne sont pas satisfaits; confirmer que les 22 outils MCP et toutes les intégrations restent présents.
-- [ ] Confirmer que `git status` ne contient que les changements intentionnels non committés, puis créer des commits petits et cohérents sans réécrire les 11 commits existants.
+- [ ] Rejouer les vérifications ciblées des tâches 2–4 puis tous les jobs CI de la tâche 5 après le dernier changement. Les suites Linux/Windows/SQLite/PostgreSQL complètes consignées au 2026-11-16 portent sur le même contenu source; le contrôle MCP ciblé et les 9 tests Node ont été rejoués le 2026-11-27. Les jobs GitHub Actions distants ne sont pas lancés depuis cette branche locale.
+- [x] Exécuter `git diff --check` et `git diff --cached --check` (2026-11-27; code de sortie 0, avertissements de conversion LF/CRLF uniquement).
+- [x] Examiner le diff final, les fichiers supprimés, tous les fichiers non suivis et les limites d’ignorance avant staging; les trois lots ont été commités séparément après revue.
+- [x] Confirmer que les corpus, modèles, bases, secrets et rapports contenant du texte brut ne sont pas suivis; les chemins locaux sont ignorés et les `git ls-files` ne contiennent que les verrous de modèles.
+- [x] Confirmer que MiniLM demeure le défaut, faute de seuils E5 satisfaits; le test MCP confirme les 22 outils `full` et les 14 outils `minimal`, et les intégrations passent les suites consignées.
+- [x] Confirmer un worktree propre puis créer des commits cohérents sans réécrire les 11 commits existants : trois lots runtime, benchmark et audit initial (`72f6560`, `43e49bc`, `c44cf4b`), puis un commit documentaire de vérification finale. `main` reste strictement local; aucun push n’a été fait.
 
 **Définition de terminé :** CI complète verte sur Linux/Windows/PostgreSQL, rapports réels validés et comparables, migrations compatibles, contrats d’intégration prouvés, documentation à jour, binaire reconstruit depuis la révision finale, aucun fichier local privé ajouté au dépôt. La publication, le push et le tag restent des décisions distinctes.
 
