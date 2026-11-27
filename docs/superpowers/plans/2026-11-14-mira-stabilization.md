@@ -140,7 +140,7 @@
 - [x] Examiner le diff final, les fichiers supprimés, tous les fichiers non suivis et les limites d’ignorance avant staging; les trois lots ont été commités séparément après revue.
 - [x] Confirmer que les corpus, modèles, bases, secrets et rapports contenant du texte brut ne sont pas suivis; les chemins locaux sont ignorés et les `git ls-files` ne contiennent que les verrous de modèles.
 - [x] Confirmer que MiniLM demeure le défaut, faute de seuils E5 satisfaits; le test MCP confirme les 22 outils `full` et les 14 outils `minimal`, et les intégrations passent les suites consignées.
-- [x] Confirmer un worktree propre puis créer des commits cohérents sans réécrire les 11 commits existants : trois lots runtime, benchmark et audit initial (`72f6560`, `43e49bc`, `c44cf4b`), puis un commit documentaire de vérification finale. `main` reste strictement local; aucun push n’a été fait.
+- [x] Confirmer un worktree propre puis créer des commits cohérents sans réécrire les 11 commits existants : trois lots runtime, benchmark et audit initial (`72f6560`, `43e49bc`, `c44cf4b`), suivis de commits documentaires de vérification et nettoyage. `main` reste strictement local; aucun push n’a été fait.
 
 **Définition de terminé :** CI complète verte sur Linux/Windows/PostgreSQL, rapports réels validés et comparables, migrations compatibles, contrats d’intégration prouvés, documentation à jour, binaire reconstruit depuis la révision finale, aucun fichier local privé ajouté au dépôt. La publication, le push et le tag restent des décisions distinctes.
 
