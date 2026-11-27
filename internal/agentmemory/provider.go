@@ -25,10 +25,6 @@ type MiraProvider struct {
 	dialect SQLDialect
 }
 
-func NewMiraProvider(db *sql.DB, recall RecallFunc, store StoreFunc) *MiraProvider {
-	return NewMiraProviderWithDialect(db, recall, store, string(SQLiteDialect))
-}
-
 // NewMiraProviderWithDialect keeps the provider on the same SQL dialect as
 // the repository that owns MIRA's memory tables.
 func NewMiraProviderWithDialect(db *sql.DB, recall RecallFunc, store StoreFunc, dialect string) *MiraProvider {

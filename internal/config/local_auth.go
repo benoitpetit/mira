@@ -48,6 +48,9 @@ func EnsureLocalAuthToken(configDir string) (string, error) {
 // ReadLocalAuthToken validates the existing shared local bearer token without
 // creating one. It also reapplies the platform's private file permissions.
 func ReadLocalAuthToken(configDir string) (string, error) {
+	unlock := lockLocalAuthTokenRead()
+	defer unlock()
+
 	path := filepath.Join(configDir, "local-auth-token")
 	info, err := os.Lstat(path)
 	if err != nil {

@@ -23,6 +23,9 @@ const (
 
 // Config represents complete configuration
 type Config struct {
+	// BenchmarkAblation is set only by the isolated quality evaluation runner.
+	// It is intentionally excluded from user configuration files.
+	BenchmarkAblation string             `yaml:"-" json:"-"`
 	System            SystemConfig       `yaml:"system"`
 	Storage           StorageConfig      `yaml:"storage"`
 	Embeddings        EmbeddingsConfig   `yaml:"embeddings"`
@@ -868,7 +871,7 @@ func (c *Config) Validate() error {
 
 // ValidateHTTPBindings rejects unauthenticated listeners outside loopback.
 func (c *Config) ValidateHTTPBindings() error {
-	if c.Metrics.Enabled && !isLoopbackListenAddress(c.Metrics.PrometheusAddr) && strings.TrimSpace(c.Metrics.AuthToken) == "" {
+	if c.Metrics.Enabled && c.Metrics.PrometheusAddr != "" && !isLoopbackListenAddress(c.Metrics.PrometheusAddr) && strings.TrimSpace(c.Metrics.AuthToken) == "" {
 		return fmt.Errorf("metrics.auth_token is required when metrics.prometheus_addr is not loopback")
 	}
 	if c.API.Enabled && !isLoopbackListenAddress(c.API.Address) && strings.TrimSpace(c.API.AuthToken) == "" && len(c.API.WingTokens) == 0 {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
+	"github.com/nlpodyssey/cybertron/pkg/tokenizers"
 	"github.com/nlpodyssey/spago/mat"
 )
 
@@ -32,12 +33,182 @@ type recordingTextEncoder struct {
 	vector []float64
 }
 
+type queuedTextEncoder struct {
+	inputs  chan string
+	vectors chan []float64
+}
+
+type blockingChunkTextEncoder struct {
+	inputs  chan string
+	release <-chan struct{}
+}
+
+type whitespaceWordPieceTokenizer struct{}
+
+func (whitespaceWordPieceTokenizer) Tokenize(text string) []tokenizers.StringOffsetsPair {
+	runes := []rune(text)
+	var tokens []tokenizers.StringOffsetsPair
+	start := -1
+	for i, r := range runes {
+		if r == ' ' || r == '\n' || r == '\t' {
+			if start >= 0 {
+				tokens = append(tokens, tokenizers.StringOffsetsPair{String: string(runes[start:i]), Offsets: tokenizers.OffsetsType{Start: start, End: i}})
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		tokens = append(tokens, tokenizers.StringOffsetsPair{String: string(runes[start:]), Offsets: tokenizers.OffsetsType{Start: start, End: len(runes)}})
+	}
+	return tokens
+}
+
 func (m *recordingTextEncoder) Encode(_ context.Context, text string, _ int) (textencoding.Response, error) {
 	m.inputs <- text
 	return textencoding.Response{Vector: mat.NewVecDense[float64](m.vector)}, nil
 }
 
 func (m *recordingTextEncoder) Close() error { return nil }
+
+func (m *queuedTextEncoder) Encode(_ context.Context, text string, _ int) (textencoding.Response, error) {
+	m.inputs <- text
+	return textencoding.Response{Vector: mat.NewVecDense[float64](<-m.vectors)}, nil
+}
+
+func (m *queuedTextEncoder) Close() error { return nil }
+
+func (m *blockingChunkTextEncoder) Encode(_ context.Context, text string, _ int) (textencoding.Response, error) {
+	m.inputs <- text
+	<-m.release
+	if strings.Contains(text, "a b c d") {
+		return textencoding.Response{Vector: mat.NewVecDense[float64]([]float64{1, 0})}, nil
+	}
+	return textencoding.Response{Vector: mat.NewVecDense[float64]([]float64{0, 1})}, nil
+}
+
+func (m *blockingChunkTextEncoder) Close() error { return nil }
+
+func TestCybertronEmbedderChunksLongTextAndCombinesVectors(t *testing.T) {
+	model := &queuedTextEncoder{inputs: make(chan string, 2), vectors: make(chan []float64, 2)}
+	model.vectors <- []float64{1, 0}
+	model.vectors <- []float64{0, 1}
+	embedder := &CybertronEmbedder{
+		modelPool:         make(chan textencoding.Interface, 1),
+		allModels:         []textencoding.Interface{model},
+		modelName:         "sentence-transformers/all-MiniLM-L6-v2",
+		dimension:         2,
+		tokenizer:         whitespaceWordPieceTokenizer{},
+		maxSequenceTokens: 6,
+	}
+	embedder.modelPool <- model
+
+	vector, err := embedder.Encode(context.Background(), "a b c d e f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := <-model.inputs; got != "a b c d" {
+		t.Fatalf("first chunk = %q, want %q", got, "a b c d")
+	}
+	if got := <-model.inputs; got != "d e f" {
+		t.Fatalf("second chunk = %q, want %q", got, "d e f")
+	}
+	if vector[0] < 0.66 || vector[0] > 0.67 || vector[1] < 0.33 || vector[1] > 0.34 {
+		t.Fatalf("token-weighted embedding = %v, want approximately [2/3, 1/3]", vector)
+	}
+}
+
+func TestCybertronEmbedderEncodesLongTextChunksInParallel(t *testing.T) {
+	inputs := make(chan string, 2)
+	release := make(chan struct{})
+	embedder := &CybertronEmbedder{
+		modelPool: make(chan textencoding.Interface, 2),
+		allModels: []textencoding.Interface{
+			&blockingChunkTextEncoder{inputs: inputs, release: release},
+			&blockingChunkTextEncoder{inputs: inputs, release: release},
+		},
+		modelName:         "sentence-transformers/all-MiniLM-L6-v2",
+		dimension:         2,
+		tokenizer:         whitespaceWordPieceTokenizer{},
+		maxSequenceTokens: 6,
+	}
+	for _, model := range embedder.allModels {
+		embedder.modelPool <- model
+	}
+	encodeDone := make(chan struct {
+		vector []float32
+		err    error
+	}, 1)
+	go func() {
+		vector, err := embedder.Encode(context.Background(), "a b c d e f")
+		encodeDone <- struct {
+			vector []float32
+			err    error
+		}{vector: vector, err: err}
+	}()
+
+	first := <-inputs
+	select {
+	case second := <-inputs:
+		if first == second {
+			t.Fatalf("parallel workers received the same chunk %q", first)
+		}
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("long-text chunks were not encoded concurrently")
+	}
+	close(release)
+	result := <-encodeDone
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if result.vector[0] < 0.66 || result.vector[0] > 0.67 || result.vector[1] < 0.33 || result.vector[1] > 0.34 {
+		t.Fatalf("token-weighted embedding = %v, want approximately [2/3, 1/3]", result.vector)
+	}
+}
+
+func TestCybertronEmbedderKeepsE5ChunksWithinLimitAndPrefixesEveryChunk(t *testing.T) {
+	model := &recordingTextEncoder{inputs: make(chan string, 8), vector: []float64{0.5, 0.5}}
+	embedder := &CybertronEmbedder{
+		modelPool:         make(chan textencoding.Interface, 1),
+		allModels:         []textencoding.Interface{model},
+		modelName:         "intfloat/multilingual-e5-small",
+		dimension:         2,
+		tokenizer:         whitespaceWordPieceTokenizer{},
+		maxSequenceTokens: 8,
+	}
+	embedder.modelPool <- model
+
+	for _, input := range []struct {
+		role string
+		text string
+	}{
+		{role: "passage", text: "a b c d e f g h"},
+		{role: "query", text: "one two three four five six seven eight"},
+	} {
+		var encode func(context.Context, string) ([]float32, error)
+		if input.role == "query" {
+			encode = embedder.EncodeQuery
+		} else {
+			encode = embedder.Encode
+		}
+		if _, err := encode(context.Background(), input.text); err != nil {
+			t.Fatalf("encode %s: %v", input.role, err)
+		}
+		first, second := <-model.inputs, <-model.inputs
+		for _, chunk := range []string{first, second} {
+			if !strings.HasPrefix(chunk, input.role+": ") {
+				t.Errorf("%s chunk is missing its role prefix: %q", input.role, chunk)
+			}
+			if got := len(whitespaceWordPieceTokenizer{}.Tokenize(chunk)); got > 6 {
+				t.Errorf("%s chunk has %d content tokens, maximum is 6: %q", input.role, got, chunk)
+			}
+		}
+	}
+}
 
 func TestCybertronEmbedderUsesE5QueryAndPassagePrefixes(t *testing.T) {
 	model := &recordingTextEncoder{inputs: make(chan string, 2), vector: []float64{0.2, 0.8}}

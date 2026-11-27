@@ -4,8 +4,18 @@ package config
 
 import (
 	"fmt"
+	"sync"
+
 	"golang.org/x/sys/windows"
 )
+
+// SetNamedSecurityInfo can conflict with opening the same token on Windows.
+var localAuthTokenReadMu sync.Mutex
+
+func lockLocalAuthTokenRead() func() {
+	localAuthTokenReadMu.Lock()
+	return localAuthTokenReadMu.Unlock
+}
 
 func secureLocalTokenFile(path string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()

@@ -3,6 +3,7 @@ package vector
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/benoitpetit/mira/internal/adapters/storage"
@@ -14,7 +15,7 @@ import (
 
 // setupTestDB creates a temporary DB
 func setupTestDB(t *testing.T) *storage.SQLiteRepository {
-	dbPath := "/tmp/test_mira_" + uuid.New().String() + ".db"
+	dbPath := filepath.Join(t.TempDir(), "test_mira_"+uuid.New().String()+".db")
 	repo, err := storage.NewSQLiteRepository(dbPath, storage.SQLiteOptions{})
 	if err != nil {
 		t.Fatal(err)

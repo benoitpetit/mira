@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -307,10 +308,21 @@ func TestAgentInstallCursorIsIdempotentAndWritesManagedFiles(t *testing.T) {
 }
 
 func TestAgentInstallDoctorMatrixUsesProjectOwnedArtifacts(t *testing.T) {
+	miraBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	binDir := t.TempDir()
 	for _, executable := range []string{"codex", "claude"} {
+		if runtime.GOOS == "windows" {
+			executable += ".cmd"
+		}
 		path := filepath.Join(binDir, executable)
-		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		contents, mode := []byte("#!/bin/sh\nexit 0\n"), os.FileMode(0o755)
+		if runtime.GOOS == "windows" {
+			contents, mode = []byte("@echo off\r\nexit /b 0\r\n"), 0o600
+		}
+		if err := os.WriteFile(path, contents, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -333,12 +345,12 @@ func TestAgentInstallDoctorMatrixUsesProjectOwnedArtifacts(t *testing.T) {
 				clientConfigArgs = nil
 			}
 			install := newAgentCmd()
-			install.SetArgs(append([]string{"install", "--client", client, "--mira-config", configPath, "--mira-binary", "/bin/sh"}, clientConfigArgs...))
+			install.SetArgs(append([]string{"install", "--client", client, "--mira-config", configPath, "--mira-binary", miraBinary}, clientConfigArgs...))
 			if err := install.Execute(); err != nil {
 				t.Fatalf("install failed: %v", err)
 			}
 			reinstall := newAgentCmd()
-			reinstall.SetArgs(append([]string{"install", "--client", client, "--mira-config", configPath, "--mira-binary", "/bin/sh"}, clientConfigArgs...))
+			reinstall.SetArgs(append([]string{"install", "--client", client, "--mira-config", configPath, "--mira-binary", miraBinary}, clientConfigArgs...))
 			if err := reinstall.Execute(); err != nil {
 				t.Fatalf("reinstall failed: %v", err)
 			}

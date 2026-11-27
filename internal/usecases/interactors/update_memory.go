@@ -61,9 +61,22 @@ func NewUpdateMemory(repo ports.Repository, extractor ports.FingerprintExtractor
 // The delete and re-insert happen inside a single transaction so that a storage
 // failure during re-insert leaves the original verbatim intact (no data loss).
 func (uc *UpdateMemory) Execute(ctx context.Context, input UpdateMemoryInput) (*UpdateMemoryOutput, error) {
+	if checker, ok := uc.extractor.(ports.EmbeddingCompatibilityChecker); ok {
+		if err := checker.CheckEmbeddingCompatibility(); err != nil {
+			return nil, fmt.Errorf("update blocked: %w", err)
+		}
+	}
 	input.Content, _ = security.RedactSecrets(input.Content)
 	// 1. Load existing verbatim
 	verbatim, err := uc.repo.GetVerbatimByID(ctx, input.ID)
+	if err != nil {
+		// Store and recall surfaces expose fingerprint IDs. Resolve those IDs
+		// to their source verbatim before applying the same atomic update path.
+		if fingerprint, fingerprintErr := uc.repo.GetFingerprintByID(ctx, input.ID); fingerprintErr == nil && fingerprint != nil {
+			input.ID = fingerprint.VerbatimID
+			verbatim, err = uc.repo.GetVerbatimByID(ctx, input.ID)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to load verbatim: %w", err)
 	}

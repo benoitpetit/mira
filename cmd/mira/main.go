@@ -1219,7 +1219,7 @@ Use --json for machine-readable output (same data, JSON format).`,
 					return fmt.Errorf("doctor: failed to initialize application: %w", err)
 				}
 				defer application.Close()
-				out, err = application.GetStatusUC().Execute(cmd.Context())
+				out, err = application.GetStatus(cmd.Context())
 				if err != nil {
 					return fmt.Errorf("doctor: failed to get status: %w", err)
 				}
@@ -1227,39 +1227,41 @@ Use --json for machine-readable output (same data, JSON format).`,
 
 			if asJSON {
 				type doctorReport struct {
-					Version            string   `json:"version"`
-					Uptime             string   `json:"uptime"`
-					ConfigFile         string   `json:"config_file"`
-					StoragePath        string   `json:"storage_path"`
-					Model              string   `json:"model"`
-					MCPTransport       string   `json:"mcp_transport"`
-					MCPAddress         string   `json:"mcp_address,omitempty"`
-					APIEnabled         bool     `json:"api_enabled"`
-					APIAddress         string   `json:"api_address,omitempty"`
-					MetricsEnabled     bool     `json:"metrics_enabled"`
-					PrometheusAddr     string   `json:"prometheus_addr,omitempty"`
-					AgentMemoryEnabled bool     `json:"agent_memory_enabled"`
-					WebhooksEnabled    bool     `json:"webhooks_enabled"`
-					WebhookCount       int      `json:"webhook_count"`
-					HNSWKeySet         bool     `json:"hnsw_key_set"`
-					Stats              any      `json:"stats,omitempty"`
-					Models             []string `json:"models,omitempty"`
+					Version                string                                     `json:"version"`
+					Uptime                 string                                     `json:"uptime"`
+					ConfigFile             string                                     `json:"config_file"`
+					StoragePath            string                                     `json:"storage_path"`
+					Model                  string                                     `json:"model"`
+					MCPTransport           string                                     `json:"mcp_transport"`
+					MCPAddress             string                                     `json:"mcp_address,omitempty"`
+					APIEnabled             bool                                       `json:"api_enabled"`
+					APIAddress             string                                     `json:"api_address,omitempty"`
+					MetricsEnabled         bool                                       `json:"metrics_enabled"`
+					PrometheusAddr         string                                     `json:"prometheus_addr,omitempty"`
+					AgentMemoryEnabled     bool                                       `json:"agent_memory_enabled"`
+					WebhooksEnabled        bool                                       `json:"webhooks_enabled"`
+					WebhookCount           int                                        `json:"webhook_count"`
+					HNSWKeySet             bool                                       `json:"hnsw_key_set"`
+					Stats                  any                                        `json:"stats,omitempty"`
+					Models                 []string                                   `json:"models,omitempty"`
+					EmbeddingCompatibility *interactors.EmbeddingCompatibilitySummary `json:"embedding_compatibility,omitempty"`
 				}
 				r := doctorReport{
-					Version:            miraVersion,
-					Uptime:             out.Uptime,
-					ConfigFile:         globalFlags.configPath,
-					StoragePath:        cfg.Storage.Path,
-					Model:              cfg.Embeddings.CurrentModel,
-					MCPTransport:       cfg.MCP.Transport,
-					AgentMemoryEnabled: cfg.AgentMemory.Enabled,
-					WebhooksEnabled:    cfg.Webhooks.Enabled,
-					WebhookCount:       len(cfg.Webhooks.Endpoints),
-					HNSWKeySet:         cfg.HNSW.EncryptionKey != "",
-					APIEnabled:         cfg.API.Enabled,
-					MetricsEnabled:     cfg.Metrics.Enabled,
-					Stats:              out.Stats,
-					Models:             out.Models,
+					Version:                miraVersion,
+					Uptime:                 out.Uptime,
+					ConfigFile:             globalFlags.configPath,
+					StoragePath:            cfg.Storage.Path,
+					Model:                  cfg.Embeddings.CurrentModel,
+					MCPTransport:           cfg.MCP.Transport,
+					AgentMemoryEnabled:     cfg.AgentMemory.Enabled,
+					WebhooksEnabled:        cfg.Webhooks.Enabled,
+					WebhookCount:           len(cfg.Webhooks.Endpoints),
+					HNSWKeySet:             cfg.HNSW.EncryptionKey != "",
+					APIEnabled:             cfg.API.Enabled,
+					MetricsEnabled:         cfg.Metrics.Enabled,
+					Stats:                  out.Stats,
+					Models:                 out.Models,
+					EmbeddingCompatibility: out.EmbeddingCompatibility,
 				}
 				if cfg.MCP.Transport != "stdio" {
 					r.MCPAddress = cfg.MCP.Address
@@ -1282,6 +1284,12 @@ Use --json for machine-readable output (same data, JSON format).`,
 			fmt.Printf("  Config file     : %s\n", globalFlags.configPath)
 			fmt.Printf("  Storage path    : %s\n", cfg.Storage.Path)
 			fmt.Printf("  Model           : %s\n", cfg.Embeddings.CurrentModel)
+			if out.EmbeddingCompatibility != nil {
+				fmt.Printf("  Embeddings      : %s\n", out.EmbeddingCompatibility.State)
+				if !out.EmbeddingCompatibility.Compatible && out.EmbeddingCompatibility.Message != "" {
+					fmt.Printf("    %s\n", out.EmbeddingCompatibility.Message)
+				}
+			}
 			fmt.Printf("  HNSW key        : %s\n", boolPresent(cfg.HNSW.EncryptionKey != ""))
 			fmt.Println()
 			fmt.Println("MCP server")

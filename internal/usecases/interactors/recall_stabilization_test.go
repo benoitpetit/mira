@@ -55,6 +55,55 @@ func TestRecallLowConfidenceOptIn(t *testing.T) {
 	}
 }
 
+func TestRecallKeepsRelevantMemoryWithoutExtractedFacts(t *testing.T) {
+	candidate := createTestCandidateWithScore("unparsed-fact", time.Now(), .9, 20)
+	candidate.Memory.FactCount = 0
+	candidate.Verbatim.Content = "The test deployment marker is MIRA_SHARED_DAEMON_SENTINEL_ORBITAL_7391."
+	candidate.Embedding = make([]float32, 384)
+	candidate.Embedding[0] = 1
+	queryEmbedding := make([]float32, 384)
+	queryEmbedding[0] = 1
+	embedder := &mockRecallEmbedder{encodeFunc: func(context.Context, string) ([]float32, error) {
+		return queryEmbedding, nil
+	}}
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = false
+	uc := NewRecallMemory(&mockRecallVectorStore{candidates: []*entities.Candidate{candidate}}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{}, embedder, &mockRecallRenderer{}, config, nil, nil)
+
+	output, err := uc.Execute(context.Background(), RecallMemoryInput{Query: "test deployment marker sentinel", Budget: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Memories) != 1 || !strings.Contains(output.Memories[0].Rendered, "MIRA_SHARED_DAEMON_SENTINEL_ORBITAL_7391") {
+		t.Fatalf("relevant memory without extracted facts was not recalled: %+v", output.Memories)
+	}
+}
+
+func TestRecallKeepsSparseMemoryBelowDensityMidpoint(t *testing.T) {
+	candidate := createTestCandidateWithScore("sparse-fact", time.Now(), .9, 16)
+	candidate.Memory.FactCount = 1
+	candidate.Verbatim.TokenCount = 16
+	candidate.Verbatim.Content = "The test deployment marker is MIRA_SHARED_DAEMON_SENTINEL_ORBITAL_7391."
+	candidate.Embedding = make([]float32, 384)
+	candidate.Embedding[0] = 1
+	queryEmbedding := make([]float32, 384)
+	queryEmbedding[0] = 1
+	embedder := &mockRecallEmbedder{encodeFunc: func(context.Context, string) ([]float32, error) {
+		return queryEmbedding, nil
+	}}
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = false
+	uc := NewRecallMemory(&mockRecallVectorStore{candidates: []*entities.Candidate{candidate}}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{}, embedder, &mockRecallRenderer{}, config, nil, nil)
+
+	output, err := uc.Execute(context.Background(), RecallMemoryInput{Query: "test deployment marker sentinel", Budget: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Memories) != 1 || !strings.Contains(output.Memories[0].Rendered, "MIRA_SHARED_DAEMON_SENTINEL_ORBITAL_7391") {
+		t.Fatalf("relevant sparse memory was not recalled: %+v", output.Memories)
+	}
+}
+
 func TestLexicalRRFResultSurvivesWeakCosine(t *testing.T) {
 	dense := createTestCandidateWithScore("dense", time.Now(), .9, 50)
 	weakLexical := createTestCandidateWithScore("lexical", time.Now(), .9, 50)

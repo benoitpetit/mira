@@ -350,11 +350,6 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 	return nil
 }
 
-func supportedAgentClient(client string) bool {
-	_, ok := agentinstall.LookupClient(client)
-	return ok
-}
-
 func detectAgentClient(root string) string {
 	for _, candidate := range []struct{ name, marker string }{
 		{agentClientCursor, filepath.Join(root, ".cursor")},
@@ -1197,8 +1192,4 @@ func firstNonEmpty(values ...string) string {
 
 func defaultAgentManifestPath(projectRoot string) string {
 	return filepath.Join(projectRoot, ".mira", "agent.yaml")
-}
-
-func ensureAgentManifestDir(path string) error {
-	return os.MkdirAll(filepath.Dir(path), 0o700)
 }

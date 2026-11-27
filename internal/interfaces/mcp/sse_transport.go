@@ -93,8 +93,16 @@ func (s *SSEServer) stream(w http.ResponseWriter, r *http.Request) {
 	s.sessions.Store(id, session)
 	s.admissionMu.Unlock()
 	defer s.sessions.Delete(id)
-	fmt.Fprintf(w, "event: endpoint\ndata: http://%s/message?sessionId=%s\n\n", r.Host, id)
-	flusher.Flush()
+	session.mu.Lock()
+	_, err := fmt.Fprintf(session.writer, "event: endpoint\ndata: http://%s/message?sessionId=%s\n\n", r.Host, id)
+	if err == nil {
+		session.flusher.Flush()
+	}
+	session.mu.Unlock()
+	if err != nil {
+		session.once.Do(func() { close(session.done) })
+		return
+	}
 	select {
 	case <-r.Context().Done():
 	case <-session.done:

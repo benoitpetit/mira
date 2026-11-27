@@ -654,10 +654,6 @@ func (r *Runtime) storeSnapshotWith(ctx context.Context, execer sqlExecer, snap 
 	return err
 }
 
-func (r *Runtime) storeTraitEvidence(ctx context.Context, snap *Snapshot) error {
-	return r.storeTraitEvidenceWith(ctx, r.db, snap)
-}
-
 func (r *Runtime) storeTraitEvidenceWith(ctx context.Context, execer sqlExecer, snap *Snapshot) error {
 	for _, evidence := range snap.Evidence {
 		_, err := execer.ExecContext(ctx, bindPlaceholders(`INSERT INTO agent_memory_trait_evidence

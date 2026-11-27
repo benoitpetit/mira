@@ -237,10 +237,8 @@ func TestGetTagBoostIDs_AllShortWords(t *testing.T) {
 // ── Execute paths ─────────────────────────────────────────────────────────────
 
 func TestRecallMemory_FallbackWings(t *testing.T) {
-	callCount := 0
 	vs := &mockRecallVectorStore{
 		searchFunc: func(_ context.Context, _ []float32, _ int, wing, _ *string) ([]*entities.Candidate, error) {
-			callCount++
 			// Primary wing returns empty; fallback wing returns a candidate.
 			if wing != nil && *wing == "fallback-wing" {
 				return []*entities.Candidate{makeCandidate(50)}, nil

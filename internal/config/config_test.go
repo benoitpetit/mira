@@ -32,6 +32,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.MCP.ToolProfile != "full" {
 		t.Errorf("MCP.ToolProfile = %q, want full", cfg.MCP.ToolProfile)
 	}
+	if cfg.BenchmarkAblation != "" {
+		t.Errorf("default benchmark ablation = %q, want production full profile", cfg.BenchmarkAblation)
+	}
 }
 
 func TestMCPToolProfileValidation(t *testing.T) {
@@ -400,10 +403,11 @@ func TestResolveConfigPath_Preferred(t *testing.T) {
 }
 
 func TestResolveConfigPath_EnvVar(t *testing.T) {
-	t.Setenv("MIRA_CONFIG", "/env/config.yaml")
+	want := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("MIRA_CONFIG", want)
 	got := ResolveConfigPath("")
-	if got != "/env/config.yaml" {
-		t.Errorf("ResolveConfigPath(env) = %q, want %q", got, "/env/config.yaml")
+	if got != want {
+		t.Errorf("ResolveConfigPath(env) = %q, want %q", got, want)
 	}
 }
 
@@ -418,9 +422,11 @@ func TestResolveConfigPath_Default(t *testing.T) {
 // ── fallbackConfigDir ─────────────────────────────────────────────────────────
 
 func TestFallbackConfigDir_HomeSet(t *testing.T) {
-	t.Setenv("HOME", "/home/testuser")
+	home := filepath.Join(t.TempDir(), "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	got := fallbackConfigDir()
-	want := "/home/testuser/.config"
+	want := filepath.Join(home, ".config")
 	if got != want {
 		t.Errorf("fallbackConfigDir() = %q, want %q", got, want)
 	}
@@ -428,14 +434,23 @@ func TestFallbackConfigDir_HomeSet(t *testing.T) {
 
 func TestFallbackConfigDir_HomeEmpty(t *testing.T) {
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	// Also clear XDG-style env vars that UserConfigDir might use
 	t.Setenv("XDG_CONFIG_HOME", "")
 	got := fallbackConfigDir()
 	if got != "." {
-		// On Linux with no HOME, should return "."
-		// (windows/darwin branches don't apply on this OS)
 		want := "."
 		t.Errorf("fallbackConfigDir() = %q, want %q", got, want)
+	}
+}
+
+func TestValidateHTTPBindingsAllowsMetricsWithoutListener(t *testing.T) {
+	cfg := Default()
+	cfg.Metrics.Enabled = true
+	cfg.Metrics.PrometheusAddr = ""
+	cfg.Metrics.AuthToken = ""
+	if err := cfg.ValidateHTTPBindings(); err != nil {
+		t.Fatalf("simple in-process metrics should not require an HTTP auth token: %v", err)
 	}
 }
 

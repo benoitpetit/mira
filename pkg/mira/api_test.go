@@ -94,6 +94,55 @@ func TestNewApplication_StoreAndRecall(t *testing.T) {
 	_ = rOut
 }
 
+func TestApplicationStoreReturnsVerbatimIDAndDeduplicates(t *testing.T) {
+	app := newTestApp(t)
+	ctx := context.Background()
+	content := "benchmark fixture with a stable verbatim identity"
+
+	first, err := app.Store(ctx, content, "test-wing", nil, nil)
+	if err != nil {
+		t.Fatalf("first Store: %v", err)
+	}
+	second, err := app.Store(ctx, content, "test-wing", nil, nil)
+	if err != nil {
+		t.Fatalf("duplicate Store: %v", err)
+	}
+	if first.VerbatimID == "" {
+		t.Fatal("first Store returned an empty verbatim ID")
+	}
+	if second.VerbatimID != first.VerbatimID || second.FingerprintID != first.FingerprintID {
+		t.Fatalf("duplicate Store IDs = (%q, %q), want (%q, %q)", second.VerbatimID, second.FingerprintID, first.VerbatimID, first.FingerprintID)
+	}
+}
+
+func TestApplicationStoreWithProvenanceReturnsIDsAndPersistsProvenance(t *testing.T) {
+	app := newTestApp(t)
+	ctx := context.Background()
+	provenance := &mira.MemoryProvenance{Source: "benchmark", Role: "conversation", Client: "mira-benchmark", SessionID: "fixture-1"}
+
+	stored, err := app.StoreWithProvenance(ctx, "provenance fixture content", "test-wing", nil, nil, provenance)
+	if err != nil {
+		t.Fatalf("StoreWithProvenance: %v", err)
+	}
+	if stored.FingerprintID == "" || stored.VerbatimID == "" {
+		t.Fatalf("StoreWithProvenance IDs = (%q, %q), want both non-empty", stored.FingerprintID, stored.VerbatimID)
+	}
+	fingerprintID, err := uuid.Parse(stored.FingerprintID)
+	if err != nil {
+		t.Fatalf("parse fingerprint ID: %v", err)
+	}
+	loaded, err := app.Load(ctx, fingerprintID)
+	if err != nil {
+		t.Fatalf("Load provenance fixture: %v", err)
+	}
+	if loaded.Verbatim.ID.String() != stored.VerbatimID {
+		t.Fatalf("loaded verbatim ID = %q, want %q", loaded.Verbatim.ID, stored.VerbatimID)
+	}
+	if got := loaded.Verbatim.Metadata["provenance"]; got != *provenance {
+		t.Fatalf("persisted provenance = %#v, want %#v", got, *provenance)
+	}
+}
+
 func TestApplicationStoreHonorsConfiguredContentLimit(t *testing.T) {
 	dir := t.TempDir()
 	cfg := mira.DefaultConfig()
@@ -156,6 +205,14 @@ func TestApplication_GetStatus(t *testing.T) {
 	}
 	if out == nil {
 		t.Fatal("GetStatus returned nil")
+	}
+}
+
+func TestApplication_ReembedAllExposesConfiguredEmbedderGuard(t *testing.T) {
+	app := newTestApp(t)
+	_, err := app.ReembedAll(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "reembedding requires the configured model embedder") {
+		t.Fatalf("ReembedAll error = %v, want configured-model guard", err)
 	}
 }
 

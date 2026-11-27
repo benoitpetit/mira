@@ -568,7 +568,8 @@ func (r *SQLiteRepository) AddNode(ctx context.Context, node *entities.CausalNod
 func (r *SQLiteRepository) AddNodeTx(ctx context.Context, tx *sql.Tx, node *entities.CausalNode) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO causal_nodes (id, node_type, summary, timestamp, wing, room)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO NOTHING`,
 		node.ID[:], node.Type, node.Summary, float64(node.Timestamp.Unix()), node.Wing, node.Room,
 	)
 	return err

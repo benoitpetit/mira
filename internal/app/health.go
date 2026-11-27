@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -80,7 +81,28 @@ func (h *HealthChecker) Check(ctx context.Context) HealthStatus {
 		status.Status = statusDegraded
 	}
 
+	compatibilityCheck := h.checkEmbeddingCompatibility()
+	status.Checks["embedding_compatibility"] = compatibilityCheck
+	if compatibilityCheck.Status != "pass" && status.Status == statusHealthy {
+		status.Status = statusDegraded
+	}
+
 	return status
+}
+
+func (h *HealthChecker) checkEmbeddingCompatibility() HealthCheck {
+	compatibility := h.app.EmbeddingCompatibility()
+	if compatibility.Compatible && compatibility.State == embeddingStateCompatible {
+		return HealthCheck{Status: "pass", Message: "persisted embeddings match the configured model"}
+	}
+	message := compatibility.Message
+	if message == "" {
+		message = "persisted embedding compatibility has not been verified"
+	}
+	return HealthCheck{
+		Status:  "warn",
+		Message: fmt.Sprintf("%s: %s", compatibility.State, message),
+	}
 }
 
 func (h *HealthChecker) checkDatabase(ctx context.Context) HealthCheck {
@@ -212,7 +234,8 @@ func (a *Application) IsHNSWReady() bool {
 // GetVectorStoreStats returns statistics about the vector store
 func (a *Application) GetVectorStoreStats() map[string]interface{} {
 	stats := map[string]interface{}{
-		"type": "unknown",
+		"type":                    "unknown",
+		"embedding_compatibility": a.EmbeddingCompatibility(),
 	}
 
 	if a.vectorStore == nil {

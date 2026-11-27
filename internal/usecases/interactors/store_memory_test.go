@@ -245,9 +245,25 @@ func (m *mockStoreExtractor) Summarize(ctx context.Context, texts []string) (str
 	return strings.Join(texts, "; "), nil
 }
 
+type compatibilityBlockedStoreExtractor struct{ mockStoreExtractor }
+
+func (compatibilityBlockedStoreExtractor) CheckEmbeddingCompatibility() error {
+	return errors.New("embedding compatibility failed; run mira reembed")
+}
+
 // Mock Vector Store
 type mockStoreVectorStore struct {
 	candidates []*entities.Candidate
+}
+
+type exactMatchStoreVectorStore struct {
+	mockStoreVectorStore
+	exactSearchCalls int
+}
+
+func (m *exactMatchStoreVectorStore) SearchExact(context.Context, string, int, *string, *string) ([]*entities.Candidate, error) {
+	m.exactSearchCalls++
+	return m.candidates, nil
 }
 
 // Mock Logger
@@ -333,6 +349,50 @@ func TestStoreMemoryExecute(t *testing.T) {
 	// Verify causal node was created
 	if len(repo.nodes) != 1 {
 		t.Errorf("Expected 1 causal node, got %d", len(repo.nodes))
+	}
+}
+
+func TestStoreMemoryExactDedupReturnsVerbatimID(t *testing.T) {
+	repo := newMockStoreRepository()
+	verbatim := entities.NewVerbatim("already stored benchmark fixture", "test-wing", nil)
+	fingerprint := entities.NewFingerprint(verbatim.ID, valueobjects.TypeSessionNote, "test-model")
+	vectorStore := &exactMatchStoreVectorStore{
+		mockStoreVectorStore: mockStoreVectorStore{candidates: []*entities.Candidate{
+			entities.NewCandidate(fingerprint, verbatim, make([]float32, 384)),
+		}},
+	}
+	interactor := NewStoreMemory(repo, &mockStoreExtractor{}, &mockStoreExtractor{}, vectorStore, nil, &mockLogger{})
+
+	output, err := interactor.Execute(context.Background(), StoreMemoryInput{Content: verbatim.Content, Wing: verbatim.Wing})
+	if err != nil {
+		t.Fatalf("Execute exact duplicate: %v", err)
+	}
+	if output.FingerprintID != fingerprint.ID.String() {
+		t.Fatalf("FingerprintID = %q, want %q", output.FingerprintID, fingerprint.ID)
+	}
+	if output.VerbatimID != verbatim.ID.String() {
+		t.Fatalf("VerbatimID = %q, want %q", output.VerbatimID, verbatim.ID)
+	}
+}
+
+func TestStoreMemoryFailsClosedBeforeExactDedupWhenEmbeddingsAreIncompatible(t *testing.T) {
+	repo := newMockStoreRepository()
+	verbatim := entities.NewVerbatim("already stored", "test-wing", nil)
+	fingerprint := entities.NewFingerprint(verbatim.ID, valueobjects.TypeSessionNote, "test-model")
+	vectorStore := &exactMatchStoreVectorStore{
+		mockStoreVectorStore: mockStoreVectorStore{candidates: []*entities.Candidate{
+			entities.NewCandidate(fingerprint, verbatim, make([]float32, 384)),
+		}},
+	}
+	extractor := &compatibilityBlockedStoreExtractor{}
+	interactor := NewStoreMemory(repo, extractor, extractor, vectorStore, nil, &mockLogger{})
+
+	_, err := interactor.Execute(context.Background(), StoreMemoryInput{Content: "already stored", Wing: "test-wing"})
+	if err == nil || !strings.Contains(err.Error(), "mira reembed") {
+		t.Fatalf("Execute error = %v, want compatibility error with repair guidance", err)
+	}
+	if vectorStore.exactSearchCalls != 0 {
+		t.Fatalf("exact search calls = %d, want 0 before compatibility gate", vectorStore.exactSearchCalls)
 	}
 }
 

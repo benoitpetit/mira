@@ -97,6 +97,7 @@ func ValidateContentLength(content string, maxContentLength int) error {
 // StoreMemoryOutput contains the output of storing a memory
 type StoreMemoryOutput struct {
 	FingerprintID string `json:"fingerprint_id"`
+	VerbatimID    string `json:"verbatim_id"`
 	Type          string `json:"type"`
 	Kind          string `json:"kind"`
 	FactCount     int    `json:"fact_count"`
@@ -181,6 +182,11 @@ func defaultRoomForType(memType valueobjects.MemoryType) *string {
 // Execute stores a memory with full extraction (atomic transaction)
 func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*StoreMemoryOutput, error) {
 	start := time.Now()
+	if checker, ok := uc.extractor.(ports.EmbeddingCompatibilityChecker); ok {
+		if err := checker.CheckEmbeddingCompatibility(); err != nil {
+			return nil, fmt.Errorf("store blocked: %w", err)
+		}
+	}
 	input.Content, _ = security.RedactSecrets(input.Content)
 
 	if err := input.ValidateWithMaxContentLength(uc.maxContentLength); err != nil {
@@ -198,9 +204,10 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		SearchExact(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error)
 	}); ok && input.Provenance == nil {
 		exact, err := exactStore.SearchExact(ctx, input.Content, 1, &input.Wing, input.Room)
-		if err == nil && len(exact) > 0 && exact[0].Memory != nil {
+		if err == nil && len(exact) > 0 && exact[0].Memory != nil && exact[0].Verbatim != nil {
 			return &StoreMemoryOutput{
 				FingerprintID: exact[0].Memory.ID.String(),
+				VerbatimID:    exact[0].Verbatim.ID.String(),
 				Type:          string(exact[0].Memory.Type),
 				Kind:          string(exact[0].Verbatim.Kind),
 				FactCount:     exact[0].Memory.FactCount,
@@ -326,22 +333,13 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 
 	return &StoreMemoryOutput{
 		FingerprintID: fp.ID.String(),
+		VerbatimID:    verbatim.ID.String(),
 		Type:          string(fp.Type),
 		Kind:          string(verbatim.Kind),
 		FactCount:     fp.FactCount,
 		TokenCount:    verbatim.TokenCount,
 		ModelHash:     fp.ModelHash,
 	}, nil
-}
-
-// storeTags extracts and stores tags for a memory. Non-fatal.
-func (uc *StoreMemory) storeTags(ctx context.Context, verbatimID uuid.UUID, fp *entities.Fingerprint, content string) {
-	if err := storeMemoryTags(ctx, uc.repository, verbatimID, fp, content); err != nil && uc.logger != nil {
-		uc.logger.Warn("Failed to store tags",
-			"error", err,
-			"verbatim_id", verbatimID.String(),
-		)
-	}
 }
 
 // storeMemoryTags persists deterministic tags derived from a fingerprint.

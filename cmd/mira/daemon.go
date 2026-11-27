@@ -465,7 +465,7 @@ func daemonOperationHandler(application *app.Application) daemon.OperationHandle
 			}
 			return application.ArchiveMemoriesUC().Preview(ctx)
 		case "status", "doctor":
-			return application.GetStatusUC().Execute(ctx)
+			return application.GetStatus(ctx)
 		case "query":
 			var input interactors.RecallMemoryInput
 			if err := json.Unmarshal(payload, &input); err != nil {

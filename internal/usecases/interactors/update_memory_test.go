@@ -195,6 +195,27 @@ func TestUpdateMemory_Success(t *testing.T) {
 	}
 }
 
+func TestUpdateMemoryAcceptsFingerprintIDReturnedByStore(t *testing.T) {
+	repo, cleanup := setupUpdateTestDB(t)
+	defer cleanup()
+
+	original := insertTestVerbatimForUpdate(t, repo, "original durable decision", "project")
+	fingerprint, err := repo.GetFingerprintByVerbatimID(context.Background(), original.ID)
+	if err != nil || fingerprint == nil {
+		t.Fatalf("load original fingerprint: fingerprint=%v err=%v", fingerprint, err)
+	}
+	uc := NewUpdateMemory(repo, &mockUpdateExtractor{}, &mockUpdateVectorStore{})
+	if _, err := uc.Execute(context.Background(), UpdateMemoryInput{
+		ID: fingerprint.ID, Content: "updated durable decision",
+	}); err != nil {
+		t.Fatalf("update by stored fingerprint ID: %v", err)
+	}
+	updated, err := repo.GetVerbatimByID(context.Background(), original.ID)
+	if err != nil || updated.Content != "updated durable decision" {
+		t.Fatalf("updated verbatim = %v, err = %v", updated, err)
+	}
+}
+
 func TestUpdateMemoryPreservesExistingFingerprintType(t *testing.T) {
 	repo, cleanup := setupUpdateTestDB(t)
 	defer cleanup()

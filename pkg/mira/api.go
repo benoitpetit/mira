@@ -6,6 +6,7 @@ import (
 	"github.com/benoitpetit/mira/internal/agentmemory"
 	"github.com/benoitpetit/mira/internal/app"
 	"github.com/benoitpetit/mira/internal/config"
+	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
@@ -30,6 +31,9 @@ type Config = config.Config
 
 // MemoryType is a public alias.
 type MemoryType = valueobjects.MemoryType
+
+// MemoryProvenance records where stored evidence originated.
+type MemoryProvenance = entities.MemoryProvenance
 
 // SearchResult is a public alias for semantic search results.
 type SearchResult = interactors.SearchSemanticResult
@@ -93,6 +97,19 @@ func (a *Application) Store(ctx context.Context, content, wing string, room *str
 		Wing:    wing,
 		Room:    room,
 		Type:    forcedType,
+	})
+}
+
+// StoreWithProvenance stores a memory with explicit source metadata. A non-nil
+// provenance value opts out of exact-content deduplication so repeated evidence
+// can be retained when the caller has already checked its intended scope.
+func (a *Application) StoreWithProvenance(ctx context.Context, content, wing string, room *string, forcedType *MemoryType, provenance *MemoryProvenance) (*interactors.StoreMemoryOutput, error) {
+	return a.inner.StoreMemoryUC().Execute(ctx, interactors.StoreMemoryInput{
+		Content:    content,
+		Provenance: provenance,
+		Wing:       wing,
+		Room:       room,
+		Type:       forcedType,
 	})
 }
 

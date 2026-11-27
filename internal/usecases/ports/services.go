@@ -53,6 +53,12 @@ type FingerprintExtractor interface {
 	ModelHash() string
 }
 
+// EmbeddingCompatibilityChecker lets composition roots block operations before
+// they take non-vector shortcuts (for example, exact store deduplication).
+type EmbeddingCompatibilityChecker interface {
+	CheckEmbeddingCompatibility() error
+}
+
 // CausalRelationDetector defines the interface for detecting causal relations between memories.
 type CausalRelationDetector interface {
 	// DetectCausalRelations analyzes a new fingerprint against recent fingerprints

@@ -148,6 +148,23 @@ func TestGetStatus_Execute(t *testing.T) {
 	}
 }
 
+func TestGetStatusIncludesEmbeddingCompatibilityWhenProvided(t *testing.T) {
+	stats := &mockStatsRepository{getStatsFunc: func(context.Context) (*valueobjects.Stats, error) {
+		return valueobjects.NewStats(), nil
+	}}
+	models := &mockModelRepository{getAllModelsFunc: func(context.Context) ([]string, error) { return nil, nil }}
+	want := &EmbeddingCompatibilitySummary{State: "migration_required", Compatible: false, ModelHash: "target", Dimension: 384}
+	status, err := NewGetStatus(stats, models, time.Now(), "test").
+		WithEmbeddingCompatibilityProvider(func() *EmbeddingCompatibilitySummary { return want }).
+		Execute(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.EmbeddingCompatibility != want {
+		t.Fatalf("embedding compatibility = %+v, want %+v", status.EmbeddingCompatibility, want)
+	}
+}
+
 // TestGetStatus_EmptyDatabase test with empty database
 func TestGetStatus_EmptyDatabase(t *testing.T) {
 	ctx := context.Background()

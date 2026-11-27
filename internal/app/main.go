@@ -39,48 +39,49 @@ import (
 
 // Application holds all dependencies
 type Application struct {
-	config                *config.Config
-	ownerLock             *ownerlock.OwnerLock
-	mcpAuthToken          string
-	restAuthToken         string
-	metricsAuthToken      string
-	repository            ports.Repository
-	sessionInjectionStore ports.SessionInjectionStore
-	embedder              ports.Embedder
-	embedderLoadErr       error
-	extractor             ports.Extractor //nolint:staticcheck // consolidation still requires the composite legacy interface
-	vectorStore           ports.VectorStore
-	overlapCache          ports.OverlapCache
-	hnswIndex             *vector.HNSWStore
-	storeMemory           *interactors.StoreMemory
-	recallMemory          *interactors.RecallMemory
-	loadMemory            *interactors.LoadMemory
-	getTimeline           *interactors.GetTimeline
-	getStatus             *interactors.GetStatus
-	getCausalChain        *interactors.GetCausalChain
-	archiveMemories       *interactors.ArchiveMemories
-	clearMemory           *interactors.ClearMemory
-	deleteMemory          *interactors.DeleteMemory
-	searchSemantic        *interactors.SearchSemantic
-	updateMemory          *interactors.UpdateMemory
-	consolidateMemories   *interactors.ConsolidateMemories
-	compressMemories      *interactors.CompressMemories
-	renderer              *interactors.DefaultFingerprintRenderer
-	controller            *mcpserver.Controller
-	webhookManager        ports.WebhookManager
-	metricsCollector      ports.MetricsCollector
-	agentMemoryApp        *agentmemory.Runtime
-	agentMemoryCtrl       *agentmemory.Controller
-	restServer            *http.Server
-	metricsServer         *http.Server
-	startTime             time.Time
-	closeOnce             sync.Once
-	backgroundOnce        sync.Once
-	operationMu           sync.RWMutex
-	closeDone             chan struct{}
-	closeErr              error
-	buildCancel           context.CancelFunc // cancels HNSW build goroutine
-	buildWG               sync.WaitGroup
+	config                 *config.Config
+	ownerLock              *ownerlock.OwnerLock
+	mcpAuthToken           string
+	restAuthToken          string
+	metricsAuthToken       string
+	repository             ports.Repository
+	sessionInjectionStore  ports.SessionInjectionStore
+	embedder               ports.Embedder
+	embedderLoadErr        error
+	embeddingCompatibility *embeddingCompatibilityState
+	extractor              ports.Extractor //nolint:staticcheck // consolidation still requires the composite legacy interface
+	vectorStore            ports.VectorStore
+	overlapCache           ports.OverlapCache
+	hnswIndex              *vector.HNSWStore
+	storeMemory            *interactors.StoreMemory
+	recallMemory           *interactors.RecallMemory
+	loadMemory             *interactors.LoadMemory
+	getTimeline            *interactors.GetTimeline
+	getStatus              *interactors.GetStatus
+	getCausalChain         *interactors.GetCausalChain
+	archiveMemories        *interactors.ArchiveMemories
+	clearMemory            *interactors.ClearMemory
+	deleteMemory           *interactors.DeleteMemory
+	searchSemantic         *interactors.SearchSemantic
+	updateMemory           *interactors.UpdateMemory
+	consolidateMemories    *interactors.ConsolidateMemories
+	compressMemories       *interactors.CompressMemories
+	renderer               *interactors.DefaultFingerprintRenderer
+	controller             *mcpserver.Controller
+	webhookManager         ports.WebhookManager
+	metricsCollector       ports.MetricsCollector
+	agentMemoryApp         *agentmemory.Runtime
+	agentMemoryCtrl        *agentmemory.Controller
+	restServer             *http.Server
+	metricsServer          *http.Server
+	startTime              time.Time
+	closeOnce              sync.Once
+	backgroundOnce         sync.Once
+	operationMu            sync.RWMutex
+	closeDone              chan struct{}
+	closeErr               error
+	buildCancel            context.CancelFunc // cancels HNSW build goroutine
+	buildWG                sync.WaitGroup
 }
 
 // NewApplication creates and wires all dependencies.
@@ -90,7 +91,11 @@ func NewApplication(cfg *config.Config) (app *Application, err error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("configuration must not be nil")
 	}
-	application := &Application{config: cfg, startTime: time.Now()}
+	application := &Application{
+		config:                 cfg,
+		startTime:              time.Now(),
+		embeddingCompatibility: &embeddingCompatibilityState{},
+	}
 	if err := application.initHTTPAuth(); err != nil {
 		return nil, err
 	}
@@ -139,7 +144,7 @@ func (a *Application) initHTTPAuth() error {
 		return err
 	}
 	a.mcpAuthToken, a.restAuthToken, a.metricsAuthToken = a.config.MCP.AuthToken, a.config.API.AuthToken, a.config.Metrics.AuthToken
-	needToken := ((a.config.MCP.Transport == "http" || a.config.MCP.Transport == "sse") && a.config.MCP.AuthToken == "") || (a.config.API.Enabled && a.config.API.AuthToken == "" && len(a.config.API.WingTokens) == 0) || (a.config.Metrics.Enabled && a.config.Metrics.AuthToken == "")
+	needToken := ((a.config.MCP.Transport == "http" || a.config.MCP.Transport == "sse") && a.config.MCP.AuthToken == "") || (a.config.API.Enabled && a.config.API.AuthToken == "" && len(a.config.API.WingTokens) == 0) || (a.config.Metrics.Enabled && a.config.Metrics.PrometheusAddr != "" && a.config.Metrics.AuthToken == "")
 	if needToken {
 		token, tokenErr := config.EnsureLocalAuthToken(a.config.Storage.Path)
 		if tokenErr != nil {
@@ -342,6 +347,7 @@ func (a *Application) initEmbedder(modelsDir string) {
 // as fallback). Otherwise the NativeExtractor is used directly.
 func (a *Application) initExtractor() error {
 	cfg := a.config
+	guardedEmbedder := compatibilityGuardedEmbedder{inner: a.embedder, state: a.embeddingCompatibility}
 	nativeOpts := extraction.NativeExtractorOptions{
 		ModelName:       cfg.Embeddings.CurrentModel,
 		MinEntityLength: cfg.Extraction.MinEntityLength,
@@ -357,20 +363,20 @@ func (a *Application) initExtractor() error {
 			FallbackOnError: cfg.Extraction.LLM.FallbackOnError,
 			NativeOptions:   nativeOpts,
 		}
-		ext, err := extraction.NewOllamaExtractor(a.embedder, ollamaOpts)
+		ext, err := extraction.NewOllamaExtractor(guardedEmbedder, ollamaOpts)
 		if err != nil {
 			return fmt.Errorf("failed to initialize ollama extractor: %w", err)
 		}
-		a.extractor = ext
+		a.extractor = compatibilityGuardedExtractor{inner: ext, queryEmbedder: a.embedder, state: a.embeddingCompatibility}
 		slog.Info("extractor initialized", "backend", "ollama", "model", cfg.Extraction.LLM.Model, "endpoint", cfg.Extraction.LLM.Endpoint)
 		return nil
 	}
 
-	ext, err := extraction.NewNativeExtractor(a.embedder, nativeOpts)
+	ext, err := extraction.NewNativeExtractor(guardedEmbedder, nativeOpts)
 	if err != nil {
 		return fmt.Errorf("failed to initialize extractor: %w", err)
 	}
-	a.extractor = ext
+	a.extractor = compatibilityGuardedExtractor{inner: ext, queryEmbedder: a.embedder, state: a.embeddingCompatibility}
 	slog.Info("extractor initialized", "backend", "native")
 	return nil
 }
@@ -404,6 +410,10 @@ func (a *Application) initVectorStore() {
 			"registered_models", registeredModels,
 			"action", "run mira_reindex or clear memory to rebuild embeddings")
 	}
+	compatibility := a.refreshEmbeddingCompatibility(ctx)
+	if !compatibility.Compatible {
+		slog.Warn("semantic operations are blocked until persisted embeddings are compatible", "state", compatibility.State, "reason", compatibility.Message)
+	}
 
 	// Overlap cache (shared between HNSW and RecallMemory)
 	a.overlapCache = vector.NewSQLOverlapCache(repo.DB(), cfg.Storage.Type, cfg.OverlapCache.TTLDays)
@@ -434,16 +444,20 @@ func (a *Application) initVectorStore() {
 		hnswIndex.SetEncryptionKey(h[:])
 	}
 
-	if err := hnswIndex.Load(); err != nil {
-		slog.Warn("failed to load hnsw index, will build from scratch", "error", err)
-		if strings.Contains(err.Error(), "mismatch") {
-			slog.Info("stale HNSW index retained until a complete replacement is ready")
+	if compatibility.Compatible {
+		if err := hnswIndex.Load(); err != nil {
+			slog.Warn("failed to load hnsw index, will build from scratch", "error", err)
+			if strings.Contains(err.Error(), "mismatch") {
+				slog.Info("stale HNSW index retained until a complete replacement is ready")
+			}
+		} else if hnswIndex.IsReady() {
+			slog.Info("hnsw index loaded from disk", "vectors", hnswIndex.Stats())
 		}
-	} else if hnswIndex.IsReady() {
-		slog.Info("hnsw index loaded from disk", "vectors", hnswIndex.Stats())
+	} else {
+		slog.Info("skipping HNSW load while embedding compatibility is unresolved")
 	}
 
-	if !hnswIndex.IsReady() && !hasIncompatibleEmbeddings(ctx, repo, cfg.Embeddings.ModelHash, cfg.Embeddings.Dimension) {
+	if !hnswIndex.IsReady() && compatibility.Compatible {
 		slog.Info("building hnsw index from authoritative repository", "storage", cfg.Storage.Type)
 		a.buildWG.Add(1)
 		go func() {
@@ -461,18 +475,41 @@ func (a *Application) initVectorStore() {
 	a.vectorStore = vector.NewFallbackVectorStore(hnswIndex, vector.NewBruteForceVectorStore(repo))
 }
 
-func hasIncompatibleEmbeddings(ctx context.Context, repository ports.Repository, modelHash string, dimension int) bool {
-	embeddings, err := repository.GetAllEmbeddings(ctx)
+func (a *Application) refreshEmbeddingCompatibility(ctx context.Context) EmbeddingCompatibility {
+	status := EmbeddingCompatibility{
+		State:     embeddingStateUnknown,
+		ModelHash: a.config.Embeddings.ModelHash,
+		Dimension: a.config.Embeddings.Dimension,
+	}
+	var activeMemoryCount int
+	err := a.repository.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM verbatim WHERE COALESCE(lifecycle_state, 'active') = 'active'`).Scan(&activeMemoryCount)
 	if err != nil {
-		slog.Warn("cannot check embedding compatibility before HNSW build", "error", err)
-		return false
+		status.Message = fmt.Sprintf("cannot count active memories: %v", err)
+	} else if embeddings, listErr := a.repository.GetAllEmbeddings(ctx); listErr != nil {
+		status.MemoryCount = activeMemoryCount
+		status.Message = fmt.Sprintf("cannot inspect stored embeddings: %v", listErr)
+	} else {
+		status = inspectEmbeddingCompatibility(embeddings, activeMemoryCount, a.config.Embeddings.ModelHash, a.config.Embeddings.Dimension)
 	}
-	for _, embedding := range embeddings {
-		if embedding == nil || embedding.ModelHash != modelHash || len(embedding.Vector) != dimension {
-			return true
-		}
+	if a.embedderLoadErr != nil {
+		status.State = embeddingStateModelUnavailable
+		status.Compatible = false
+		status.Message = fmt.Sprintf("configured embedding model failed to load: %v", a.embedderLoadErr)
 	}
-	return false
+	a.embeddingCompatibility.set(status)
+	return status
+}
+
+// EmbeddingCompatibility reports whether semantic operations can safely use the
+// persisted vectors with the currently configured embedder.
+func (a *Application) EmbeddingCompatibility() EmbeddingCompatibility {
+	return a.embeddingCompatibility.get()
+}
+
+// GetStatus returns repository status with the runtime's embedding safety
+// assessment attached for CLI and daemon diagnostics.
+func (a *Application) GetStatus(ctx context.Context) (*interactors.GetStatusOutput, error) {
+	return a.getStatus.Execute(ctx)
 }
 
 // initWebhooks starts the webhook manager and registers configured endpoints.
@@ -561,6 +598,7 @@ func (a *Application) initUseCases() {
 			TagRepo:                       repo,
 			DecayRates:                    cfg.DecayRates,
 			BeliefCalibration:             beliefCalibration,
+			BenchmarkAblation:             cfg.BenchmarkAblation,
 		},
 		a.metricsCollector,
 		recallLogger,
@@ -568,16 +606,29 @@ func (a *Application) initUseCases() {
 
 	a.loadMemory = interactors.NewLoadMemory(repo, repo)
 	a.getTimeline = interactors.NewGetTimeline(repo)
-	a.getStatus = interactors.NewGetStatus(repo, repo, a.startTime, config.CurrentVersion)
+	a.getStatus = interactors.NewGetStatus(repo, repo, a.startTime, config.CurrentVersion).
+		WithEmbeddingCompatibilityProvider(func() *interactors.EmbeddingCompatibilitySummary {
+			compatibility := a.EmbeddingCompatibility()
+			return &interactors.EmbeddingCompatibilitySummary{
+				State:          compatibility.State,
+				Compatible:     compatibility.Compatible,
+				ModelHash:      compatibility.ModelHash,
+				Dimension:      compatibility.Dimension,
+				MemoryCount:    compatibility.MemoryCount,
+				EmbeddingCount: compatibility.EmbeddingCount,
+				Message:        compatibility.Message,
+			}
+		})
 	a.getCausalChain = interactors.NewGetCausalChain(repo)
 	a.archiveMemories = interactors.NewArchiveMemories(repo, a.vectorStore)
 	a.clearMemory = interactors.NewClearMemory(repo, a.vectorStore)
 	a.deleteMemory = interactors.NewDeleteMemory(repo, a.vectorStore)
-	a.searchSemantic = interactors.NewSearchSemantic(a.vectorStore, a.embedder)
+	guardedEmbedder := compatibilityGuardedEmbedder{inner: a.embedder, state: a.embeddingCompatibility}
+	a.searchSemantic = interactors.NewSearchSemantic(a.vectorStore, guardedEmbedder)
 	a.updateMemory = interactors.NewUpdateMemory(repo, a.extractor, a.vectorStore).
 		WithCausalDetector(a.extractor).
 		WithMaxContentLength(cfg.MCP.MaxContentLength)
-	a.consolidateMemories = interactors.NewConsolidateMemories(repo, a.vectorStore, a.embedder, a.extractor)
+	a.consolidateMemories = interactors.NewConsolidateMemories(repo, a.vectorStore, guardedEmbedder, a.extractor)
 	a.compressMemories = interactors.NewCompressMemories(repo, repo)
 
 	a.controller = mcpserver.NewControllerWithLimits(
@@ -800,8 +851,18 @@ func (a *Application) ReembedAll(ctx context.Context) (int, error) {
 
 	if candidate != nil {
 		if err := a.hnswIndex.ReplaceFrom(candidate); err != nil {
+			a.embeddingCompatibility.set(EmbeddingCompatibility{
+				State:     embeddingStateIndexRebuildNeeded,
+				ModelHash: a.config.Embeddings.ModelHash,
+				Dimension: a.config.Embeddings.Dimension,
+				Message:   "embedding rows were promoted but the verified HNSW replacement could not be persisted",
+			})
 			return len(embeddings), fmt.Errorf("embeddings promoted; failed to persist the verified replacement HNSW index: %w", err)
 		}
+	}
+	compatibility := a.refreshEmbeddingCompatibility(ctx)
+	if !compatibility.Compatible {
+		return len(embeddings), fmt.Errorf("embedding rows were promoted but compatibility verification failed: %s", compatibility.Message)
 	}
 	return len(embeddings), nil
 }
@@ -1012,15 +1073,6 @@ func NewApplicationFromConfig(configPath string) (*Application, error) {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
 	return NewApplication(cfg)
-}
-
-// RunWithConfig loads config and runs the application
-func RunWithConfig(configPath string) error {
-	app, err := NewApplicationFromConfig(configPath)
-	if err != nil {
-		return err
-	}
-	return app.Run()
 }
 
 // ── Library accessors (for external modules e.g. Miracloud SaaS) ─────────────

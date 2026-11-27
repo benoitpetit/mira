@@ -13,6 +13,8 @@ import (
 type mockPrimaryStore struct {
 	searchErr        error
 	searchLexicalErr error
+	mutationErr      error
+	rebuildErr       error
 }
 
 func (m *mockPrimaryStore) Search(ctx context.Context, vector []float32, limit int, wing, room *string) ([]*entities.Candidate, error) {
@@ -24,16 +26,21 @@ func (m *mockPrimaryStore) SearchLexical(ctx context.Context, query string, limi
 }
 
 func (m *mockPrimaryStore) AddCandidate(ctx context.Context, candidate *entities.Candidate) error {
-	return nil
+	return m.mutationErr
 }
-func (m *mockPrimaryStore) Delete(ctx context.Context, id uuid.UUID) error { return nil }
-func (m *mockPrimaryStore) ClearAll(ctx context.Context) error             { return nil }
+func (m *mockPrimaryStore) Delete(ctx context.Context, id uuid.UUID) error { return m.mutationErr }
+func (m *mockPrimaryStore) ClearAll(ctx context.Context) error             { return m.mutationErr }
 func (m *mockPrimaryStore) ClearByRoom(ctx context.Context, wing string, room *string) error {
-	return nil
+	return m.mutationErr
 }
+func (m *mockPrimaryStore) Rebuild(context.Context) error { return m.rebuildErr }
 
 type mockFallbackStore struct {
 	candidates []*entities.Candidate
+	adds       int
+	deletes    int
+	clears     int
+	roomClears int
 }
 
 func (m *mockFallbackStore) Search(ctx context.Context, vector []float32, limit int, wing, room *string) ([]*entities.Candidate, error) {
@@ -45,11 +52,19 @@ func (m *mockFallbackStore) SearchLexical(ctx context.Context, query string, lim
 }
 
 func (m *mockFallbackStore) AddCandidate(ctx context.Context, candidate *entities.Candidate) error {
+	m.adds++
 	return nil
 }
-func (m *mockFallbackStore) Delete(ctx context.Context, id uuid.UUID) error { return nil }
-func (m *mockFallbackStore) ClearAll(ctx context.Context) error             { return nil }
+func (m *mockFallbackStore) Delete(ctx context.Context, id uuid.UUID) error {
+	m.deletes++
+	return nil
+}
+func (m *mockFallbackStore) ClearAll(ctx context.Context) error {
+	m.clears++
+	return nil
+}
 func (m *mockFallbackStore) ClearByRoom(ctx context.Context, wing string, room *string) error {
+	m.roomClears++
 	return nil
 }
 
@@ -139,6 +154,43 @@ func TestFallbackVectorStore_DelegatingMethods(t *testing.T) {
 	room := "r"
 	if err := store.ClearByRoom(ctx, "w", &room); err != nil {
 		t.Errorf("ClearByRoom: %v", err)
+	}
+}
+
+func TestFallbackVectorStore_MutationsUseFallbackWhenPrimaryUnavailable(t *testing.T) {
+	primary := &mockPrimaryStore{mutationErr: errors.New("HNSW vector store is not supported on Windows")}
+	fallback := &mockFallbackStore{}
+	store := NewFallbackVectorStore(primary, fallback)
+	ctx := context.Background()
+	v := entities.NewVerbatim("test", "w", nil)
+	fp := &entities.Fingerprint{ID: v.ID, VerbatimID: v.ID, Type: valueobjects.TypeFact}
+	candidate := entities.NewCandidate(fp, v, []float32{1, 0})
+	room := "r"
+
+	if err := store.AddCandidate(ctx, candidate); err != nil {
+		t.Fatalf("AddCandidate: %v", err)
+	}
+	if err := store.Delete(ctx, v.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if err := store.ClearAll(ctx); err != nil {
+		t.Fatalf("ClearAll: %v", err)
+	}
+	if err := store.ClearByRoom(ctx, "w", &room); err != nil {
+		t.Fatalf("ClearByRoom: %v", err)
+	}
+	if fallback.adds != 1 || fallback.deletes != 1 || fallback.clears != 1 || fallback.roomClears != 1 {
+		t.Fatalf("fallback mutation counts = %+v", fallback)
+	}
+}
+
+func TestFallbackVectorStore_RebuildIgnoresUnavailableDerivedIndex(t *testing.T) {
+	store := NewFallbackVectorStore(
+		&mockPrimaryStore{rebuildErr: errors.New("HNSW vector store is not supported on Windows")},
+		&mockFallbackStore{},
+	)
+	if err := store.Rebuild(context.Background()); err != nil {
+		t.Fatalf("Rebuild with repository-backed fallback: %v", err)
 	}
 }
 

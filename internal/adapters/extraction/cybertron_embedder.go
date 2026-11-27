@@ -12,30 +12,63 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/nlpodyssey/cybertron/pkg/models/bert"
 	"github.com/nlpodyssey/cybertron/pkg/tasks"
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
+	"github.com/nlpodyssey/cybertron/pkg/tokenizers"
+	"github.com/nlpodyssey/cybertron/pkg/tokenizers/sentencepiece"
+	"github.com/nlpodyssey/cybertron/pkg/tokenizers/wordpiecetokenizer"
+	"github.com/nlpodyssey/cybertron/pkg/vocabulary"
 	"github.com/rs/zerolog"
 )
+
+type lowerCaseTokenizer struct {
+	inner tokenizers.Tokenizer
+}
+
+func (t lowerCaseTokenizer) Tokenize(text string) []tokenizers.StringOffsetsPair {
+	return t.inner.Tokenize(strings.ToLower(text))
+}
+
+type sentencePieceOffsetTokenizer struct {
+	tokenizer *sentencepiece.Tokenizer
+}
+
+func (t sentencePieceOffsetTokenizer) Tokenize(text string) []tokenizers.StringOffsetsPair {
+	tokens := t.tokenizer.Tokenize(text)
+	result := make([]tokenizers.StringOffsetsPair, len(tokens))
+	for i, token := range tokens {
+		result[i].String = token
+	}
+	return result
+}
+
+type embeddingChunk struct {
+	text   string
+	weight int
+}
 
 // CybertronEmbedder uses Cybertron for real embeddings with a model pool
 // to allow concurrent encoding without global serialization.
 type CybertronEmbedder struct {
-	modelPool       chan textencoding.Interface
-	allModels       []textencoding.Interface
-	modelsDir       string
-	modelName       string
-	dimension       int
-	closeOnce       sync.Once
-	closeDone       chan struct{}
-	closeErr        error
-	closed          bool
-	lifecycleCtx    context.Context
-	lifecycleCancel context.CancelFunc
-	encodeWG        sync.WaitGroup
-	mu              sync.Mutex
+	modelPool         chan textencoding.Interface
+	allModels         []textencoding.Interface
+	modelsDir         string
+	modelName         string
+	dimension         int
+	tokenizer         tokenizers.Tokenizer
+	maxSequenceTokens int
+	closeOnce         sync.Once
+	closeDone         chan struct{}
+	closeErr          error
+	closed            bool
+	lifecycleCtx      context.Context
+	lifecycleCancel   context.CancelFunc
+	encodeWG          sync.WaitGroup
+	mu                sync.Mutex
 }
 
 // CybertronEmbedderOptions configures the embedder
@@ -63,6 +96,10 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 	// Check if model already exists locally
 	modelPath := filepath.Join(opts.ModelsDir, opts.ModelName)
 	modelExists := validModelConfig(filepath.Join(modelPath, "config.json"))
+	e5Model := strings.Contains(strings.ToLower(opts.ModelName), "multilingual-e5-")
+	if e5Model && !modelExists {
+		return nil, fmt.Errorf("multilingual E5 must be installed from a pinned local model directory before loading")
+	}
 	if !modelExists {
 		// Cybertron may leave partial files behind when a download is interrupted.
 		// Remove that unusable cache so the next load performs a clean download.
@@ -92,12 +129,16 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		}()
 	}
 
-	// Load the first model instance (triggers download if needed)
+	loadModel := func() (textencoding.Interface, error) {
+		if e5Model {
+			return loadE5TextEncoding(modelPath)
+		}
+		return tasks.Load[textencoding.Interface](&tasks.Config{ModelsDir: opts.ModelsDir, ModelName: opts.ModelName})
+	}
+
+	// Load the first model instance (triggers download if needed for standard models)
 	models := make([]textencoding.Interface, 0, opts.PoolSize)
-	m, err := tasks.Load[textencoding.Interface](&tasks.Config{
-		ModelsDir: opts.ModelsDir,
-		ModelName: opts.ModelName,
-	})
+	m, err := loadModel()
 	if progressStop != nil {
 		close(progressStop)
 	}
@@ -112,10 +153,7 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 
 	// Load additional model instances for the pool
 	for i := 1; i < opts.PoolSize; i++ {
-		mi, err := tasks.Load[textencoding.Interface](&tasks.Config{
-			ModelsDir: opts.ModelsDir,
-			ModelName: opts.ModelName,
-		})
+		mi, err := loadModel()
 		if err != nil {
 			// Finalize already loaded models on error
 			for _, loaded := range models {
@@ -124,6 +162,13 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 			return nil, fmt.Errorf("failed to load cybertron model instance %d: %w", i+1, err)
 		}
 		models = append(models, mi)
+	}
+	tokenizer, maxSequenceTokens, err := loadTokenizer(modelPath, e5Model)
+	if err != nil {
+		for _, loaded := range models {
+			tasks.Finalize(loaded)
+		}
+		return nil, fmt.Errorf("load tokenizer for model %s: %w", opts.ModelName, err)
 	}
 
 	if !modelExists {
@@ -139,14 +184,47 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 
 	return &CybertronEmbedder{
-		modelPool:       pool,
-		allModels:       models,
-		modelsDir:       opts.ModelsDir,
-		modelName:       opts.ModelName,
-		dimension:       opts.Dimension,
-		lifecycleCtx:    lifecycleCtx,
-		lifecycleCancel: lifecycleCancel,
+		modelPool:         pool,
+		allModels:         models,
+		modelsDir:         opts.ModelsDir,
+		modelName:         opts.ModelName,
+		dimension:         opts.Dimension,
+		tokenizer:         tokenizer,
+		maxSequenceTokens: maxSequenceTokens,
+		lifecycleCtx:      lifecycleCtx,
+		lifecycleCancel:   lifecycleCancel,
 	}, nil
+}
+
+func loadTokenizer(modelPath string, e5Model bool) (tokenizers.Tokenizer, int, error) {
+	config, err := bert.ConfigFromFile[bert.Config](filepath.Join(modelPath, "config.json"))
+	if err != nil {
+		return nil, 0, err
+	}
+	if config.MaxPositionEmbeddings <= 2 {
+		return nil, 0, fmt.Errorf("invalid max_position_embeddings %d", config.MaxPositionEmbeddings)
+	}
+	if e5Model {
+		tokenizer, err := sentencepiece.NewFromModelFolder(modelPath, false)
+		if err != nil {
+			return nil, 0, err
+		}
+		return sentencePieceOffsetTokenizer{tokenizer: tokenizer}, config.MaxPositionEmbeddings, nil
+	}
+
+	tokenizerConfig, err := bert.ConfigFromFile[bert.TokenizerConfig](filepath.Join(modelPath, "tokenizer_config.json"))
+	if err != nil {
+		return nil, 0, err
+	}
+	vocab, err := vocabulary.NewFromFile(filepath.Join(modelPath, "vocab.txt"))
+	if err != nil {
+		return nil, 0, err
+	}
+	tokenizer := wordpiecetokenizer.New(vocab)
+	if tokenizerConfig.DoLowerCase {
+		return lowerCaseTokenizer{inner: tokenizer}, config.MaxPositionEmbeddings, nil
+	}
+	return tokenizer, config.MaxPositionEmbeddings, nil
 }
 
 func validModelConfig(path string) bool {
@@ -165,13 +243,13 @@ func validModelConfig(path string) bool {
 
 // Encode implements Embedder
 func (c *CybertronEmbedder) Encode(ctx context.Context, text string) ([]float32, error) {
-	return c.encode(ctx, c.roleInput("passage", text))
+	return c.encode(ctx, "passage", text)
 }
 
 // EncodeQuery uses the query role required by retrieval models such as E5.
 // Other configured models keep the existing input contract.
 func (c *CybertronEmbedder) EncodeQuery(ctx context.Context, text string) ([]float32, error) {
-	return c.encode(ctx, c.roleInput("query", text))
+	return c.encode(ctx, "query", text)
 }
 
 func (c *CybertronEmbedder) roleInput(role, text string) string {
@@ -181,7 +259,7 @@ func (c *CybertronEmbedder) roleInput(role, text string) string {
 	return role + ": " + text
 }
 
-func (c *CybertronEmbedder) encode(ctx context.Context, text string) ([]float32, error) {
+func (c *CybertronEmbedder) encode(ctx context.Context, role, text string) ([]float32, error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -190,6 +268,11 @@ func (c *CybertronEmbedder) encode(ctx context.Context, text string) ([]float32,
 	if text == "" {
 		c.mu.Unlock()
 		return make([]float32, c.dimension), nil
+	}
+	chunks, err := c.splitForEncoding(role, text)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, err
 	}
 	if c.lifecycleCtx == nil {
 		c.lifecycleCtx, c.lifecycleCancel = context.WithCancel(context.Background())
@@ -202,38 +285,195 @@ func (c *CybertronEmbedder) encode(ctx context.Context, text string) ([]float32,
 	defer encodeCancel()
 	defer stopLifecycleCancel()
 
-	var model textencoding.Interface
-	select {
-	case model = <-c.modelPool:
-	case <-encodeCtx.Done():
-		return nil, encodeCtx.Err()
-	}
-
-	result, err := model.Encode(encodeCtx, text, int(bert.MeanPooling))
-
-	// The pool has capacity for every model, so a checked-out model always has
-	// a slot available when returned. Keep it available for the finalizer.
-	c.modelPool <- model
-	if err == nil && encodeCtx.Err() != nil {
-		err = encodeCtx.Err()
-	}
-
+	chunkVectors, err := c.encodeChunks(encodeCtx, chunks)
 	if err != nil {
-		return nil, fmt.Errorf("encoding failed: %w", err)
+		return nil, err
+	}
+	vector := make([]float64, c.dimension)
+	totalWeight := 0
+	for index, chunk := range chunks {
+		values := chunkVectors[index]
+		for i, value := range values {
+			vector[i] += value * float64(chunk.weight)
+		}
+		totalWeight += chunk.weight
 	}
 
-	// Convert to float32
-	vec64 := result.Vector.Data().F64()
-	vec32 := make([]float32, len(vec64))
-	for i, v := range vec64 {
-		vec32[i] = float32(v)
+	if totalWeight == 0 {
+		return make([]float32, c.dimension), nil
 	}
-
-	if len(vec32) != c.dimension {
-		return nil, fmt.Errorf("embedding dimension mismatch for model %s: got %d, expected %d", c.modelName, len(vec32), c.dimension)
+	vec32 := make([]float32, c.dimension)
+	for i, value := range vector {
+		vec32[i] = float32(value / float64(totalWeight))
 	}
-
 	return vec32, nil
+}
+
+func (c *CybertronEmbedder) encodeChunks(ctx context.Context, chunks []embeddingChunk) ([][]float64, error) {
+	workerCount := min(len(chunks), cap(c.modelPool))
+	if workerCount == 0 {
+		workerCount = 1
+	}
+	results := make([][]float64, len(chunks))
+	errorsByChunk := make([]error, len(chunks))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	workers.Add(workerCount)
+	for range workerCount {
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				var model textencoding.Interface
+				select {
+				case model = <-c.modelPool:
+				case <-ctx.Done():
+					errorsByChunk[index] = ctx.Err()
+					continue
+				}
+
+				result, err := model.Encode(ctx, chunks[index].text, int(bert.MeanPooling))
+				// The pool has a slot for every loaded model. Return the instance
+				// before checking the result so Close can drain it after this call.
+				c.modelPool <- model
+				if err == nil && ctx.Err() != nil {
+					err = ctx.Err()
+				}
+				if err != nil {
+					errorsByChunk[index] = fmt.Errorf("encoding failed: %w", err)
+					continue
+				}
+				values := append([]float64(nil), result.Vector.Data().F64()...)
+				if len(values) != c.dimension {
+					errorsByChunk[index] = fmt.Errorf("embedding dimension mismatch for model %s: got %d, expected %d", c.modelName, len(values), c.dimension)
+					continue
+				}
+				results[index] = values
+			}
+		}()
+	}
+	for index := range chunks {
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+	for _, err := range errorsByChunk {
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func (c *CybertronEmbedder) splitForEncoding(role, text string) ([]embeddingChunk, error) {
+	prefix := ""
+	if strings.Contains(strings.ToLower(c.modelName), "multilingual-e5-") && strings.TrimSpace(text) != "" {
+		prefix = role + ": "
+	}
+	input := prefix + text
+	if c.tokenizer == nil {
+		return []embeddingChunk{{text: c.roleInput(role, text), weight: 1}}, nil
+	}
+	if c.maxSequenceTokens <= 2 {
+		return nil, fmt.Errorf("model %s has invalid maximum sequence length %d", c.modelName, c.maxSequenceTokens)
+	}
+	if len(c.tokenizer.Tokenize(input)) <= c.maxSequenceTokens-2 {
+		return []embeddingChunk{{text: c.roleInput(role, text), weight: max(1, len(c.tokenizer.Tokenize(input)))}}, nil
+	}
+	contentLimit := c.maxSequenceTokens - 2
+	if len(c.tokenizer.Tokenize(prefix)) >= contentLimit {
+		return nil, fmt.Errorf("model %s sequence limit %d leaves no room for content", c.modelName, c.maxSequenceTokens)
+	}
+
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return []embeddingChunk{{text: c.roleInput(role, text), weight: 1}}, nil
+	}
+	prefixTokens := len(c.tokenizer.Tokenize(prefix))
+	countContent := func(content string) int {
+		count := len(c.tokenizer.Tokenize(prefix+content)) - prefixTokens
+		if count < 0 {
+			return 0
+		}
+		return count
+	}
+	overlapTarget := min(32, max(1, contentLimit/8))
+	chunks := make([]embeddingChunk, 0, len(c.tokenizer.Tokenize(input))/contentLimit+1)
+	start := 0
+	newContentStart := 0
+	for start < len(runes) {
+		for start < len(runes) && unicode.IsSpace(runes[start]) {
+			start++
+		}
+		if start == len(runes) {
+			break
+		}
+
+		low, high := start+1, len(runes)
+		for low < high {
+			mid := low + (high-low+1)/2
+			if len(c.tokenizer.Tokenize(prefix+string(runes[start:mid]))) <= contentLimit {
+				low = mid
+			} else {
+				high = mid - 1
+			}
+		}
+		end := low
+		if len(c.tokenizer.Tokenize(prefix+string(runes[start:end]))) > contentLimit {
+			return nil, fmt.Errorf("model %s cannot encode a single rune within sequence limit %d", c.modelName, c.maxSequenceTokens)
+		}
+		if end < len(runes) {
+			boundary := end
+			for boundary > start && !unicode.IsSpace(runes[boundary-1]) && !unicode.IsSpace(runes[boundary]) {
+				boundary--
+			}
+			if boundary > start {
+				if unicode.IsSpace(runes[boundary]) {
+					end = boundary + 1
+				} else {
+					end = boundary
+				}
+			}
+		}
+		content := strings.TrimSpace(string(runes[start:end]))
+		contentTokens := countContent(content)
+		if contentTokens == 0 {
+			return nil, fmt.Errorf("model %s tokenizer produced no content tokens for a non-empty chunk", c.modelName)
+		}
+
+		weight := countContent(string(runes[newContentStart:end]))
+		if weight < 1 {
+			weight = 1
+		}
+		chunks = append(chunks, embeddingChunk{text: prefix + content, weight: weight})
+		if end == len(runes) {
+			break
+		}
+
+		// Backtrack from the next boundary to retain a small context overlap.
+		nextStart := end
+		for nextStart > start {
+			candidate := nextStart - 1
+			if countContent(string(runes[candidate:end])) > overlapTarget {
+				break
+			}
+			nextStart = candidate
+		}
+		for nextStart > start && !unicode.IsSpace(runes[nextStart]) && !unicode.IsSpace(runes[nextStart-1]) {
+			nextStart--
+		}
+		if nextStart <= start {
+			nextStart = end
+		}
+		newContentStart = end
+		start = nextStart
+	}
+	if len(chunks) == 0 {
+		return []embeddingChunk{{text: c.roleInput(role, text), weight: 1}}, nil
+	}
+	return chunks, nil
 }
 
 // Close releases all model instances

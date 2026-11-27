@@ -72,3 +72,20 @@ func TestModelDimensionMismatchDoesNotProducePromotableBatch(t *testing.T) {
 		t.Fatalf("prepared=%v err=%v, want rejected dimension mismatch", prepared, err)
 	}
 }
+
+func TestActiveMigrationEmbeddingsRepairsMissingActiveRowsWithoutIndexingArchived(t *testing.T) {
+	activeID, archivedID := uuid.New(), uuid.New()
+	active := entities.NewEmbedding(activeID, "target", []float32{1, 0})
+	archived := entities.NewEmbedding(archivedID, "target", []float32{0, 1})
+
+	got, err := activeMigrationEmbeddings([]uuid.UUID{activeID}, []*entities.Embedding{active, archived})
+	if err != nil {
+		t.Fatalf("activeMigrationEmbeddings: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != activeID {
+		t.Fatalf("active replacement set = %+v, want only active memory %s", got, activeID)
+	}
+	if _, err := activeMigrationEmbeddings([]uuid.UUID{activeID}, nil); err == nil {
+		t.Fatal("missing active replacement was accepted")
+	}
+}

@@ -43,24 +43,44 @@ func (f *fallbackVectorStore) SearchLexical(ctx context.Context, query string, l
 	return res, err
 }
 
-// AddCandidate delegates to the primary store.
+// AddCandidate updates the primary store and uses the repository-backed
+// fallback when the primary index is unavailable.
 func (f *fallbackVectorStore) AddCandidate(ctx context.Context, candidate *entities.Candidate) error {
-	return f.primary.AddCandidate(ctx, candidate)
+	err := f.primary.AddCandidate(ctx, candidate)
+	if err != nil && f.fallback != nil && isNotReady(err) {
+		return f.fallback.AddCandidate(ctx, candidate)
+	}
+	return err
 }
 
-// Delete delegates to the primary store.
+// Delete updates the primary store and uses the repository-backed fallback
+// when the primary index is unavailable.
 func (f *fallbackVectorStore) Delete(ctx context.Context, id uuid.UUID) error {
-	return f.primary.Delete(ctx, id)
+	err := f.primary.Delete(ctx, id)
+	if err != nil && f.fallback != nil && isNotReady(err) {
+		return f.fallback.Delete(ctx, id)
+	}
+	return err
 }
 
-// ClearAll delegates to the primary store.
+// ClearAll updates the primary store and uses the repository-backed fallback
+// when the primary index is unavailable.
 func (f *fallbackVectorStore) ClearAll(ctx context.Context) error {
-	return f.primary.ClearAll(ctx)
+	err := f.primary.ClearAll(ctx)
+	if err != nil && f.fallback != nil && isNotReady(err) {
+		return f.fallback.ClearAll(ctx)
+	}
+	return err
 }
 
-// ClearByRoom delegates to the primary store.
+// ClearByRoom updates the primary store and uses the repository-backed
+// fallback when the primary index is unavailable.
 func (f *fallbackVectorStore) ClearByRoom(ctx context.Context, wing string, room *string) error {
-	return f.primary.ClearByRoom(ctx, wing, room)
+	err := f.primary.ClearByRoom(ctx, wing, room)
+	if err != nil && f.fallback != nil && isNotReady(err) {
+		return f.fallback.ClearByRoom(ctx, wing, room)
+	}
+	return err
 }
 
 // Rebuild repairs the primary index from its authoritative embedding source.
@@ -68,9 +88,20 @@ func (f *fallbackVectorStore) ClearByRoom(ctx context.Context, wing string, room
 func (f *fallbackVectorStore) Rebuild(ctx context.Context) error {
 	repairer, ok := f.primary.(ports.VectorStoreRepairer)
 	if !ok {
+		if f.fallback != nil {
+			// The repository-backed fallback reads authoritative embeddings
+			// directly and has no derived index to rebuild.
+			return nil
+		}
 		return fmt.Errorf("primary vector store does not support rebuild")
 	}
-	return repairer.Rebuild(ctx)
+	if err := repairer.Rebuild(ctx); err != nil && f.fallback != nil && isNotReady(err) {
+		// A permanently unavailable primary (for example, HNSW on Windows)
+		// does not make authoritative repository data inconsistent.
+		return nil
+	} else {
+		return err
+	}
 }
 
 // SearchExact performs an exact content match via the fallback store.

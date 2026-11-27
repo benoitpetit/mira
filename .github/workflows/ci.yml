@@ -14,8 +14,29 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
+      MIRA_POSTGRES_URL: postgres://postgres:mira@localhost:5432/mira_test?sslmode=disable
+      MIRA_REQUIRE_POSTGRES: '1'
+      MIRA_REQUIRE_SQLITE: '1'
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: mira_test
+          POSTGRES_PASSWORD: mira
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mira_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -26,7 +47,46 @@ jobs:
         run: go mod download
 
       - name: Run tests
-        run: go test -tags fts5 -v -race ./...
+        run: go test -p 1 -tags fts5 -v -race ./...
+
+      - name: Run installer and hook tests
+        run: node --test tests/*.test.mjs
+
+  test-windows:
+    name: Test (Windows, CGO)
+    runs-on: windows-2022
+    env:
+      ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
+      MIRA_REQUIRE_SQLITE: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Set up MSYS2 toolchain
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl
+
+      - name: Configure MSYS2 OpenSSL
+        shell: pwsh
+        run: |
+          $root = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64'
+          "$root\bin" >> $env:GITHUB_PATH
+          "CC=$root\bin\gcc.exe" >> $env:GITHUB_ENV
+          "CGO_CFLAGS=-I$root\include" >> $env:GITHUB_ENV
+          "CGO_LDFLAGS=-L$root\lib" >> $env:GITHUB_ENV
+          "CGO_ENABLED=1" >> $env:GITHUB_ENV
+
+      - name: Run Windows tests
+        run: go test -tags fts5 ./...
 
   build:
     name: Build

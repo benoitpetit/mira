@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // State identifies the local daemon listener without storing credentials.
@@ -133,35 +132,4 @@ func (c *Client) doStatusRequest(req *http.Request, expected int) error {
 		return fmt.Errorf("MIRA daemon returned HTTP %d", resp.StatusCode)
 	}
 	return nil
-}
-
-// WaitForState polls the status endpoint until the daemon is responsive or the
-// supplied context expires. State-file writes alone are not treated as ready.
-func WaitForState(ctx context.Context, path, token string, timeout time.Duration) (State, error) {
-	if timeout <= 0 {
-		timeout = 3 * time.Second
-	}
-	deadline, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-	var lastErr error
-	for {
-		state, err := ReadState(path)
-		if err == nil {
-			client := NewClient(state.Address, token, 250*time.Millisecond)
-			if err = client.Status(deadline); err == nil {
-				return state, nil
-			}
-		}
-		lastErr = err
-		select {
-		case <-deadline.Done():
-			if lastErr != nil {
-				return State{}, fmt.Errorf("MIRA daemon did not become ready: %w", lastErr)
-			}
-			return State{}, fmt.Errorf("MIRA daemon did not become ready: %w", deadline.Err())
-		case <-ticker.C:
-		}
-	}
 }

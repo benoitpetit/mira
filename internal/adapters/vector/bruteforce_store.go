@@ -80,4 +80,9 @@ func (s *BruteForceVectorStore) Delete(context.Context, uuid.UUID) error        
 func (s *BruteForceVectorStore) ClearAll(context.Context) error                          { return nil }
 func (s *BruteForceVectorStore) ClearByRoom(context.Context, string, *string) error      { return nil }
 
+// Rebuild is a no-op because this store queries the authoritative repository
+// directly and keeps no derived index that could become stale.
+func (s *BruteForceVectorStore) Rebuild(context.Context) error { return nil }
+
 var _ ports.VectorStore = (*BruteForceVectorStore)(nil)
+var _ ports.VectorStoreRepairer = (*BruteForceVectorStore)(nil)

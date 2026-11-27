@@ -163,6 +163,7 @@ type RecallMemory struct {
 	sessionMemoryBoost            float64
 	decayRates                    map[string]float64
 	beliefCalibration             func(uuid.UUID) float64
+	benchmarkAblation             string
 	sessionCacheTTLSeconds        int
 	sessionCacheStore             ports.SessionCacheStore
 
@@ -209,6 +210,7 @@ type RecallMemoryConfig struct {
 	Reranker                      ports.Reranker
 	DecayRates                    map[string]float64
 	BeliefCalibration             func(uuid.UUID) float64
+	BenchmarkAblation             string
 }
 
 // DefaultRecallMemoryConfig returns default configuration
@@ -318,6 +320,7 @@ func NewRecallMemory(
 		reranker:                      reranker,
 		decayRates:                    decayRates,
 		beliefCalibration:             config.BeliefCalibration,
+		benchmarkAblation:             config.BenchmarkAblation,
 		sessionCache:                  make(map[string]sessionCacheEntry),
 	}
 }
@@ -567,9 +570,30 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	}
 
 	if uc.logger != nil {
+		var topScore, topRelevance, topDensity, topConfidence float64
+		hasTop := false
+		for _, candidate := range scored {
+			if candidate == nil {
+				continue
+			}
+			if !hasTop || candidate.Score > topScore {
+				hasTop = true
+				topScore = candidate.Score
+				topRelevance = candidate.Relevance
+				topDensity = candidate.Density
+				topConfidence = candidate.ExtractionConfidence
+			}
+		}
 		uc.logger.Info("Recall completed",
 			"query_tokens", queryTokens,
 			"budget", budget,
+			"dense_candidates", len(denseCandidates),
+			"lexical_candidates", len(lexicalCandidates),
+			"scored_candidates", len(scored),
+			"top_score", topScore,
+			"top_relevance", topRelevance,
+			"top_density", topDensity,
+			"top_extraction_confidence", topConfidence,
 			"candidates", len(pruned),
 			"selected", len(selected),
 			"total_tokens", totalTokens,
@@ -807,13 +831,13 @@ func (uc *RecallMemory) scoreCandidates(candidates []*entities.Candidate, queryV
 			}
 		}
 
-		// δ_sig: density with sigmoid
-		if c.Verbatim.TokenCount > 0 {
+		// δ_sig: density with sigmoid. Missing extraction counts are unknown,
+		// not evidence that a relevant memory should be discarded, so use the
+		// neutral multiplicative value until at least one fact was extracted.
+		c.Density = 1
+		if c.Verbatim.TokenCount > 0 && c.Memory.FactCount > 0 {
 			rawDensity := float64(c.Memory.FactCount) / math.Sqrt(float64(c.Verbatim.TokenCount))
-			c.Density = 2.0/(1.0+math.Exp(-uc.densitySigmoidK*(rawDensity-uc.densitySigmoidMu))) - 1.0
-			if c.Density < 0 {
-				c.Density = 0
-			}
+			c.Density = 1.0 / (1.0 + math.Exp(-uc.densitySigmoidK*(rawDensity-uc.densitySigmoidMu)))
 		}
 
 		// η: recency
@@ -829,7 +853,7 @@ func (uc *RecallMemory) scoreCandidates(candidates []*entities.Candidate, queryV
 		c.Recency = clampRecallScore(c.Recency)
 
 		// Initial score (without overlap/causal/session)
-		c.Score = clampRecallScore(c.Relevance * c.Density * c.Recency * c.ExtractionConfidence * c.ValidationFreshness * c.LifecycleFactor * c.BeliefCalibration)
+		c.Score = recallCandidateBaseScore(c, uc.benchmarkAblation)
 	}
 
 	return candidates
@@ -847,6 +871,53 @@ func causalRelationFactor(relation valueobjects.RelationType, alpha float64) flo
 	default:
 		return 1 + alpha*0.25
 	}
+}
+
+func recallCandidateBaseScore(candidate *entities.Candidate, ablation string) float64 {
+	if candidate == nil {
+		return 0
+	}
+	relevance := ablatedFactor(candidate.Relevance, "relevance", ablation)
+	density := ablatedFactor(candidate.Density, "density", ablation)
+	recency := ablatedFactor(candidate.Recency, "recency", ablation)
+	extractionConfidence := candidate.ExtractionConfidence
+	validationFreshness := candidate.ValidationFreshness
+	if ablation == "quality" {
+		extractionConfidence = 1
+		validationFreshness = 1
+	}
+	beliefCalibration := ablatedFactor(candidate.BeliefCalibration, "belief", ablation)
+	return clampRecallScore(relevance * density * recency * extractionConfidence * validationFreshness * candidate.LifecycleFactor * beliefCalibration)
+}
+
+func recallCandidateScore(candidate *entities.Candidate, ablation string, sessionMemoryBoost float64, isSessionMemory bool, diversityBoost float64) float64 {
+	if candidate == nil {
+		return 0
+	}
+	score := recallCandidateBaseScore(candidate, ablation)
+	overlapFactor := 1 - candidate.MaxOverlap
+	if ablation == "overlap" {
+		overlapFactor = 1
+	}
+	causalFactor := ablatedFactor(candidate.CausalPenalty, "causal", ablation)
+	sessionFactor := ablatedFactor(candidate.SessionBoost, "session", ablation)
+	if ablation == "session" {
+		sessionMemoryBoost = 1
+	}
+	if isSessionMemory && sessionMemoryBoost > 0 {
+		score *= sessionMemoryBoost
+	}
+	if ablation == "diversity" {
+		diversityBoost = 1
+	}
+	return clampRecallScore(score * overlapFactor * causalFactor * sessionFactor * diversityBoost)
+}
+
+func ablatedFactor(value float64, factor, ablation string) float64 {
+	if ablation == factor {
+		return 1
+	}
+	return value
 }
 
 func clampRecallScore(value float64) float64 {
@@ -1228,11 +1299,8 @@ func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*
 				diversityBoost += uc.diversityBoostAlpha * float64(newSubjects) / float64(len(candidate.Memory.Subjects))
 			}
 
-			baseScore := candidate.Relevance * candidate.Density * candidate.Recency * candidate.ExtractionConfidence * candidate.ValidationFreshness * candidate.LifecycleFactor * candidate.BeliefCalibration
-			if uc.sessionMemoryBoost > 0 && sessionMemoryIDs != nil && sessionMemoryIDs[candidate.ID()] {
-				baseScore *= uc.sessionMemoryBoost
-			}
-			candidate.Score = clampRecallScore(baseScore * (1.0 - candidate.MaxOverlap) * candidate.CausalPenalty * candidate.SessionBoost * diversityBoost)
+			sessionMemoryBoosted := sessionMemoryIDs != nil && sessionMemoryIDs[candidate.ID()]
+			candidate.Score = recallCandidateScore(candidate, uc.benchmarkAblation, uc.sessionMemoryBoost, sessionMemoryBoosted, diversityBoost)
 		}
 
 		remainingBudget := budget - tokensUsed

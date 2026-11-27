@@ -299,6 +299,20 @@ func TestAddAndGetCausalNode(t *testing.T) {
 	t.Logf("Chain length: %d", len(chain))
 }
 
+func TestAddCausalNodeIsIdempotent(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	node := entities.NewCausalNode(uuid.New(), "fact", "Same causal node", "backend", nil)
+	if err := repo.AddNode(ctx, node); err != nil {
+		t.Fatalf("first AddNode: %v", err)
+	}
+	if err := repo.AddNode(ctx, node); err != nil {
+		t.Fatalf("repeated AddNode should be idempotent: %v", err)
+	}
+}
+
 func TestAddAndHasEdge(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()

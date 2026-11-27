@@ -15,6 +15,9 @@ import (
 func TestPostgreSQLIntegrationEmbeddingRoundTrip(t *testing.T) {
 	databaseURL := os.Getenv("MIRA_POSTGRES_URL")
 	if databaseURL == "" {
+		if os.Getenv("MIRA_REQUIRE_POSTGRES") == "1" {
+			t.Fatal("MIRA_POSTGRES_URL is required when MIRA_REQUIRE_POSTGRES=1")
+		}
 		t.Skip("set MIRA_POSTGRES_URL to a disposable PostgreSQL test database")
 	}
 
@@ -51,6 +54,13 @@ func TestPostgreSQLIntegrationEmbeddingRoundTrip(t *testing.T) {
 	if err := repo.StoreFingerprint(ctx, fingerprint); err != nil {
 		t.Fatalf("store fingerprint: %v", err)
 	}
+	causalNode := entities.NewCausalNode(fingerprint.ID, "fact", "Idempotent integration node", verbatim.Wing, verbatim.Room)
+	if err := repo.AddNode(ctx, causalNode); err != nil {
+		t.Fatalf("store causal node: %v", err)
+	}
+	if err := repo.AddNode(ctx, causalNode); err != nil {
+		t.Fatalf("repeat causal node insert: %v", err)
+	}
 
 	want := entities.NewEmbedding(verbatim.ID, model.ModelHash, []float32{0.25, -0.5, 0.75})
 	want.Normalized = true
@@ -81,11 +91,18 @@ func TestPostgreSQLIntegrationEmbeddingRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list embeddings for HNSW rebuild: %v", err)
 	}
-	if len(all) != 1 {
-		t.Fatalf("embeddings returned for HNSW rebuild = %d, want 1", len(all))
+	var rebuilt *entities.Embedding
+	for _, embedding := range all {
+		if embedding.ID == verbatim.ID {
+			rebuilt = embedding
+			break
+		}
 	}
-	if len(all[0].Vector) != len(want.Vector) {
-		t.Fatalf("rebuild vector length = %d, want %d", len(all[0].Vector), len(want.Vector))
+	if rebuilt == nil {
+		t.Fatalf("embeddings returned for HNSW rebuild do not include %s", verbatim.ID)
+	}
+	if len(rebuilt.Vector) != len(want.Vector) {
+		t.Fatalf("rebuild vector length = %d, want %d", len(rebuilt.Vector), len(want.Vector))
 	}
 
 	candidates, err := repo.GetCandidatesWithEmbeddings(ctx, []uuid.UUID{verbatim.ID}, nil, nil)

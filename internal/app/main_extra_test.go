@@ -540,6 +540,21 @@ func TestNewApplication_WithSimpleMetrics(t *testing.T) {
 	app.Close()
 }
 
+func TestInitHTTPAuthDoesNotCreateTokenWithoutMetricsListener(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.Path = t.TempDir()
+	cfg.Metrics.Enabled = true
+	cfg.Metrics.PrometheusAddr = ""
+	cfg.Metrics.AuthToken = ""
+	application := &Application{config: cfg}
+	if err := application.initHTTPAuth(); err != nil {
+		t.Fatalf("initHTTPAuth() error = %v", err)
+	}
+	if application.metricsAuthToken != "" {
+		t.Fatal("metrics auth token was generated without an HTTP metrics listener")
+	}
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // initMetrics — prometheus branch (goroutine; we just verify it is set)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -560,6 +575,8 @@ func TestNewApplication_WithPrometheusMetrics(t *testing.T) {
 	}
 	for _, path := range []string{"/metrics", "/health", "/health/live", "/health/ready"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = cfg.Metrics.PrometheusAddr
+		req.Header.Set("Authorization", "Bearer "+app.metricsAuthToken)
 		rec := httptest.NewRecorder()
 		app.metricsServer.Handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {

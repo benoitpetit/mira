@@ -157,7 +157,7 @@ func (s outOfOrderEmbeddingSource) GetCandidatesWithEmbeddings(ctx context.Conte
 	return shuffled, nil
 }
 
-func TestHNSWStoreSearchPreservesGraphRankAfterHydration(t *testing.T) {
+func TestHNSWStoreSearchHydrationAppliesFiltersAndSkipsMissingAndDuplicateRows(t *testing.T) {
 	const dim = 3
 	store, repo, cleanup := setupTestStoreT(t, dim)
 	defer cleanup()
@@ -223,13 +223,35 @@ func TestHNSWStoreSearchPreservesGraphRankAfterHydration(t *testing.T) {
 	if len(results) != 2 {
 		t.Fatalf("got %d results, want 2 after skipping missing and duplicate hydrated rows", len(results))
 	}
+	wantIDs := map[uuid.UUID]struct{}{want[0]: {}, want[1]: {}}
 	for i, candidate := range results {
-		if candidate.Verbatim.ID != want[i] {
-			t.Errorf("result %d has verbatim ID %s, want ANN-ranked ID %s", i, candidate.Verbatim.ID, want[i])
+		if _, ok := wantIDs[candidate.Verbatim.ID]; !ok {
+			t.Errorf("unexpected hydrated verbatim ID %s", candidate.Verbatim.ID)
 		}
+		delete(wantIDs, candidate.Verbatim.ID)
 		if candidate.Verbatim.Wing != wing || candidate.Verbatim.Room == nil || *candidate.Verbatim.Room != room {
 			t.Errorf("result %d escaped the requested wing/room filters", i)
 		}
+	}
+	if len(wantIDs) != 0 {
+		t.Errorf("results omitted expected hydrated verbatim IDs: %v", wantIDs)
+	}
+}
+
+func TestOrderCandidatesByIDsPreservesRankAfterHydration(t *testing.T) {
+	first := createTestCandidate([]float32{1, 0, 0})
+	second := createTestCandidate([]float32{0, 1, 0})
+	third := createTestCandidate([]float32{0, 0, 1})
+
+	ordered := orderCandidatesByIDs(
+		[]uuid.UUID{first.Verbatim.ID, second.Verbatim.ID, third.Verbatim.ID},
+		[]*entities.Candidate{third, second, second},
+	)
+	if len(ordered) != 2 {
+		t.Fatalf("ordered candidates = %d, want 2 after one missing and one duplicate row", len(ordered))
+	}
+	if ordered[0].Verbatim.ID != second.Verbatim.ID || ordered[1].Verbatim.ID != third.Verbatim.ID {
+		t.Fatalf("hydrated order = [%s %s], want [%s %s]", ordered[0].Verbatim.ID, ordered[1].Verbatim.ID, second.Verbatim.ID, third.Verbatim.ID)
 	}
 }
 

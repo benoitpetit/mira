@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,6 +143,19 @@ func TestHealthChecker_Check_UninitializedRepository(t *testing.T) {
 
 	if status.Checks["database"].Status != "fail" {
 		t.Error("Database check should fail")
+	}
+}
+
+func TestHealthCheckerReportsEmbeddingMigrationRequired(t *testing.T) {
+	state := &embeddingCompatibilityState{}
+	state.set(EmbeddingCompatibility{
+		State:   embeddingStateMigrationRequired,
+		Message: "stored model hash differs",
+	})
+	checker := NewHealthChecker(&Application{embeddingCompatibility: state}, "test")
+	check := checker.checkEmbeddingCompatibility()
+	if check.Status != "warn" || !strings.Contains(check.Message, "stored model hash differs") {
+		t.Fatalf("embedding compatibility health = %+v, want a visible warning", check)
 	}
 }
 
@@ -298,9 +313,14 @@ func TestApplication_GetVectorStoreStats(t *testing.T) {
 		t.Error("Stats should contain 'type' field")
 	}
 
-	// Type should be hnsw since that's the default
-	if stats["type"] != "hnsw" {
-		t.Errorf("Expected type 'hnsw', got %v", stats["type"])
+	// Windows uses the repository-backed exact-search fallback because the
+	// HNSW implementation is not supported there.
+	wantType := "hnsw"
+	if runtime.GOOS == "windows" {
+		wantType = "brute_force"
+	}
+	if stats["type"] != wantType {
+		t.Errorf("Expected type %q, got %v", wantType, stats["type"])
 	}
 }
 

@@ -21,10 +21,6 @@ type MCPServerHandler struct {
 	srv         *http.Server
 }
 
-func NewMCPServerHandler(mcpServer server.MCPServer, _ string) *MCPServerHandler {
-	return NewMCPServerHandlerWithAuth(mcpServer, "")
-}
-
 // NewMCPServerHandlerWithAuth creates a stateless HTTP transport. When a token
 // is configured, every request must provide Authorization: Bearer <token>.
 func NewMCPServerHandlerWithAuth(mcpServer server.MCPServer, authToken string) *MCPServerHandler {

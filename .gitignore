@@ -82,6 +82,8 @@ benchmark_results.json
 # Public benchmark run reports are generated locally and attached to releases.
 /benchmarks/results/*.json
 /benchmarks/data/
+/.tools/
+/.mira-public-benchmark-*/
 
 # Development task lists
 TODO.md

@@ -28,21 +28,42 @@ type AgentMemoryStatusSummary struct {
 	Agents     []AgentMemoryAgentSummary `json:"agents"`
 }
 
+// EmbeddingCompatibilitySummary reports whether semantic operations may use
+// the persisted vectors with the configured embedding model.
+type EmbeddingCompatibilitySummary struct {
+	State          string `json:"state"`
+	Compatible     bool   `json:"compatible"`
+	ModelHash      string `json:"model_hash"`
+	Dimension      int    `json:"dimension"`
+	MemoryCount    int    `json:"memory_count"`
+	EmbeddingCount int    `json:"embedding_count"`
+	Message        string `json:"message,omitempty"`
+}
+
 // GetStatusOutput contains the output of getting status
 type GetStatusOutput struct {
-	Stats       *valueobjects.Stats       `json:"stats"`
-	Models      []string                  `json:"models"`
-	Version     string                    `json:"version"`
-	Uptime      string                    `json:"uptime"`
-	AgentMemory *AgentMemoryStatusSummary `json:"agent_memory,omitempty"`
+	Stats                  *valueobjects.Stats            `json:"stats"`
+	Models                 []string                       `json:"models"`
+	Version                string                         `json:"version"`
+	Uptime                 string                         `json:"uptime"`
+	AgentMemory            *AgentMemoryStatusSummary      `json:"agent_memory,omitempty"`
+	EmbeddingCompatibility *EmbeddingCompatibilitySummary `json:"embedding_compatibility,omitempty"`
 }
 
 // GetStatus implements the get status use case
 type GetStatus struct {
-	statsRepo ports.StatsRepository
-	modelRepo ports.ModelRepository
-	startTime time.Time
-	version   string
+	statsRepo                ports.StatsRepository
+	modelRepo                ports.ModelRepository
+	startTime                time.Time
+	version                  string
+	embeddingCompatibilityFn func() *EmbeddingCompatibilitySummary
+}
+
+// WithEmbeddingCompatibilityProvider adds runtime embedding health to status
+// responses without coupling this use case to the application composition root.
+func (uc *GetStatus) WithEmbeddingCompatibilityProvider(provider func() *EmbeddingCompatibilitySummary) *GetStatus {
+	uc.embeddingCompatibilityFn = provider
+	return uc
 }
 
 // NewGetStatus creates a new get status interactor
@@ -69,10 +90,14 @@ func (uc *GetStatus) Execute(ctx context.Context) (*GetStatusOutput, error) {
 
 	uptime := time.Since(uc.startTime).Round(time.Second)
 
-	return &GetStatusOutput{
+	output := &GetStatusOutput{
 		Stats:   stats,
 		Models:  models,
 		Version: uc.version,
 		Uptime:  uptime.String(),
-	}, nil
+	}
+	if uc.embeddingCompatibilityFn != nil {
+		output.EmbeddingCompatibility = uc.embeddingCompatibilityFn()
+	}
+	return output, nil
 }

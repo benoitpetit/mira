@@ -507,7 +507,8 @@ func (r *PostgreSQLRepository) AddNode(ctx context.Context, node *entities.Causa
 func (r *PostgreSQLRepository) AddNodeTx(ctx context.Context, tx *sql.Tx, node *entities.CausalNode) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO causal_nodes (id, node_type, summary, timestamp, wing, room)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (id) DO NOTHING`,
 		node.ID, node.Type, node.Summary, float64(node.Timestamp.Unix()), node.Wing, node.Room,
 	)
 	return err
