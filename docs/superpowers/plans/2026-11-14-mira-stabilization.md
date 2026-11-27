@@ -110,7 +110,7 @@
 
 - [x] Exécuter `go test -tags fts5 ./internal/benchmark`; confirmer `TestConversationLoaderKeepsGoldOutOfMemories`, les cas d’évidence inconnue/dupliquée, checksum local, ablations et comparaison appariée.
 - [x] Contrôler les checksums des deux modèles verrouillés et le manifeste de chaque corpus; les chemins de données restent locaux et ne sont jamais téléversés.
-- [x] Faire un diagnostic LongMemEval MiniLM borné, séquentiel et sans rapport. Le 2026-11-27, un échantillon d’une question a atteint 3,82 Gio sur la limite conteneur de 4 Gio, avec 1,94 Gio libres sur l’hôte, avant le rappel; le conteneur a été arrêté sans rapport. La baseline complète reste bloquée par la mémoire et ne doit pas être relancée dans cette configuration.
+- [x] Faire un diagnostic LongMemEval MiniLM borné, séquentiel et sans rapport. Le 2026-11-27, un échantillon d’une question a atteint 3,82 Gio sur la limite conteneur de 4 Gio, avec 1,94 Gio libres sur l’hôte, avant le rappel; le conteneur a été arrêté sans rapport. Le chargeur en flux a été livré ensuite; aucun nouveau diagnostic n’a encore mesuré son effet, donc aucune baseline complète n’est annoncée.
 - [x] Exécuter et valider la baseline LoCoMo MiniLM : `benchmarks/results/locomo-full-20261127T171631Z.json`, 1 976 requêtes, 0 échec, 10 exclusions, 1 warm-up et 3 répétitions; `Recall@5=0.03170`, `Recall@10=0.06337`, `Recall@20=0.12914`, `MRR=0.03595`, `nDCG@10=0.03003`. Le rapport ne contient des mesures que pour `en`; ne pas l’utiliser pour conclure sur le français/mixte.
 - [ ] Lancer puis valider la baseline MiniLM LongMemEval; aucun rapport complet n’existe.
 - [ ] Terminer et valider E5 LoCoMo, puis lancer E5 LongMemEval si la baseline LongMemEval devient réalisable. Le dernier état vérifié avant la pause de suivi demandée par l’utilisateur (2026-11-27 17:57:32 UTC) était 25 rappels terminés; aucun rapport E5 n’était écrit à cette date.
@@ -129,7 +129,7 @@
 - [x] Aligner les versions, descriptions de modèles, sécurité, transports, budgets estimés, benchmarks et fonctionnalités réellement disponibles. Les contrôles de cohérence documentaire passent; l’état et le protocole des campagnes réelles ont été clarifiés sans annoncer de score LongMemEval.
 - [x] Rédiger les notes `Unreleased` correspondant aux changements retenus; la version reste 0.8.6 jusqu’à satisfaction des portes de stabilisation.
 - [x] Vérifier le remplacement de l’ancien exporter de snapshot et garder `export-site` derrière ses contrôles de rapport officiel et de commit propre.
-- [x] Rebâtir les artefacts avec CGO et FTS5 selon les cibles prises en charge; vérifier `--version` et `go version -m` pour confirmer que la révision correspond au code final et que `CGO_ENABLED=1`. Le 2026-11-27, le binaire Windows/amd64 MIRA 0.8.6 a été reconstruit depuis `c44cf4b` avec `CGO_ENABLED=1`, le tag `fts5` et `vcs.modified=false`.
+- [ ] Rebâtir les artefacts avec CGO et FTS5 selon les cibles prises en charge; vérifier `--version` et `go version -m` pour confirmer que la révision correspond au code final et que `CGO_ENABLED=1`. Le build propre du 2026-11-27 depuis `c44cf4b` est antérieur au changement du chargeur `ee022be`; il doit être refait sur le code actuel.
 
 **Critère de sortie :** documentation cohérente avec la version et les preuves; binaire issu du commit final; aucun export officiel d’un rapport dirty ou incomplet.
 
