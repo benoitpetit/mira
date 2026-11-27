@@ -60,7 +60,7 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **14 MCP Tools**: store, ingest, recall, load, update, search, consolidate,
   causal_chain, timeline, status, health, archive, clear_memory, and compress
 - **Built-in identity tools**: 8 `soul_*` tools; `mcp.tool_profile: full` advertises all 22 tools by default, while `minimal` advertises the 14 `mira_*` tools
-- **REST HTTP API**: Optional HTTP server on `:8080` — 14 endpoints with OpenAPI 3.1 spec, optional Bearer token auth, and graceful shutdown
+- **REST HTTP API**: Optional HTTP server on `:8080` — 13 `/api/v1` endpoints plus public `GET /openapi.json`, with optional Bearer token auth and graceful shutdown
 - **Prometheus Metrics**: `/metrics`, `/health`, `/health/live`, `/health/ready` — counters for store/recall/search/embed/errors, gauges for memory/vector counts
 - **Webhook Notifications**: HMAC-signed HTTP callbacks with circuit breaker resilience and DLQ retry
 - **Zero-Config Startup**: Runs without `config.yaml` using embedded defaults

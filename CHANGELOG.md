@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional multilingual `intfloat/multilingual-e5-small` embeddings with a pinned model lock and role-specific query/passage prefixes. MiniLM remains the default.
+- Local conversation-evaluation tooling for LoCoMo, LongMemEval, and the MIRA diagnostic dataset, including ablations, paired comparisons, and report validation.
+
+### Changed
+- Make embedding compatibility and re-embedding state explicit so a configured model is checked against persisted vectors before recall.
+- Harden local HTTP/SSE transport checks and shared-daemon lifecycle handling.
+
+### Fixed
+- Preserve safe embedding migration and vector-store fallback behavior across SQLite and PostgreSQL.
+- Protect Windows local-auth token files and validate request Host/Origin values for local HTTP services.
+
 ## [0.8.6] - 2026-10-07
 
 ### Added
