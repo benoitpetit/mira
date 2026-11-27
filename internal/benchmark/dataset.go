@@ -1,7 +1,6 @@
 package benchmark
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,12 +12,22 @@ import (
 const DatasetSchemaVersion = "1"
 
 type Dataset struct {
-	SchemaVersion string     `json:"schema_version"`
-	Name          string     `json:"name"`
-	Version       string     `json:"version,omitempty"`
-	Memories      []Memory   `json:"memories"`
-	Queries       []Query    `json:"queries"`
-	Judgments     []Judgment `json:"judgments"`
+	SchemaVersion   string             `json:"schema_version"`
+	Name            string             `json:"name"`
+	Version         string             `json:"version,omitempty"`
+	Provenance      *DatasetProvenance `json:"provenance,omitempty"`
+	ExcludedQueries int                `json:"excluded_queries,omitempty"`
+	Memories        []Memory           `json:"memories"`
+	Queries         []Query            `json:"queries"`
+	Judgments       []Judgment         `json:"judgments"`
+}
+
+type DatasetProvenance struct {
+	SourceURL          string `json:"source_url,omitempty"`
+	Revision           string `json:"revision,omitempty"`
+	License            string `json:"license,omitempty"`
+	SHA256             string `json:"sha256,omitempty"`
+	InternalDiagnostic bool   `json:"internal_diagnostic,omitempty"`
 }
 
 type Memory struct {
@@ -30,11 +39,12 @@ type Memory struct {
 }
 
 type Query struct {
-	ID     string `json:"id"`
-	Text   string `json:"text"`
-	Wing   string `json:"wing"`
-	Room   string `json:"room"`
-	Budget int    `json:"budget"`
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+	Language string `json:"language,omitempty"`
+	Wing     string `json:"wing"`
+	Room     string `json:"room"`
+	Budget   int    `json:"budget"`
 }
 
 type Judgment struct {
@@ -158,18 +168,4 @@ func BuildManifest(d Dataset, seed int64, generatorVersion string) (DatasetManif
 	}
 	sum := sha256.Sum256(canonical)
 	return DatasetManifest{SchemaVersion: d.SchemaVersion, GeneratorVersion: generatorVersion, Seed: seed, SHA256: hex.EncodeToString(sum[:]), MemoryCount: len(d.Memories), QueryCount: len(d.Queries), JudgmentCount: len(d.Judgments)}, nil
-}
-
-func WriteDataset(w io.Writer, d Dataset) error {
-	if err := ValidateDataset(d); err != nil {
-		return err
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(d); err != nil {
-		return err
-	}
-	_, err := w.Write(buf.Bytes())
-	return err
 }

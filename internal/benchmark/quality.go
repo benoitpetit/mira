@@ -5,9 +5,16 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/benoitpetit/mira/internal/security"
 	mira "github.com/benoitpetit/mira/pkg/mira"
 	"github.com/google/uuid"
 )
+
+type qualityMemoryStore interface {
+	GetStatus(context.Context) (*mira.GetStatusOutput, error)
+	Store(context.Context, string, string, *string, *mira.MemoryType) (*mira.StoreMemoryOutput, error)
+	StoreWithProvenance(context.Context, string, string, *string, *mira.MemoryType, *mira.MemoryProvenance) (*mira.StoreMemoryOutput, error)
+}
 
 // RunQualityTrack measures the public Application recall API using a fresh
 // caller-owned MIRA application. Fixture ingestion and ID mapping happen
@@ -29,42 +36,29 @@ func RunQualityTrackWithWarmups(ctx context.Context, app *mira.Application, data
 	if warmups < 0 {
 		return QualityTrack{}, fmt.Errorf("quality warmups cannot be negative")
 	}
-	stableIDs := make(map[string]string, len(dataset.Memories))
-	for _, memory := range dataset.Memories {
-		room := memory.Room
-		stored, err := app.Store(ctx, memory.Content, memory.Wing, &room, nil)
-		if err != nil {
-			return QualityTrack{}, fmt.Errorf("store fixture memory %q: %w", memory.ID, err)
-		}
-		fingerprintID, err := uuid.Parse(stored.FingerprintID)
-		if err != nil {
-			return QualityTrack{}, fmt.Errorf("MIRA returned invalid fingerprint ID for %q: %w", memory.ID, err)
-		}
-		loaded, err := app.Load(ctx, fingerprintID)
-		if err != nil || loaded == nil || loaded.Verbatim == nil {
-			if err == nil {
-				err = fmt.Errorf("loaded memory was empty")
-			}
-			return QualityTrack{}, fmt.Errorf("resolve stable fixture ID for %q: %w", memory.ID, err)
-		}
-		stableIDs[loaded.Verbatim.ID.String()] = memory.ID
+	stableIDs, err := ingestQualityMemories(ctx, app, dataset)
+	if err != nil {
+		return QualityTrack{}, err
 	}
 
 	track := QualityTrack{Status: TrackAvailable, QueryCount: len(dataset.Queries), Results: make([]QueryResult, 0, len(dataset.Queries))}
 	successfulQueries := 0
 	for _, query := range dataset.Queries {
-		result := QueryResult{QueryID: query.ID}
+		result := QueryResult{QueryID: query.ID, Language: query.Language}
 		var latestIDs []string
 		metricTotals := QualityMetrics{}
-		room := query.Room
+		var room *string
+		if query.Room != "" {
+			room = &query.Room
+		}
 		for warmup := 0; warmup < warmups; warmup++ {
-			if _, err := app.Recall(ctx, query.Text, query.Budget, query.Wing, &room, nil, nil); err != nil {
+			if _, err := app.Recall(ctx, query.Text, query.Budget, query.Wing, room, nil, nil); err != nil {
 				return QualityTrack{}, fmt.Errorf("warm up quality query %q: %w", query.ID, err)
 			}
 		}
 		for rep := 0; rep < repetitions; rep++ {
 			started := time.Now()
-			out, err := app.Recall(ctx, query.Text, query.Budget, query.Wing, &room, nil, nil)
+			out, err := app.Recall(ctx, query.Text, query.Budget, query.Wing, room, nil, nil)
 			result.LatencySamplesMS = append(result.LatencySamplesMS, float64(time.Since(started).Nanoseconds())/1e6)
 			if err != nil {
 				result.Error = err.Error()
@@ -99,7 +93,87 @@ func RunQualityTrackWithWarmups(ctx context.Context, app *mira.Application, data
 	if successfulQueries > 0 {
 		track.Metrics = scaleMetrics(track.Metrics, 1/float64(successfulQueries))
 	}
+	track.MetricsByLanguage = aggregateLanguageMetrics(track.Results)
 	return track, nil
+}
+
+func ingestQualityMemories(ctx context.Context, app qualityMemoryStore, dataset Dataset) (map[string]string, error) {
+	status, statusErr := app.GetStatus(ctx)
+	if statusErr == nil && qualityImportFastPathEligible(status, dataset) {
+		return ingestQualityMemoriesWithProvenance(ctx, app, dataset.Memories)
+	}
+
+	stableIDs := make(map[string]string, len(dataset.Memories))
+	for _, memory := range dataset.Memories {
+		room := memory.Room
+		stored, err := app.Store(ctx, memory.Content, memory.Wing, &room, nil)
+		if err != nil {
+			return nil, fmt.Errorf("store fixture memory %q: %w", memory.ID, err)
+		}
+		verbatimID, err := qualityStoredVerbatimID(stored, memory.ID)
+		if err != nil {
+			return nil, err
+		}
+		stableIDs[verbatimID] = memory.ID
+	}
+	return stableIDs, nil
+}
+
+func ingestQualityMemoriesWithProvenance(ctx context.Context, app qualityMemoryStore, memories []Memory) (map[string]string, error) {
+	stableIDs := make(map[string]string, len(memories))
+	for _, memory := range memories {
+		room := memory.Room
+		sessionID := memory.SessionID
+		if sessionID == "" {
+			sessionID = memory.ID
+		}
+		provenance := &mira.MemoryProvenance{Source: "benchmark", Role: "conversation", Client: "mira-benchmark", SessionID: sessionID}
+		stored, err := app.StoreWithProvenance(ctx, memory.Content, memory.Wing, &room, nil, provenance)
+		if err != nil {
+			return nil, fmt.Errorf("store fixture memory %q: %w", memory.ID, err)
+		}
+		verbatimID, err := qualityStoredVerbatimID(stored, memory.ID)
+		if err != nil {
+			return nil, err
+		}
+		stableIDs[verbatimID] = memory.ID
+	}
+	return stableIDs, nil
+}
+
+func qualityImportFastPathEligible(status *mira.GetStatusOutput, dataset Dataset) bool {
+	if status == nil || status.Stats == nil || status.Stats.VerbatimCount != 0 || status.Stats.FingerprintCount != 0 || status.Stats.EmbeddingCount != 0 {
+		return false
+	}
+	type scopedContent struct {
+		wing    string
+		room    string
+		content string
+	}
+	seen := make(map[scopedContent]struct{}, len(dataset.Memories))
+	for _, memory := range dataset.Memories {
+		content, _ := security.RedactSecrets(memory.Content)
+		key := scopedContent{wing: memory.Wing, room: memory.Room, content: content}
+		if _, duplicate := seen[key]; duplicate {
+			return false
+		}
+		seen[key] = struct{}{}
+	}
+	return true
+}
+
+func qualityStoredVerbatimID(stored *mira.StoreMemoryOutput, memoryID string) (string, error) {
+	if stored == nil {
+		return "", fmt.Errorf("MIRA returned empty store result for %q", memoryID)
+	}
+	if _, err := uuid.Parse(stored.FingerprintID); err != nil {
+		return "", fmt.Errorf("MIRA returned invalid fingerprint ID for %q: %w", memoryID, err)
+	}
+	verbatimID, err := uuid.Parse(stored.VerbatimID)
+	if err != nil {
+		return "", fmt.Errorf("MIRA returned invalid verbatim ID for %q: %w", memoryID, err)
+	}
+	return verbatimID.String(), nil
 }
 
 func judgmentsForQuery(dataset Dataset, queryID string) []Judgment {

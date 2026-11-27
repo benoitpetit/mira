@@ -35,6 +35,7 @@ type Report struct {
 type BenchmarkIdentity struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	Variant string `json:"variant,omitempty"`
 }
 type RunIdentity struct {
 	ID           string    `json:"id"`
@@ -46,13 +47,18 @@ type SourceIdentity struct {
 	Dirty  bool   `json:"dirty"`
 }
 type DatasetIdentity struct {
-	Name          string `json:"name"`
-	Version       string `json:"version"`
-	SHA256        string `json:"sha256"`
-	Seed          int64  `json:"seed"`
-	MemoryCount   int    `json:"memory_count"`
-	QueryCount    int    `json:"query_count"`
-	JudgmentCount int    `json:"judgment_count"`
+	Name            string `json:"name"`
+	Version         string `json:"version"`
+	SHA256          string `json:"sha256"`
+	SourceURL       string `json:"source_url,omitempty"`
+	SourceRevision  string `json:"source_revision,omitempty"`
+	SourceLicense   string `json:"source_license,omitempty"`
+	FileSHA256      string `json:"file_sha256,omitempty"`
+	Seed            int64  `json:"seed"`
+	MemoryCount     int    `json:"memory_count"`
+	QueryCount      int    `json:"query_count"`
+	JudgmentCount   int    `json:"judgment_count"`
+	ExcludedQueries int    `json:"excluded_queries,omitempty"`
 }
 type RuntimeEnvironment struct {
 	MiraVersion     string   `json:"mira_version"`
@@ -68,9 +74,10 @@ type RuntimeEnvironment struct {
 	DatabaseVersion string   `json:"database_version"`
 }
 type ModelIdentity struct {
-	Name     string `json:"name"`
-	Revision string `json:"revision"`
-	SHA256   string `json:"sha256"`
+	Name      string `json:"name"`
+	Dimension int    `json:"dimension,omitempty"`
+	Revision  string `json:"revision"`
+	SHA256    string `json:"sha256"`
 }
 type Protocol struct {
 	Warmups       int  `json:"warmups"`
@@ -79,15 +86,37 @@ type Protocol struct {
 	SetupExcluded bool `json:"setup_excluded"`
 }
 type QualityTrack struct {
-	Status            string         `json:"status"`
-	UnavailableReason string         `json:"unavailable_reason,omitempty"`
-	QueryCount        int            `json:"query_count"`
-	FailedQueries     int            `json:"failed_queries"`
-	Metrics           QualityMetrics `json:"metrics"`
-	Results           []QueryResult  `json:"results,omitempty"`
+	Status            string                    `json:"status"`
+	UnavailableReason string                    `json:"unavailable_reason,omitempty"`
+	QueryCount        int                       `json:"query_count"`
+	FailedQueries     int                       `json:"failed_queries"`
+	Metrics           QualityMetrics            `json:"metrics"`
+	MetricsByLanguage map[string]QualityMetrics `json:"metrics_by_language,omitempty"`
+	Results           []QueryResult             `json:"results,omitempty"`
+	Comparison        *PairedComparison         `json:"comparison,omitempty"`
+}
+
+// PairedComparison summarizes candidate-minus-reference query metrics without
+// copying any source text into the report.
+type PairedComparison struct {
+	ReferenceVariant string                                  `json:"reference_variant"`
+	ReferenceModel   string                                  `json:"reference_model,omitempty"`
+	QueryCount       int                                     `json:"query_count"`
+	Seed             int64                                   `json:"seed"`
+	Resamples        int                                     `json:"resamples"`
+	Overall          map[string]BootstrapInterval            `json:"overall"`
+	ByLanguage       map[string]map[string]BootstrapInterval `json:"by_language"`
+}
+
+type BootstrapInterval struct {
+	QueryCount     int     `json:"query_count"`
+	MeanDifference float64 `json:"mean_difference"`
+	Lower95        float64 `json:"lower_95"`
+	Upper95        float64 `json:"upper_95"`
 }
 type QueryResult struct {
 	QueryID             string         `json:"query_id"`
+	Language            string         `json:"language,omitempty"`
 	RankedIDs           []string       `json:"ranked_ids"`
 	Metrics             QualityMetrics `json:"metrics"`
 	SelectedMemoryCount int            `json:"selected_memory_count,omitempty"`
@@ -96,11 +125,19 @@ type QueryResult struct {
 	Error               string         `json:"error,omitempty"`
 }
 type PerformanceTrack struct {
-	Status            string        `json:"status"`
-	UnavailableReason string        `json:"unavailable_reason,omitempty"`
-	Backend           string        `json:"backend"`
-	Concurrency       int           `json:"concurrency"`
-	Cases             []LatencyCase `json:"cases,omitempty"`
+	Status            string                    `json:"status"`
+	UnavailableReason string                    `json:"unavailable_reason,omitempty"`
+	Backend           string                    `json:"backend"`
+	Concurrency       int                       `json:"concurrency"`
+	Cases             []LatencyCase             `json:"cases,omitempty"`
+	Memory            *ProcessMemoryMeasurement `json:"memory,omitempty"`
+}
+
+type ProcessMemoryMeasurement struct {
+	Status            string `json:"status"`
+	UnavailableReason string `json:"unavailable_reason,omitempty"`
+	Source            string `json:"source,omitempty"`
+	ValueBytes        uint64 `json:"value_bytes,omitempty"`
 }
 type LatencyCase struct {
 	Name              string         `json:"name"`
@@ -139,6 +176,15 @@ func ValidateReport(r Report) error {
 	}
 	if strings.TrimSpace(r.Dataset.Name) == "" || strings.TrimSpace(r.Dataset.Version) == "" || !isSHA256(r.Dataset.SHA256) {
 		return fmt.Errorf("dataset name, version, and sha256 are required")
+	}
+	if r.Dataset.FileSHA256 != "" && !isSHA256(r.Dataset.FileSHA256) {
+		return fmt.Errorf("dataset file_sha256 must be a SHA-256 checksum")
+	}
+	if r.Dataset.ExcludedQueries < 0 {
+		return fmt.Errorf("dataset excluded_queries cannot be negative")
+	}
+	if r.Dataset.SourceURL != "" && (strings.TrimSpace(r.Dataset.SourceRevision) == "" || strings.TrimSpace(r.Dataset.SourceLicense) == "") {
+		return fmt.Errorf("dataset source URL requires revision and license provenance")
 	}
 	if r.Dataset.MemoryCount < 1 || r.Dataset.QueryCount < 1 || r.Dataset.JudgmentCount < 1 {
 		return fmt.Errorf("dataset counts must be positive")
@@ -237,7 +283,7 @@ func validateQualityTrack(t QualityTrack) error {
 		return err
 	}
 	if t.Status == TrackUnavailable {
-		if len(t.Results) > 0 {
+		if len(t.Results) > 0 || t.Comparison != nil {
 			return fmt.Errorf("unavailable track must not contain results")
 		}
 		return nil
@@ -250,6 +296,14 @@ func validateQualityTrack(t QualityTrack) error {
 	}
 	if err := validateMetrics(t.Metrics); err != nil {
 		return err
+	}
+	for language, metrics := range t.MetricsByLanguage {
+		if strings.TrimSpace(language) == "" {
+			return fmt.Errorf("language metric key cannot be empty")
+		}
+		if err := validateMetrics(metrics); err != nil {
+			return fmt.Errorf("language %s: %w", language, err)
+		}
 	}
 	seen := map[string]bool{}
 	for _, result := range t.Results {
@@ -268,6 +322,51 @@ func validateQualityTrack(t QualityTrack) error {
 			}
 		}
 	}
+	if t.Comparison != nil {
+		if err := validatePairedComparison(*t.Comparison, t); err != nil {
+			return fmt.Errorf("comparison: %w", err)
+		}
+	}
+	return nil
+}
+
+func validatePairedComparison(comparison PairedComparison, track QualityTrack) error {
+	if strings.TrimSpace(comparison.ReferenceVariant) == "" || comparison.QueryCount != track.QueryCount || comparison.Resamples < 1 {
+		return fmt.Errorf("reference variant, matching query count, and positive resample count are required")
+	}
+	if err := validateBootstrapIntervals(comparison.Overall, comparison.QueryCount); err != nil {
+		return fmt.Errorf("overall intervals: %w", err)
+	}
+	if len(comparison.ByLanguage) != len(track.MetricsByLanguage) {
+		return fmt.Errorf("language intervals do not cover the quality results")
+	}
+	for language, metrics := range comparison.ByLanguage {
+		queryCount := 0
+		for _, result := range track.Results {
+			if result.Language == language && result.Error == "" {
+				queryCount++
+			}
+		}
+		if queryCount == 0 {
+			return fmt.Errorf("language %q has no paired query results", language)
+		}
+		if err := validateBootstrapIntervals(metrics, queryCount); err != nil {
+			return fmt.Errorf("language %q intervals: %w", language, err)
+		}
+	}
+	return nil
+}
+
+func validateBootstrapIntervals(intervals map[string]BootstrapInterval, queryCount int) error {
+	if len(intervals) != len(bootstrapMetricNames) {
+		return fmt.Errorf("all five ranking metrics are required")
+	}
+	for _, name := range bootstrapMetricNames {
+		interval, exists := intervals[name]
+		if !exists || interval.QueryCount != queryCount || !finite(interval.MeanDifference) || !finite(interval.Lower95) || !finite(interval.Upper95) || interval.MeanDifference < -1 || interval.MeanDifference > 1 || interval.Lower95 < -1 || interval.Upper95 > 1 || interval.Lower95 > interval.Upper95 {
+			return fmt.Errorf("invalid interval for %s", name)
+		}
+	}
 	return nil
 }
 
@@ -276,7 +375,7 @@ func validatePerformanceTrack(t PerformanceTrack) error {
 		return err
 	}
 	if t.Status == TrackUnavailable {
-		if len(t.Cases) > 0 {
+		if len(t.Cases) > 0 || t.Memory != nil {
 			return fmt.Errorf("unavailable track must not contain cases")
 		}
 		return nil
@@ -286,6 +385,17 @@ func validatePerformanceTrack(t PerformanceTrack) error {
 	}
 	if len(t.Cases) == 0 {
 		return fmt.Errorf("available track requires at least one case")
+	}
+	if t.Memory != nil {
+		if err := validateStatus(t.Memory.Status, t.Memory.UnavailableReason); err != nil {
+			return fmt.Errorf("memory: %w", err)
+		}
+		if t.Memory.Status == TrackAvailable && (t.Memory.Source == "" || t.Memory.ValueBytes == 0 || t.Memory.UnavailableReason != "") {
+			return fmt.Errorf("available process memory requires a source and positive byte count")
+		}
+		if t.Memory.Status == TrackUnavailable && (t.Memory.Source != "" || t.Memory.ValueBytes != 0) {
+			return fmt.Errorf("unavailable process memory cannot contain a value")
+		}
 	}
 	seen := map[string]bool{}
 	for _, c := range t.Cases {

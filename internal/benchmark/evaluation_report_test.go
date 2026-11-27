@@ -1,0 +1,63 @@
+package benchmark
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestEvaluationReportOmitsConversationText(t *testing.T) {
+	const secret = "private conversation phrase should never enter the report"
+	dataset := Dataset{
+		SchemaVersion: DatasetSchemaVersion,
+		Name:          "mira-targeted",
+		Version:       "1.0.0",
+		Provenance:    &DatasetProvenance{SourceURL: "internal", Revision: "fixture-v1", License: "MIRA project", SHA256: strings.Repeat("a", 64), InternalDiagnostic: true},
+		Memories:      []Memory{{ID: "memory-1", Content: secret}},
+		Queries:       []Query{{ID: "query-1", Text: secret, Language: "fr", Wing: "fixture", Room: "test", Budget: 128}},
+		Judgments:     []Judgment{{QueryID: "query-1", MemoryID: "memory-1", Grade: 2}},
+	}
+	manifest, err := BuildManifest(dataset, 0, "adapter-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quality := QualityTrack{
+		Status: TrackAvailable, QueryCount: 1,
+		MetricsByLanguage: map[string]QualityMetrics{"fr": {RecallAt5: 1, RecallAt10: 1, RecallAt20: 1, MRR: 1, NDCGAt10: 1}},
+		Metrics:           QualityMetrics{RecallAt5: 1, RecallAt10: 1, RecallAt20: 1, MRR: 1, NDCGAt10: 1},
+		Results:           []QueryResult{{QueryID: "query-1", Language: "fr", RankedIDs: []string{"memory-1"}, Metrics: QualityMetrics{RecallAt5: 1, RecallAt10: 1, RecallAt20: 1, MRR: 1, NDCGAt10: 1}}},
+	}
+	lock := EmbeddingModelLock{ModelID: DefaultEmbeddingModelID, Dimension: DefaultEmbeddingDimension, Revision: strings.Repeat("b", 40), Files: []ModelArtifact{{Path: "model.bin", SHA256: strings.Repeat("c", 64)}}}
+	environment := RuntimeEnvironment{MiraVersion: "test", GoVersion: "go-test", OS: "test", Arch: "test", LogicalCPUs: 1, GOMAXPROCS: 1, StorageBackend: "sqlite"}
+	report, err := BuildEvaluationReport(dataset, manifest, lock, quality, environment, 0, 1, strings.Repeat("d", 40), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Benchmark.Variant != "full" {
+		t.Fatalf("evaluation variant = %q, want full", report.Benchmark.Variant)
+	}
+	var output bytes.Buffer
+	if err := WriteReport(&output, report); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), secret) {
+		t.Fatal("evaluation report contains conversation/query text")
+	}
+	if report.Dataset.SourceRevision != "fixture-v1" || report.Dataset.FileSHA256 != strings.Repeat("a", 64) || report.Dataset.ExcludedQueries != 0 {
+		t.Fatalf("dataset provenance missing from report: %+v", report.Dataset)
+	}
+	if report.Quality.Results[0].Language != "fr" || report.Quality.MetricsByLanguage["fr"].MRR != 1 {
+		t.Fatalf("language metrics missing from report: %+v", report.Quality)
+	}
+}
+
+func TestQualityMetricsByLanguageAggregatesPerQuery(t *testing.T) {
+	metrics := aggregateLanguageMetrics([]QueryResult{
+		{Language: "fr", Metrics: QualityMetrics{MRR: 1}},
+		{Language: "fr", Metrics: QualityMetrics{MRR: 0}},
+		{Language: "en", Metrics: QualityMetrics{MRR: 0.5}},
+	})
+	if metrics["fr"].MRR != 0.5 || metrics["en"].MRR != 0.5 {
+		t.Fatalf("language metrics = %+v, want independent query averages", metrics)
+	}
+}

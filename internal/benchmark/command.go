@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/adapters/storage"
+	"github.com/benoitpetit/mira/internal/util"
 	mira "github.com/benoitpetit/mira/pkg/mira"
 )
 
@@ -56,6 +57,10 @@ func RunBenchmarkCommand(ctx context.Context, args []string, stdout, stderr io.W
 	switch args[0] {
 	case "run":
 		return runBenchmark(ctx, args[1:], stdout, stderr)
+	case "evaluate":
+		return evaluateConversationCommand(ctx, args[1:], stdout, stderr)
+	case "compare":
+		return compareEvaluationCommand(args[1:], stdout, stderr)
 	case "validate":
 		return validateBenchmarkCommand(args[1:], stdout, stderr)
 	case "export-site":
@@ -308,16 +313,17 @@ func buildLocalReport(ctx context.Context, trackName string, cfg RunnerConfig, l
 }
 
 func newBenchmarkApplication(root, modelDir string, lock EmbeddingModelLock, backend, databaseURL string) (*mira.Application, error) {
+	return newBenchmarkApplicationVariant(root, modelDir, lock, backend, databaseURL, EvaluationVariant{Name: "full"})
+}
+
+func newBenchmarkApplicationVariant(root, modelDir string, lock EmbeddingModelLock, backend, databaseURL string, variant EvaluationVariant) (*mira.Application, error) {
 	if err := VerifyEmbeddingModel(modelDir, lock); err != nil {
 		return nil, err
 	}
 	storagePath := filepath.Join(root, backend+"-quality-storage")
 	modelPath := filepath.Join(storagePath, "models", lock.ModelID)
-	if err := os.MkdirAll(filepath.Dir(modelPath), 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Symlink(modelDir, modelPath); err != nil {
-		return nil, fmt.Errorf("isolate model cache: %w", err)
+	if err := linkOrCopyModelTree(modelDir, modelPath); err != nil {
+		return nil, fmt.Errorf("isolate model cache without directory symlinks: %w", err)
 	}
 	cfg := mira.DefaultConfig()
 	cfg.Storage.Type = backend
@@ -326,13 +332,35 @@ func newBenchmarkApplication(root, modelDir string, lock EmbeddingModelLock, bac
 		cfg.Storage.Postgres.URL = databaseURL
 	}
 	cfg.Embeddings.CurrentModel = lock.ModelID
-	cfg.Embeddings.Dimension = 384
+	cfg.Embeddings.Dimension = lock.Dimension
+	cfg.Embeddings.ModelHash = util.ComputeModelHash(lock.ModelID)
 	cfg.Embeddings.UseSimpleEmbedder = false
+	cfg.BenchmarkAblation = variant.Factor
+	if variant.DisableQueryExpansion {
+		cfg.Recall.QueryExpansion.Enabled = false
+	}
 	cfg.Extraction.LLM.Enabled = false
 	cfg.Metrics.Enabled = false
 	cfg.Webhooks.Enabled = false
 	cfg.API.Enabled = false
-	return mira.NewApplication(cfg)
+	application, err := mira.NewApplication(cfg)
+	if err != nil {
+		return nil, err
+	}
+	status, err := application.GetStatus(context.Background())
+	if err != nil {
+		_ = application.Close()
+		return nil, fmt.Errorf("verify benchmark embedding model loaded: %w", err)
+	}
+	if status.EmbeddingCompatibility == nil || status.EmbeddingCompatibility.State == "model_unavailable" {
+		message := "embedding compatibility status is unavailable"
+		if status.EmbeddingCompatibility != nil && status.EmbeddingCompatibility.Message != "" {
+			message = status.EmbeddingCompatibility.Message
+		}
+		_ = application.Close()
+		return nil, fmt.Errorf("benchmark requires the locked model to load instead of a fallback embedder: %s", message)
+	}
+	return application, nil
 }
 
 func clearBenchmarkApplication(ctx context.Context, app *mira.Application) error {
@@ -531,5 +559,5 @@ func exportSiteCommand(args []string, stdout, stderr io.Writer) error {
 }
 
 func writeBenchmarkHelp(w io.Writer) {
-	fmt.Fprintln(w, "MIRA public benchmark\n\nCommands:\n  mira-benchmark run --track all|quality|performance --config <path> --output <path> [--warmups N --repetitions N]\n  mira-benchmark validate --report <path> [--official]\n  mira-benchmark export-site --report <path> --out <path> [--source-url URL]")
+	fmt.Fprintln(w, "MIRA benchmark\n\nCommands:\n  mira-benchmark run --track all|quality|performance --config <path> --output <path> [--warmups N --repetitions N]\n  mira-benchmark evaluate --dataset locomo|longmemeval|mira-targeted --data-dir <local-path> --out-dir <local-path> [--model-dir <path> --model-lock <path> --ablation full|all|without-<factor>]\n  mira-benchmark compare --baseline <full-report> --candidate <full-report> --out <new-report> [--seed N --resamples N]\n  mira-benchmark validate --report <path> [--official]\n  mira-benchmark export-site --report <path> --out <path> [--source-url URL]")
 }

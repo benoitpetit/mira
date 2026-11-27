@@ -1,0 +1,29 @@
+{
+  "schema_version": "1",
+  "name": "mira-targeted",
+  "version": "1.0.0",
+  "provenance": {
+    "source_url": "internal",
+    "revision": "mira-targeted-v1",
+    "license": "MIRA project",
+    "internal_diagnostic": true
+  },
+  "memories": [
+    {"id": "fr-train", "content": "Camille préfère prendre le train pour ses déplacements professionnels.", "wing": "targeted-fr", "room": "travel"},
+    {"id": "en-tea", "content": "Morgan prefers green tea in the morning, especially sencha.", "wing": "targeted-en", "room": "preferences"},
+    {"id": "mixed-deploy", "content": "Le déploiement de l'API est prévu Friday après la revue de sécurité.", "wing": "targeted-mixed", "room": "work"},
+    {"id": "code-timeout", "content": "const timeoutMs = 2500; client.Timeout = time.Duration(timeoutMs) * time.Millisecond", "wing": "targeted-code", "room": "code"}
+  ],
+  "queries": [
+    {"id": "q-fr", "text": "Comment Camille se rend-elle aux déplacements du travail ?", "language": "fr", "wing": "targeted-fr", "room": "travel", "budget": 256},
+    {"id": "q-en", "text": "Which tea does Morgan like in the morning?", "language": "en", "wing": "targeted-en", "room": "preferences", "budget": 256},
+    {"id": "q-mixed", "text": "When is l'API deploy after the security review?", "language": "mixed", "wing": "targeted-mixed", "room": "work", "budget": 256},
+    {"id": "q-code", "text": "Where is the HTTP client timeout configured and what duration is used?", "language": "code", "wing": "targeted-code", "room": "code", "budget": 256}
+  ],
+  "judgments": [
+    {"query_id": "q-fr", "memory_id": "fr-train", "grade": 2},
+    {"query_id": "q-en", "memory_id": "en-tea", "grade": 2},
+    {"query_id": "q-mixed", "memory_id": "mixed-deploy", "grade": 2},
+    {"query_id": "q-code", "memory_id": "code-timeout", "grade": 2}
+  ]
+}

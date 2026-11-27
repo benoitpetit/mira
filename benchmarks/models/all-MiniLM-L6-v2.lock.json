@@ -1,5 +1,6 @@
 {
   "model_id": "sentence-transformers/all-MiniLM-L6-v2",
+  "dimension": 384,
   "revision": "c21050a7ef692090620a6d037dd736908f9c7cf6",
   "license": "Apache-2.0",
   "upstream": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/c21050a7ef692090620a6d037dd736908f9c7cf6",

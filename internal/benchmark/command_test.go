@@ -18,7 +18,7 @@ func TestBenchmarkCommand(t *testing.T) {
 		if err := RunBenchmarkCommand(context.Background(), []string{"--help"}, &out, &out); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.String(), "mira-benchmark run") {
+		if !strings.Contains(out.String(), "mira-benchmark run") || !strings.Contains(out.String(), "mira-benchmark evaluate") || !strings.Contains(out.String(), "mira-benchmark compare") {
 			t.Fatalf("help output = %q", out.String())
 		}
 	})
@@ -39,6 +39,45 @@ func TestBenchmarkCommand(t *testing.T) {
 				t.Fatalf("error = %v, want contains %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestConversationEvaluationCommandValidatesLocalInputs(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing dataset", []string{"evaluate", "--data-dir", t.TempDir()}, "--dataset is required"},
+		{"missing data dir", []string{"evaluate", "--dataset", "locomo"}, "--data-dir is required"},
+		{"unknown dataset", []string{"evaluate", "--dataset", "remote", "--data-dir", t.TempDir()}, "unsupported conversation dataset"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			err := RunBenchmarkCommand(context.Background(), tt.args, &out, &errOut)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want contains %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestEvaluationInputPathCannotEscapeDataDirectory(t *testing.T) {
+	root := t.TempDir()
+	if _, err := evaluationInputPath(root, "../outside.json"); err == nil {
+		t.Fatal("evaluation input path escaped its local data directory")
+	}
+	if _, err := evaluationInputPath(root, filepath.Join(root, "absolute.json")); err == nil {
+		t.Fatal("absolute --file path was accepted")
+	}
+	path, err := evaluationInputPath(root, "nested/corpus.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "nested", "corpus.json")
+	if path != want {
+		t.Fatalf("evaluation path = %q, want %q", path, want)
 	}
 }
 

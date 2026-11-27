@@ -41,9 +41,13 @@ test("public docs match recall budgets, embedding limits, and tool profiles", ()
   assert.match(features, /default MiniLM is English-focused/);
   assert.match(readme, /mcp\.tool_profile: full/);
   assert.match(readme, /`minimal` to advertise only the 14 `mira_\*` tools/);
-  assert.match(benchmarkGuide, /does not yet contain a LoCoMo or LongMemEval runner/);
+  assert.match(benchmarkGuide, /mira-benchmark evaluate/);
+  assert.match(benchmarkGuide, /supports `full`, `all`, and an individual/);
+  assert.match(benchmarkGuide, /each of the nine\s+single-factor ablations/);
+  assert.match(benchmarkGuide, /paired bootstrap/);
+  assert.match(benchmarkGuide, /process memory/);
+  assert.doesNotMatch(benchmarkGuide, /does not yet contain a LoCoMo or LongMemEval runner/);
   assert.match(benchmarkGuide, /CC BY-NC 4\.0/);
-  assert.match(benchmarkGuide, /all nine selection factors/);
   assert.match(readme, /shared memory-store use case redacts recognized secret patterns/);
   assert.match(readme, /Encryption is opt-in/);
 });

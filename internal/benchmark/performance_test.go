@@ -12,6 +12,16 @@ import (
 	"github.com/benoitpetit/mira/internal/adapters/storage"
 )
 
+func TestReadProcessMemoryReturnsPositiveBytesAndSource(t *testing.T) {
+	bytes, source, err := readProcessMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes == 0 || source == "" {
+		t.Fatalf("process memory = %d bytes source %q, expected a positive measurement", bytes, source)
+	}
+}
+
 func TestSummarizeLatency(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -36,6 +46,9 @@ func TestSummarizeLatency(t *testing.T) {
 func TestBuildVectorFixtureAndSearchReadiness(t *testing.T) {
 	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "fixture.db"), storage.DefaultSQLiteOptions())
 	if err != nil {
+		if skipUnavailableSQLite(t, err) {
+			return
+		}
 		t.Fatal(err)
 	}
 	defer repo.Close()
@@ -77,6 +90,9 @@ func TestPerformanceConfigRejectsInvalidProfile(t *testing.T) {
 func TestRunPerformanceTrackSmoke(t *testing.T) {
 	track, err := RunPerformanceTrack(context.Background(), PerformanceConfig{CorpusSizes: []int{100}, Dimension: 32, Seed: 42, Warmups: 1, Repetitions: 1, Backend: "sqlite", Concurrency: 1})
 	if err != nil {
+		if skipUnavailableSQLite(t, err) {
+			return
+		}
 		t.Fatal(err)
 	}
 	if track.Status != TrackAvailable || track.Backend != "sqlite" || track.Concurrency != 1 {
@@ -100,6 +116,15 @@ func TestRunPerformanceTrackSmoke(t *testing.T) {
 	if byName["sqlite_full_recall_100"].Status != TrackUnavailable {
 		t.Errorf("full recall should explain missing pinned model: %+v", byName["sqlite_full_recall_100"])
 	}
+}
+
+func skipUnavailableSQLite(t *testing.T, err error) bool {
+	t.Helper()
+	if err != nil && strings.Contains(err.Error(), "requires cgo to work") && os.Getenv("MIRA_REQUIRE_SQLITE") != "1" {
+		t.Skip("benchmark integration requires SQLite CGO; CI sets MIRA_REQUIRE_SQLITE=1")
+		return true
+	}
+	return false
 }
 
 func TestRunPerformanceTrackPinnedModel(t *testing.T) {

@@ -13,11 +13,14 @@ import (
 )
 
 const DefaultEmbeddingModelID = "sentence-transformers/all-MiniLM-L6-v2"
+const DefaultEmbeddingDimension = 384
 
 var immutableModelRevision = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
+var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 type EmbeddingModelLock struct {
 	ModelID    string          `json:"model_id"`
+	Dimension  int             `json:"dimension"`
 	Revision   string          `json:"revision"`
 	License    string          `json:"license"`
 	Upstream   string          `json:"upstream"`
@@ -41,8 +44,11 @@ func LoadEmbeddingModelLock(r io.Reader) (EmbeddingModelLock, error) {
 }
 
 func VerifyEmbeddingModel(dir string, lock EmbeddingModelLock) error {
-	if lock.ModelID != DefaultEmbeddingModelID {
-		return fmt.Errorf("model id must be %q", DefaultEmbeddingModelID)
+	if !modelIDPattern.MatchString(lock.ModelID) {
+		return fmt.Errorf("model id must be a safe namespace/name identifier")
+	}
+	if lock.Dimension <= 0 {
+		return fmt.Errorf("model dimension must be positive")
 	}
 	if !immutableModelRevision.MatchString(lock.Revision) {
 		return fmt.Errorf("model revision must be an immutable 40-character commit SHA")

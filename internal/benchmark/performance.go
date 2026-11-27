@@ -95,17 +95,15 @@ func RunPerformanceTrack(ctx context.Context, config PerformanceConfig) (Perform
 		cfg.Storage.Path = appStorage
 		cfg.Embeddings.CurrentModel = config.ModelLock.ModelID
 		cfg.Embeddings.UseSimpleEmbedder = false
-		cfg.Embeddings.Dimension = 384
+		cfg.Embeddings.Dimension = config.ModelLock.Dimension
+		cfg.Embeddings.ModelHash = util.ComputeModelHash(config.ModelLock.ModelID)
 		cfg.Extraction.LLM.Enabled = false
 		cfg.Metrics.Enabled = false
 		cfg.Webhooks.Enabled = false
 		cfg.API.Enabled = false
 		modelTarget := filepath.Join(appStorage, "models", config.ModelLock.ModelID)
-		if err := os.MkdirAll(filepath.Dir(modelTarget), 0o700); err != nil {
-			return PerformanceTrack{}, err
-		}
-		if err := os.Symlink(config.ModelDir, modelTarget); err != nil {
-			return PerformanceTrack{}, fmt.Errorf("isolate model cache: %w", err)
+		if err := linkOrCopyModelTree(config.ModelDir, modelTarget); err != nil {
+			return PerformanceTrack{}, fmt.Errorf("isolate model cache without directory symlinks: %w", err)
 		}
 		app, err = mira.NewApplication(cfg)
 		if err != nil {
