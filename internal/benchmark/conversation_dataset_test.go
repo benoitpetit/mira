@@ -3,10 +3,12 @@ package benchmark
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const locomoFixture = `[
@@ -52,6 +54,68 @@ const longMemEvalFixture = `[
     "answer_session_ids":[]
   }
 ]`
+
+func TestDecodeConversationArrayProcessesRecordsIncrementally(t *testing.T) {
+	prefix := `[{"id":"first"},`
+	input := prefix + `{"id":"second"}]`
+	releaseReader := make(chan struct{})
+	processedFirst := make(chan struct{})
+	reader := &gatedConversationReader{data: []byte(input), gate: len(prefix), release: releaseReader}
+	done := make(chan error, 1)
+	go func() {
+		done <- decodeConversationArray(reader, "test", func(index int, item struct {
+			ID string `json:"id"`
+		}) error {
+			if index == 0 {
+				close(processedFirst)
+			}
+			return nil
+		})
+	}()
+
+	select {
+	case <-processedFirst:
+		close(releaseReader)
+	case <-time.After(2 * time.Second):
+		close(releaseReader)
+		<-done
+		t.Fatal("decoder did not process the first record before reading the second")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type gatedConversationReader struct {
+	data     []byte
+	gate     int
+	pos      int
+	release  <-chan struct{}
+	released bool
+}
+
+func (r *gatedConversationReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if !r.released && r.pos >= r.gate {
+		<-r.release
+		r.released = true
+	}
+	if r.pos >= len(r.data) {
+		return 0, io.EOF
+	}
+	limit := len(r.data)
+	if r.pos < r.gate && limit > r.gate {
+		limit = r.gate
+	}
+	if limit-r.pos > 1 {
+		limit = r.pos + 1
+	}
+	p[0] = r.data[r.pos]
+	r.pos++
+	return 1, nil
+}
 
 func TestLoadLoCoMoConversationFixtures(t *testing.T) {
 	dataset, err := LoadLoCoMo(strings.NewReader(locomoFixture))

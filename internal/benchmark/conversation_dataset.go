@@ -1,7 +1,6 @@
 package benchmark
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +23,36 @@ const (
 	locomoSourceURL      = "https://github.com/snap-research/LoCoMo"
 	longMemEvalSourceURL = "https://github.com/xiaowu0162/LongMemEval"
 )
+
+type locomoQA struct {
+	Question string   `json:"question"`
+	Evidence []string `json:"evidence"`
+}
+
+type locomoSample struct {
+	SampleID     string                     `json:"sample_id"`
+	Conversation map[string]json.RawMessage `json:"conversation"`
+	QA           []locomoQA                 `json:"qa"`
+}
+
+type locomoTurn struct {
+	Speaker string `json:"speaker"`
+	ID      string `json:"dia_id"`
+	Text    string `json:"text"`
+}
+
+type longMemEvalTurn struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type longMemEvalCase struct {
+	QuestionID         string              `json:"question_id"`
+	Question           string              `json:"question"`
+	HaystackSessionIDs []string            `json:"haystack_session_ids"`
+	HaystackSessions   [][]longMemEvalTurn `json:"haystack_sessions"`
+	AnswerSessionIDs   []string            `json:"answer_session_ids"`
+}
 
 // LoadConversationFile adapts a locally supplied upstream benchmark file. It
 // never downloads data and requires the caller to record the upstream revision
@@ -50,22 +79,17 @@ func LoadConversationFile(name, path, revision, license string) (Dataset, error)
 	if info.Size() > maxConversationDatasetBytes {
 		return Dataset{}, fmt.Errorf("local dataset exceeds %d-byte limit", maxConversationDatasetBytes)
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxConversationDatasetBytes+1))
-	if err != nil {
-		return Dataset{}, fmt.Errorf("read local dataset: %w", err)
-	}
-	if len(data) > maxConversationDatasetBytes {
-		return Dataset{}, fmt.Errorf("local dataset exceeds %d-byte limit", maxConversationDatasetBytes)
-	}
-	sum := sha256.Sum256(data)
+	limited := &io.LimitedReader{R: file, N: maxConversationDatasetBytes + 1}
+	hasher := sha256.New()
+	reader := io.TeeReader(limited, hasher)
 	var dataset Dataset
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "locomo":
-		dataset, err = LoadLoCoMo(bytes.NewReader(data))
+		dataset, err = LoadLoCoMo(reader)
 	case "longmemeval":
-		dataset, err = LoadLongMemEval(bytes.NewReader(data))
+		dataset, err = LoadLongMemEval(reader)
 	case "mira-targeted":
-		dataset, err = LoadDataset(bytes.NewReader(data))
+		dataset, err = LoadDataset(reader)
 		if err == nil && (dataset.Name != "mira-targeted" || dataset.Provenance == nil || !dataset.Provenance.InternalDiagnostic) {
 			err = fmt.Errorf("local dataset is not marked as a MIRA internal diagnostic")
 		}
@@ -75,7 +99,10 @@ func LoadConversationFile(name, path, revision, license string) (Dataset, error)
 	if err != nil {
 		return Dataset{}, err
 	}
-	provenance := &DatasetProvenance{Revision: revision, License: license, SHA256: hex.EncodeToString(sum[:])}
+	if limited.N == 0 {
+		return Dataset{}, fmt.Errorf("local dataset exceeds %d-byte limit", maxConversationDatasetBytes)
+	}
+	provenance := &DatasetProvenance{Revision: revision, License: license, SHA256: hex.EncodeToString(hasher.Sum(nil))}
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "locomo":
 		provenance.SourceURL = locomoSourceURL
@@ -94,22 +121,11 @@ func LoadConversationFile(name, path, revision, license string) (Dataset, error)
 // LoadLoCoMo adapts the official locomo10.json conversation and evidence
 // structure. QA answers are intentionally not part of the decoded types.
 func LoadLoCoMo(r io.Reader) (Dataset, error) {
-	var samples []struct {
-		SampleID     string                     `json:"sample_id"`
-		Conversation map[string]json.RawMessage `json:"conversation"`
-		QA           []struct {
-			Question string   `json:"question"`
-			Evidence []string `json:"evidence"`
-		} `json:"qa"`
-	}
-	if err := decodeConversationJSON(r, &samples); err != nil {
-		return Dataset{}, fmt.Errorf("decode LoCoMo dataset: %w", err)
-	}
 	dataset := Dataset{SchemaVersion: DatasetSchemaVersion, Name: "locomo", Version: "local", Memories: []Memory{}, Queries: []Query{}, Judgments: []Judgment{}}
-	for sampleIndex, sample := range samples {
+	if err := decodeConversationArray(r, "LoCoMo", func(sampleIndex int, sample locomoSample) error {
 		sampleID := strings.TrimSpace(sample.SampleID)
 		if sampleID == "" {
-			return Dataset{}, fmt.Errorf("LoCoMo sample[%d] has no sample_id", sampleIndex)
+			return fmt.Errorf("LoCoMo sample[%d] has no sample_id", sampleIndex)
 		}
 		wing := conversationStoreIdentifier("locomo", sampleID)
 		dialogueTurns := make(map[string]string)
@@ -125,18 +141,14 @@ func LoadLoCoMo(r io.Reader) (Dataset, error) {
 			return a < b
 		})
 		for _, sessionKey := range sessionKeys {
-			var turns []struct {
-				Speaker string `json:"speaker"`
-				ID      string `json:"dia_id"`
-				Text    string `json:"text"`
-			}
+			var turns []locomoTurn
 			if err := json.Unmarshal(sample.Conversation[sessionKey], &turns); err != nil {
-				return Dataset{}, fmt.Errorf("LoCoMo sample %q %s: %w", sampleID, sessionKey, err)
+				return fmt.Errorf("LoCoMo sample %q %s: %w", sampleID, sessionKey, err)
 			}
 			for turnIndex, turn := range turns {
 				id := strings.TrimSpace(turn.ID)
 				if id == "" || strings.TrimSpace(turn.Text) == "" {
-					return Dataset{}, fmt.Errorf("LoCoMo sample %q %s turn[%d] requires dia_id and text", sampleID, sessionKey, turnIndex)
+					return fmt.Errorf("LoCoMo sample %q %s turn[%d] requires dia_id and text", sampleID, sessionKey, turnIndex)
 				}
 				memoryID := sampleID + "/" + id
 				content := conversationTurnContent(turn.Speaker, turn.Text)
@@ -145,11 +157,11 @@ func LoadLoCoMo(r io.Reader) (Dataset, error) {
 			}
 		}
 		if len(dialogueTurns) == 0 {
-			return Dataset{}, fmt.Errorf("LoCoMo sample %q has no conversation turns", sampleID)
+			return fmt.Errorf("LoCoMo sample %q has no conversation turns", sampleID)
 		}
 		for qaIndex, qa := range sample.QA {
 			if strings.TrimSpace(qa.Question) == "" {
-				return Dataset{}, fmt.Errorf("LoCoMo sample %q qa[%d] has no question", sampleID, qaIndex)
+				return fmt.Errorf("LoCoMo sample %q qa[%d] has no question", sampleID, qaIndex)
 			}
 			if len(qa.Evidence) == 0 {
 				dataset.ExcludedQueries++
@@ -183,6 +195,9 @@ func LoadLoCoMo(r io.Reader) (Dataset, error) {
 			dataset.Queries = append(dataset.Queries, Query{ID: queryID, Text: qa.Question, Language: "en", Wing: wing, Budget: 1024})
 			dataset.Judgments = append(dataset.Judgments, judgments...)
 		}
+		return nil
+	}); err != nil {
+		return Dataset{}, err
 	}
 	if err := ValidateDataset(dataset); err != nil {
 		return Dataset{}, fmt.Errorf("adapt LoCoMo dataset: %w", err)
@@ -230,32 +245,19 @@ func splitLoCoMoEvidence(groups []string) ([]string, bool) {
 // LoadLongMemEval adapts a local LongMemEval JSON array. Only haystack sessions
 // and their IDs are decoded; answer strings are omitted by design.
 func LoadLongMemEval(r io.Reader) (Dataset, error) {
-	var cases []struct {
-		QuestionID         string   `json:"question_id"`
-		Question           string   `json:"question"`
-		HaystackSessionIDs []string `json:"haystack_session_ids"`
-		HaystackSessions   [][]struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		} `json:"haystack_sessions"`
-		AnswerSessionIDs []string `json:"answer_session_ids"`
-	}
-	if err := decodeConversationJSON(r, &cases); err != nil {
-		return Dataset{}, fmt.Errorf("decode LongMemEval dataset: %w", err)
-	}
 	dataset := Dataset{SchemaVersion: DatasetSchemaVersion, Name: "longmemeval", Version: "local", Memories: []Memory{}, Queries: []Query{}, Judgments: []Judgment{}}
-	for caseIndex, item := range cases {
+	if err := decodeConversationArray(r, "LongMemEval", func(caseIndex int, item longMemEvalCase) error {
 		questionID := strings.TrimSpace(item.QuestionID)
 		if questionID == "" || strings.TrimSpace(item.Question) == "" {
-			return Dataset{}, fmt.Errorf("LongMemEval case[%d] requires question_id and question", caseIndex)
+			return fmt.Errorf("LongMemEval case[%d] requires question_id and question", caseIndex)
 		}
 		if len(item.HaystackSessionIDs) != len(item.HaystackSessions) {
-			return Dataset{}, fmt.Errorf("LongMemEval query %q has %d session IDs but %d sessions", questionID, len(item.HaystackSessionIDs), len(item.HaystackSessions))
+			return fmt.Errorf("LongMemEval query %q has %d session IDs but %d sessions", questionID, len(item.HaystackSessionIDs), len(item.HaystackSessions))
 		}
 		abstention := strings.HasSuffix(strings.ToLower(questionID), "_abs") || len(item.AnswerSessionIDs) == 0
 		if abstention {
 			dataset.ExcludedQueries++
-			continue
+			return nil
 		}
 		wing := conversationStoreIdentifier("longmemeval", questionID)
 		memoryIDs := make(map[string]string, len(item.HaystackSessionIDs))
@@ -263,7 +265,7 @@ func LoadLongMemEval(r io.Reader) (Dataset, error) {
 		for sessionIndex, sessionID := range item.HaystackSessionIDs {
 			sessionID = strings.TrimSpace(sessionID)
 			if sessionID == "" {
-				return Dataset{}, fmt.Errorf("LongMemEval query %q has empty session ID at index %d", questionID, sessionIndex)
+				return fmt.Errorf("LongMemEval query %q has empty session ID at index %d", questionID, sessionIndex)
 			}
 			var turns []string
 			for _, turn := range item.HaystackSessions[sessionIndex] {
@@ -273,12 +275,12 @@ func LoadLongMemEval(r io.Reader) (Dataset, error) {
 				turns = append(turns, conversationTurnContent(turn.Role, turn.Content))
 			}
 			if len(turns) == 0 {
-				return Dataset{}, fmt.Errorf("LongMemEval query %q session %q has no content", questionID, sessionID)
+				return fmt.Errorf("LongMemEval query %q session %q has no content", questionID, sessionID)
 			}
 			content := strings.Join(turns, "\n")
 			if _, duplicate := memoryIDs[sessionID]; duplicate {
 				if memoryContents[sessionID] != content {
-					return Dataset{}, fmt.Errorf("LongMemEval query %q has conflicting duplicate session ID %q", questionID, sessionID)
+					return fmt.Errorf("LongMemEval query %q has conflicting duplicate session ID %q", questionID, sessionID)
 				}
 				continue
 			}
@@ -293,14 +295,17 @@ func LoadLongMemEval(r io.Reader) (Dataset, error) {
 		for _, evidenceSessionID := range item.AnswerSessionIDs {
 			memoryID, exists := memoryIDs[evidenceSessionID]
 			if !exists {
-				return Dataset{}, fmt.Errorf("LongMemEval query %q references unknown evidence session %q", queryID, evidenceSessionID)
+				return fmt.Errorf("LongMemEval query %q references unknown evidence session %q", queryID, evidenceSessionID)
 			}
 			if _, exists := seen[memoryID]; exists {
-				return Dataset{}, fmt.Errorf("LongMemEval query %q contains duplicate evidence session %q", queryID, evidenceSessionID)
+				return fmt.Errorf("LongMemEval query %q contains duplicate evidence session %q", queryID, evidenceSessionID)
 			}
 			seen[memoryID] = struct{}{}
 			dataset.Judgments = append(dataset.Judgments, Judgment{QueryID: queryID, MemoryID: memoryID, Grade: 2})
 		}
+		return nil
+	}); err != nil {
+		return Dataset{}, err
 	}
 	if err := ValidateDataset(dataset); err != nil {
 		return Dataset{}, fmt.Errorf("adapt LongMemEval dataset: %w", err)
@@ -317,17 +322,39 @@ func conversationTurnContent(speaker, text string) string {
 	return speaker + ": " + text
 }
 
-func decodeConversationJSON(r io.Reader, dest any) error {
+func decodeConversationArray[T any](r io.Reader, name string, visit func(int, T) error) error {
 	decoder := json.NewDecoder(r)
-	if err := decoder.Decode(dest); err != nil {
-		return err
+	opening, err := decoder.Token()
+	if err != nil {
+		return fmt.Errorf("decode %s dataset: %w", name, err)
+	}
+	if opening != json.Delim('[') {
+		return fmt.Errorf("decode %s dataset: top-level JSON value must be an array", name)
+	}
+	index := 0
+	for decoder.More() {
+		var item T
+		if err := decoder.Decode(&item); err != nil {
+			return fmt.Errorf("decode %s dataset item[%d]: %w", name, index, err)
+		}
+		if err := visit(index, item); err != nil {
+			return err
+		}
+		index++
+	}
+	closing, err := decoder.Token()
+	if err != nil {
+		return fmt.Errorf("decode %s dataset end: %w", name, err)
+	}
+	if closing != json.Delim(']') {
+		return fmt.Errorf("decode %s dataset: expected end of array", name)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return fmt.Errorf("trailing JSON value")
+			return fmt.Errorf("decode %s dataset: trailing JSON value", name)
 		}
-		return fmt.Errorf("trailing data: %w", err)
+		return fmt.Errorf("decode %s dataset trailing data: %w", name, err)
 	}
 	return nil
 }
