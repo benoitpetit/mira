@@ -24,7 +24,7 @@ func CompareEvaluationReports(baseline, candidate Report, seed int64, resamples 
 	if baseline.Source.Commit != candidate.Source.Commit || baseline.Source.Dirty != candidate.Source.Dirty {
 		return Report{}, fmt.Errorf("model comparison reports must use the same source revision and dirty state")
 	}
-	if !reflect.DeepEqual(baseline.Environment, candidate.Environment) {
+	if !sameRuntimeEnvironment(baseline.Environment, candidate.Environment) {
 		return Report{}, fmt.Errorf("model comparison reports must use the same runtime environment")
 	}
 	if baseline.Protocol != candidate.Protocol {
@@ -42,4 +42,12 @@ func CompareEvaluationReports(baseline, candidate Report, seed int64, resamples 
 		return Report{}, fmt.Errorf("validate compared report: %w", err)
 	}
 	return candidate, nil
+}
+
+// Host is retained as provenance but may be a per-container identifier. The
+// hardware and runtime fields determine whether reports can be compared.
+func sameRuntimeEnvironment(a, b RuntimeEnvironment) bool {
+	a.Host = ""
+	b.Host = ""
+	return reflect.DeepEqual(a, b)
 }

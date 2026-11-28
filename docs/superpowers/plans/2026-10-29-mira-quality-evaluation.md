@@ -101,8 +101,9 @@ mira-benchmark evaluate --dataset <locomo|longmemeval|mira-targeted> --data-dir 
 - [x] **Étape 1a : baseline MiniLM LoCoMo et jeu ciblé.** Le rapport LoCoMo complet et son protocole sont validés.
 - [ ] **Étape 1b : baseline MiniLM LongMemEval.** Le rapport complet reste à produire; aucun run n’est actif. Diagnostiquer l’usage mémoire avant un nouveau lancement.
 - [x] **Étape 2a : candidat multilingue sur le jeu ciblé.** Les rapports et ablations E5 du jeu ciblé sont présents.
-- [ ] **Étape 2b : candidat multilingue sur LoCoMo et LongMemEval.** Les runs complets E5 sont séquencés après la baseline LongMemEval.
-- [ ] **Étape 3 : appliquer le seuil modèle** : n’envisager un changement du défaut que si la borne basse de l’intervalle apparié à 95 % du gain est supérieure à zéro en français/mixte et au moins égale à zéro en anglais/code, et que les budgets de latence/mémoire définis avant la campagne sont respectés. Sinon, garder MiniLM par défaut et documenter l’alternative sans masquer son statut exploratoire.
+- [x] **Étape 2b1 : candidat multilingue LoCoMo.** Rapport E5 complet validé et comparé par bootstrap apparié; les cinq métriques sont significativement inférieures à MiniLM en anglais. Latence E5 environ 3,4× supérieure au p50. Ce corpus ne permet aucune conclusion sur le français/mixte.
+- [ ] **Étape 2b2 : candidat multilingue LongMemEval.** Non exécuté; attendre la baseline MiniLM LongMemEval et son diagnostic mémoire.
+- [x] **Étape 3 : appliquer le seuil modèle.** MiniLM reste le défaut : E5 échoue au garde-fou de non-régression anglaise sur LoCoMo. Aucun changement de défaut n’est retenu; l’avantage français/mixte d’E5 reste non démontré.
 - [x] **Étape 4 : garder les neuf facteurs et l’expansion activés par défaut.** Les ablations restent limitées au banc d’évaluation.
 - [x] **Étape 5 : limiter les rapports** aux agrégats, métriques et provenance; les rapports n’embarquent ni requêtes, ni mémoires, ni réponses.
 - [x] **Étape 6 : exécuter les validations locales** : Go Linux sous Docker avec CGO, SQLite, PostgreSQL et `-race`; Windows avec CGO/SQLite (et un passage complémentaire avec PostgreSQL); `node --test tests/*.test.mjs`; validation des rapports ciblés et `git diff --check`. Les deux environnements locaux passent. Le workflow GitHub Actions distant reste à exécuter : `gh auth status` signale un jeton invalide et la branche contient des changements locaux non publiés.
@@ -111,7 +112,7 @@ mira-benchmark evaluate --dataset <locomo|longmemeval|mira-targeted> --data-dir 
 
 ## Porte de fin
 
-- [ ] Les résultats réels couvrent LoCoMo, LongMemEval et le jeu diagnostic ciblé pour les deux modèles comparés.
+- [ ] Les résultats réels couvrent LoCoMo, LongMemEval et le jeu diagnostic ciblé pour les deux modèles comparés; LongMemEval reste incomplet.
 - [x] Les variantes couvrent le profil complet, chacun des neuf facteurs retiré individuellement et l’expansion séparément.
-- [ ] Tous les rapports réels valident leur provenance et ne divulguent pas le texte des données; les rapports LoCoMo MiniLM et ciblés existants sont validés.
-- [ ] Aucun changement de défaut n’est inclus sans nouvelle décision appuyée par ces rapports.
+- [ ] Tous les rapports réels valident leur provenance et ne divulguent pas le texte des données; les rapports LoCoMo MiniLM/E5 et ciblés sont validés, LongMemEval reste à produire.
+- [x] Aucun changement de défaut n’est inclus; MiniLM est conservé après la régression E5 constatée sur LoCoMo.

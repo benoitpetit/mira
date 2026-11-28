@@ -71,6 +71,27 @@ func TestCompareEvaluationReportsRejectsDifferentDatasets(t *testing.T) {
 	}
 }
 
+func TestCompareEvaluationReportsAllowsDifferentContainerHostIDs(t *testing.T) {
+	baseline, candidate := comparisonFixtureReports(t)
+	baseline.Environment.Host = "container-minilm"
+	candidate.Environment.Host = "container-e5"
+	compared, err := CompareEvaluationReports(baseline, candidate, 7, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compared.Environment.Host != "container-e5" {
+		t.Fatalf("candidate host provenance = %q, want container-e5", compared.Environment.Host)
+	}
+}
+
+func TestCompareEvaluationReportsRejectsDifferentHardwareEnvironments(t *testing.T) {
+	baseline, candidate := comparisonFixtureReports(t)
+	candidate.Environment.CPUModel = "different CPU"
+	if _, err := CompareEvaluationReports(baseline, candidate, 7, 1000); err == nil {
+		t.Fatal("reports from different hardware environments were compared")
+	}
+}
+
 func comparisonFixtureReports(t *testing.T) (Report, Report) {
 	t.Helper()
 	dataset := Dataset{
