@@ -75,6 +75,6 @@
 - Artifacts: benchmark report under the configured benchmark output directory.
 
 - [x] Run `go test -tags fts5 ./pkg/mira ./internal/usecases/interactors ./internal/benchmark` and record host/toolchain limitations without masking failures.
-- [x] With the pinned model available, run a bounded diagnostic on representative LongMemEval data and compare ingestion throughput against the available prior-run measurements; mark the comparison unavailable if no comparable baseline exists, without treating the diagnostic as a corpus result.
-- [ ] Run the complete LongMemEval quality evaluation only after the diagnostic finishes and the Docker/runtime environment is available.
+- [x] With the pinned model available, run a bounded diagnostic on representative LongMemEval data and compare ingestion throughput against the available prior-run measurements; mark the comparison unavailable if no comparable baseline exists, without treating the diagnostic as a corpus result. The 2026-11-29 mini profile indexed 99 sampled memories in 12m15s, but uses a reduced evidence/distractor corpus and is not a full-corpus throughput comparison.
+- [ ] Run the complete LongMemEval quality evaluation only after the diagnostic finishes and the Docker/runtime environment is available. The mini diagnostic is complete; the full run remains deferred because prior execution projected roughly 43 hours.
 - [ ] Validate the full report with `mira-benchmark validate --report <report>`; `--official` is reserved for the checked-in synthetic-v1 release report and rejects LongMemEval by design. Report any missing corpus/model provenance or failed queries.
