@@ -1,9 +1,8 @@
 # Conception : mini corpus diagnostic LongMemEval
 
-**Statut :** conception approuvée et profil mini implémenté. Le premier
-lancement natif Windows a sélectionné l'échantillon, puis a échoué avant le
-calcul des embeddings (limitation Windows de Badger); aucun rapport de
-performance ou de qualité n'a été produit.
+**Statut :** conception approuvée, profil mini implémenté et premier run
+diagnostique terminé sous Debian. Le rapport local est valide; ses métriques
+restent limitées à dix questions et ne constituent pas une baseline complète.
 
 ## Intention
 
@@ -56,14 +55,34 @@ en 25 min 38. Le run complet a été interrompu après environ 21 h, à 10 873 s
   nécessaire. Le score ne sera jamais présenté comme un résultat LongMemEval
   complet.
 
-## Premier lancement
+## Premier lancement et mesures
 
 Le lancement natif Windows a sélectionné 10 questions sur 470, avec 19
 sessions de preuve et 80 distracteurs, soit 99 mémoires sur 22 407. Il s'est
-arrêté avant la première mesure d'encodage: Cybertron ouvre le dépôt Badger en
-lecture seule et Badger v3 renvoie `Read-only mode is not supported on
-Windows`. Aucun temps d'indexation, score ou rapport n'est disponible. Un
-lancement Linux reste nécessaire pour mesurer le temps réel du profil.
+arrêté avant la mesure: Cybertron ouvre le dépôt Badger en lecture seule et
+Badger v3 renvoie `Read-only mode is not supported on Windows`.
+
+Le run borné sous Debian (4 CPU, limite mémoire 6 Gio, MiniLM verrouillé) a
+indexé les 99 mémoires en **12 min 15 s** et exécuté les dix rappels sans
+échec. Il a utilisé zéro warm-up et une répétition. Résultats diagnostiques:
+
+- Recall@5 : 0,76; Recall@10 : 0,9167; MRR : 0,55; nDCG@10 : 0,6069.
+- Démarrage application : 7,88 s; encodage passage : 9,44 s; encodage question
+  : 30,75 ms. Chaque valeur ne comporte qu'une mesure.
+- Mémoire résidente échantillonnée après le run : 3,95 Gio; ce n'est pas une
+  mesure du pic mémoire.
+- Le rapport local
+  `benchmarks/results/longmemeval-full-mini-diagnostic-20261129T214456Z.json`
+  a passé `mira-benchmark validate` (`Report is valid`). Il décrit 10/470
+  questions, 19 preuves et 80 distracteurs, avec la graine 42.
+
+Le rapport enregistre `source.dirty=true`, alors que le checkout Windows était
+propre au commit `1d51ecb`. Vérification: Git dans Debian, avec
+`core.autocrlf` non configuré, marque les fichiers du checkout monté comme
+modifiés; le statut devient propre avec `core.autocrlf=true`. Ce marqueur est
+un effet de normalisation des fins de ligne entre hôte et conteneur. Le rapport
+est gardé comme diagnostic local, pas comme résultat officiel ou baseline
+complète.
 
 ## Hors périmètre et garde-fous
 
