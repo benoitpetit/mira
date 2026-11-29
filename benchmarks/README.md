@@ -279,6 +279,35 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --out-dir benchmarks/results
 ```
 
+For a broader but still small LongMemEval diagnostic, use `--profile mini`.
+It selects ten eligible questions across small, medium, and large haystacks,
+keeps every judged evidence session, and adds up to eight deterministic
+distractor sessions per question. It uses zero warmups and one recall per
+question. Tune the size with `--sample-queries N` and
+`--distractors-per-query N`; zero distractors keeps only evidence. The source
+corpus is sampled in memory and is not rewritten. Reports record the source and
+selected counts, seed, and method, and are named `mini-diagnostic`. Their scores
+are for early screening only: removing distractors can make retrieval easier,
+so they are not comparable to the full-corpus baseline.
+
+```bash
+go run -tags fts5 ./cmd/mira-benchmark evaluate \
+  --dataset longmemeval \
+  --data-dir benchmarks/data/longmemeval \
+  --file longmemeval_s_cleaned.json \
+  --revision 98d7416c24c778c2fee6e6f3006e7a073259d48f \
+  --license MIT \
+  --model sentence-transformers/all-MiniLM-L6-v2 \
+  --model-dir benchmarks/data/models/sentence-transformers/all-MiniLM-L6-v2 \
+  --model-lock benchmarks/models/all-MiniLM-L6-v2.lock.json \
+  --profile mini --sample-queries 10 --distractors-per-query 8 --ablation full \
+  --out-dir benchmarks/results
+```
+
+Native Windows runs currently stop during Cybertron model initialization:
+Badger's read-only embedding store is unsupported on Windows. Run this
+evaluation on Linux until that dependency path supports Windows.
+
 The full-profile runner requires the exact source revision and license label,
 uses pinned local model artifacts, creates disposable SQLite storage, and
 writes an aggregate report without conversation/query text:

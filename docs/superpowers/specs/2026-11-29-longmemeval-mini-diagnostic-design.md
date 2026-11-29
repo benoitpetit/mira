@@ -1,6 +1,9 @@
 # Conception : mini corpus diagnostic LongMemEval
 
-**Statut :** proposition à valider par Benoît avant implémentation.
+**Statut :** conception approuvée et profil mini implémenté. Le premier
+lancement natif Windows a sélectionné l'échantillon, puis a échoué avant le
+calcul des embeddings (limitation Windows de Badger); aucun rapport de
+performance ou de qualité n'a été produit.
 
 ## Intention
 
@@ -32,7 +35,7 @@ en 25 min 38. Le run complet a été interrompu après environ 21 h, à 10 873 s
    le gain n’est pas encore mesuré. À envisager si un score complet reste
    nécessaire.
 
-## Comportement proposé
+## Comportement implémenté
 
 - Ajouter un profil explicite `--profile mini`; les profils `smoke` et `full`
   gardent leur comportement actuel.
@@ -52,6 +55,15 @@ en 25 min 38. Le run complet a été interrompu après environ 21 h, à 10 873 s
   le premier run, puis ajuster le nombre de questions ou de distracteurs si
   nécessaire. Le score ne sera jamais présenté comme un résultat LongMemEval
   complet.
+
+## Premier lancement
+
+Le lancement natif Windows a sélectionné 10 questions sur 470, avec 19
+sessions de preuve et 80 distracteurs, soit 99 mémoires sur 22 407. Il s'est
+arrêté avant la première mesure d'encodage: Cybertron ouvre le dépôt Badger en
+lecture seule et Badger v3 renvoie `Read-only mode is not supported on
+Windows`. Aucun temps d'indexation, score ou rapport n'est disponible. Un
+lancement Linux reste nécessaire pour mesurer le temps réel du profil.
 
 ## Hors périmètre et garde-fous
 

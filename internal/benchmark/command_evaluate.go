@@ -16,8 +16,9 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	fs.SetOutput(stderr)
 	datasetName := fs.String("dataset", "", "dataset: locomo, longmemeval, or mira-targeted")
 	dataDir := fs.String("data-dir", "", "local directory containing the dataset file")
-	profile := fs.String("profile", "smoke", "evaluation profile: smoke (default) or full")
-	sampleQueries := fs.Int("sample-queries", 1, "queries in the deterministic smoke sample")
+	profile := fs.String("profile", "smoke", "evaluation profile: smoke (default), mini (LongMemEval diagnostic), or full")
+	sampleQueries := fs.Int("sample-queries", 1, "queries in the deterministic smoke/mini sample")
+	distractorsPerQuery := fs.Int("distractors-per-query", 8, "non-evidence sessions per query in the mini diagnostic profile")
 	fileName := fs.String("file", "", "dataset filename within data-dir")
 	revision := fs.String("revision", "", "upstream dataset revision or commit")
 	license := fs.String("license", "", "license identifier for this local dataset copy")
@@ -38,7 +39,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	}
 	name := strings.ToLower(strings.TrimSpace(*datasetName))
 	profileName := strings.ToLower(strings.TrimSpace(*profile))
-	if profileName != "full" && profileName != "smoke" {
+	if profileName != "full" && profileName != "smoke" && profileName != "mini" {
 		return fmt.Errorf("unsupported evaluation profile %q", *profile)
 	}
 	if name != "locomo" && name != "longmemeval" && name != "mira-targeted" {
@@ -50,12 +51,24 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	if strings.TrimSpace(*outputDir) == "" {
 		return fmt.Errorf("--out-dir is required")
 	}
-	if profileName == "smoke" {
+	if profileName == "mini" && name != "longmemeval" {
+		return fmt.Errorf("the mini diagnostic profile currently supports only LongMemEval")
+	}
+	if profileName != "mini" && provided["distractors-per-query"] {
+		return fmt.Errorf("--distractors-per-query is supported only with --profile mini")
+	}
+	if profileName == "smoke" || profileName == "mini" {
 		if !strings.EqualFold(strings.TrimSpace(*ablation), "full") {
-			return fmt.Errorf("the smoke profile requires --ablation full")
+			return fmt.Errorf("the %s profile requires --ablation full", profileName)
+		}
+		if profileName == "mini" && !provided["sample-queries"] {
+			*sampleQueries = 10
 		}
 		if *sampleQueries < 1 {
 			return fmt.Errorf("--sample-queries must be positive")
+		}
+		if profileName == "mini" && *distractorsPerQuery < 0 {
+			return fmt.Errorf("--distractors-per-query cannot be negative")
 		}
 		if !provided["warmups"] {
 			*warmups = 0
@@ -134,6 +147,17 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 			SelectedQueryCount:   len(dataset.Queries),
 		}
 		fmt.Fprintf(stdout, "Smoke profile: selected %d of %d eligible queries; memories=%d; warmups=%d; repetitions=%d; use --profile full for the full corpus\n", len(dataset.Queries), sourceQueryCount, len(dataset.Memories), *warmups, *repetitions)
+	} else if profileName == "mini" {
+		const sampleSeed int64 = 42
+		var sample DatasetSample
+		dataset, sample, err = sampleLongMemEvalMini(dataset, *sampleQueries, *distractorsPerQuery, sampleSeed)
+		if err != nil {
+			return fmt.Errorf("select LongMemEval mini diagnostic sample: %w", err)
+		}
+		manifestSeed = sampleSeed
+		manifestGenerator += "-" + miniDiagnosticSampleMethod
+		datasetSample = &sample
+		fmt.Fprintf(stdout, "Mini diagnostic profile: queries=%d/%d; evidence=%d; distractors=%d (up to %d/query); memories=%d/%d; warmups=%d; repetitions=%d; diagnostic only\n", sample.SelectedQueryCount, sample.PopulationQueryCount, sample.EvidenceMemoryCount, sample.DistractorMemoryCount, sample.DistractorsPerQuery, len(dataset.Memories), sample.PopulationMemoryCount, *warmups, *repetitions)
 	}
 	manifest, err := BuildManifest(dataset, manifestSeed, manifestGenerator)
 	if err != nil {
@@ -248,6 +272,9 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		report.Benchmark.Variant = variant.Name
 		if profileName == "smoke" {
 			report.Benchmark.Variant += "-smoke"
+			report.Dataset.Sample = datasetSample
+		} else if profileName == "mini" {
+			report.Benchmark.Variant += "-mini-diagnostic"
 			report.Dataset.Sample = datasetSample
 		}
 		report.Run.Track = "all"

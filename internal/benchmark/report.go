@@ -63,10 +63,14 @@ type DatasetIdentity struct {
 }
 
 type DatasetSample struct {
-	Method               string `json:"method"`
-	Seed                 int64  `json:"seed"`
-	PopulationQueryCount int    `json:"population_query_count"`
-	SelectedQueryCount   int    `json:"selected_query_count"`
+	Method                string `json:"method"`
+	Seed                  int64  `json:"seed"`
+	PopulationQueryCount  int    `json:"population_query_count"`
+	SelectedQueryCount    int    `json:"selected_query_count"`
+	PopulationMemoryCount int    `json:"population_memory_count,omitempty"`
+	EvidenceMemoryCount   int    `json:"evidence_memory_count,omitempty"`
+	DistractorMemoryCount int    `json:"distractor_memory_count"`
+	DistractorsPerQuery   int    `json:"distractors_per_query"`
 }
 type RuntimeEnvironment struct {
 	MiraVersion     string   `json:"mira_version"`
@@ -197,6 +201,24 @@ func ValidateReport(r Report) error {
 		}
 		if sample.SelectedQueryCount != r.Dataset.QueryCount {
 			return fmt.Errorf("dataset sample selected query count must match dataset query_count")
+		}
+		if sample.PopulationMemoryCount < 0 || sample.EvidenceMemoryCount < 0 || sample.DistractorMemoryCount < 0 || sample.DistractorsPerQuery < 0 {
+			return fmt.Errorf("dataset sample memory counts cannot be negative")
+		}
+		if sample.Method == miniDiagnosticSampleMethod {
+			tooManyDistractors := false
+			maxInt := int(^uint(0) >> 1)
+			if sample.DistractorsPerQuery > 0 && sample.SelectedQueryCount <= maxInt/sample.DistractorsPerQuery {
+				tooManyDistractors = sample.DistractorMemoryCount > sample.SelectedQueryCount*sample.DistractorsPerQuery
+			} else if sample.DistractorsPerQuery == 0 {
+				tooManyDistractors = sample.DistractorMemoryCount > 0
+			}
+			memoryCountsMismatch := r.Dataset.MemoryCount < 1 ||
+				sample.EvidenceMemoryCount > r.Dataset.MemoryCount ||
+				sample.DistractorMemoryCount != r.Dataset.MemoryCount-sample.EvidenceMemoryCount
+			if sample.PopulationMemoryCount < r.Dataset.MemoryCount || sample.EvidenceMemoryCount < 1 || memoryCountsMismatch || tooManyDistractors {
+				return fmt.Errorf("mini diagnostic sample memory counts are inconsistent")
+			}
 		}
 	}
 	if r.Dataset.SourceURL != "" && (strings.TrimSpace(r.Dataset.SourceRevision) == "" || strings.TrimSpace(r.Dataset.SourceLicense) == "") {
