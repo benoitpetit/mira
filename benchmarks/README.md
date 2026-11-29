@@ -175,11 +175,12 @@ from `Memories` for local measurement.
 
 `mira-benchmark evaluate` defaults to `--profile smoke`, which samples one
 deterministic query; `--sample-queries N` expands it. Use `--profile full` to
-evaluate every eligible query. The separate `--ablation` option supports
-`full`, `all`, and an individual `without-<factor>` setting. `all` runs the
-full profile, each of the nine single-factor ablations, and query expansion
-disabled. Ablations affect only the isolated benchmark application; product
-defaults remain unchanged. Each ablation report includes a paired bootstrap
+evaluate every eligible query.
+The `--ablation` option supports `full`, `all`, and an individual
+setting named `without-<factor>`. `all` runs the full profile, each of the nine
+single-factor ablations, and query expansion disabled. Ablations affect only
+the isolated benchmark application; product defaults remain unchanged. Each
+ablation report includes a paired bootstrap
 comparison with the full profile.
 Reports also contain passage/query encoding samples, application startup time,
 process memory, and recall latency samples. `mira-benchmark compare` compares
