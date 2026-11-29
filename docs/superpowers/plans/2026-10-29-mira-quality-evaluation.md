@@ -99,10 +99,10 @@ mira-benchmark evaluate --dataset <locomo|longmemeval|mira-targeted> --data-dir 
 - Test : `internal/benchmark/report_test.go`
 
 - [x] **Étape 1a : baseline MiniLM LoCoMo et jeu ciblé.** Le rapport LoCoMo complet et son protocole sont validés.
-- [ ] **Étape 1b : baseline MiniLM LongMemEval.** Le rapport complet reste à produire; aucun run n’est actif. Diagnostiquer l’usage mémoire avant un nouveau lancement.
+- [ ] **Étape 1b : baseline MiniLM LongMemEval complète.** Le run de 2026-11-28 a été arrêté après environ 21 h à 10 873/22 407 mémoires, sans rapport. Le smoke par défaut validé `benchmarks/results/longmemeval-full-smoke-20261129T152742Z.json` couvre 1 requête/48 mémoires; il ne remplace pas la baseline complète.
 - [x] **Étape 2a : candidat multilingue sur le jeu ciblé.** Les rapports et ablations E5 du jeu ciblé sont présents.
 - [x] **Étape 2b1 : candidat multilingue LoCoMo.** Rapport E5 complet validé et comparé par bootstrap apparié; les cinq métriques sont significativement inférieures à MiniLM en anglais. Latence E5 environ 3,4× supérieure au p50. Ce corpus ne permet aucune conclusion sur le français/mixte.
-- [ ] **Étape 2b2 : candidat multilingue LongMemEval.** Non exécuté; attendre la baseline MiniLM LongMemEval et son diagnostic mémoire.
+- [x] **Étape 2b2 : candidat multilingue LongMemEval.** Non exécuté après l’échec d’E5 au seuil de non-régression anglaise et à la porte de latence sur LoCoMo; MiniLM reste le défaut.
 - [x] **Étape 3 : appliquer le seuil modèle.** MiniLM reste le défaut : E5 échoue au garde-fou de non-régression anglaise sur LoCoMo. Aucun changement de défaut n’est retenu; l’avantage français/mixte d’E5 reste non démontré.
 - [x] **Étape 4 : garder les neuf facteurs et l’expansion activés par défaut.** Les ablations restent limitées au banc d’évaluation.
 - [x] **Étape 5 : limiter les rapports** aux agrégats, métriques et provenance; les rapports n’embarquent ni requêtes, ni mémoires, ni réponses.
@@ -112,7 +112,7 @@ mira-benchmark evaluate --dataset <locomo|longmemeval|mira-targeted> --data-dir 
 
 ## Porte de fin
 
-- [ ] Les résultats réels couvrent LoCoMo, LongMemEval et le jeu diagnostic ciblé pour les deux modèles comparés; LongMemEval reste incomplet.
+- [ ] Les résultats réels couvrent LoCoMo, LongMemEval et le jeu diagnostic ciblé; la comparaison E5 LongMemEval est écartée après l’échec du garde-fou LoCoMo, et la baseline LongMemEval complète reste ouverte.
 - [x] Les variantes couvrent le profil complet, chacun des neuf facteurs retiré individuellement et l’expansion séparément.
 - [ ] Tous les rapports réels valident leur provenance et ne divulguent pas le texte des données; les rapports LoCoMo MiniLM/E5 et ciblés sont validés, LongMemEval reste à produire.
 - [x] Aucun changement de défaut n’est inclus; MiniLM est conservé après la régression E5 constatée sur LoCoMo.

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Make embedding compatibility and re-embedding state explicit so a configured model is checked against persisted vectors before recall.
+- Default conversation benchmarks to a deterministic one-query smoke sample; use `--profile full` for all eligible queries.
 - Harden local HTTP/SSE transport checks and shared-daemon lifecycle handling.
 
 ### Fixed

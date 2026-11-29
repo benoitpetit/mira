@@ -173,11 +173,14 @@ resolve to a conversation turn/session; excluded questions are counted in the
 dataset report. The resulting `Dataset` keeps queries and judgments separate
 from `Memories` for local measurement.
 
-`mira-benchmark evaluate` supports `full`, `all`, and an individual
-`without-<factor>` profile. `all` runs the full profile, each of the nine
-single-factor ablations, and query expansion disabled. Ablations affect only
-the isolated benchmark application; product defaults remain unchanged. Each
-ablation report includes a paired bootstrap comparison with the full profile.
+`mira-benchmark evaluate` defaults to `--profile smoke`, which samples one
+deterministic query; `--sample-queries N` expands it. Use `--profile full` to
+evaluate every eligible query. The separate `--ablation` option supports
+`full`, `all`, and an individual `without-<factor>` setting. `all` runs the
+full profile, each of the nine single-factor ablations, and query expansion
+disabled. Ablations affect only the isolated benchmark application; product
+defaults remain unchanged. Each ablation report includes a paired bootstrap
+comparison with the full profile.
 Reports also contain passage/query encoding samples, application startup time,
 process memory, and recall latency samples. `mira-benchmark compare` compares
 two compatible full-profile reports (for example MiniLM and a multilingual
@@ -191,6 +194,7 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --dataset mira-targeted \
   --data-dir benchmarks/datasets \
   --model sentence-transformers/all-MiniLM-L6-v2 \
+  --profile full \
   --ablation all \
   --out-dir benchmarks/results
 ```
@@ -204,6 +208,7 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --model intfloat/multilingual-e5-small \
   --model-dir benchmarks/data/models/intfloat/multilingual-e5-small \
   --model-lock benchmarks/models/multilingual-e5-small.lock.json \
+  --profile full \
   --ablation full \
   --out-dir benchmarks/results
 ```
@@ -244,16 +249,19 @@ production SLO or a model-selection decision. As of 2026-11-16, no complete
 LongMemEval MiniLM report is available and no campaign is running. A Linux
 attempt decoded the corpus and loaded MiniLM, then was stopped before indexing
 or recall when host physical free RAM reached 0.11 GiB; it produced no report.
-Native Windows cannot open Cybertron's read-only model store. Full E5 runs and
-paired comparisons remain pending until the memory peak is understood or a
-host with substantially more free physical RAM is available.
+Native Windows cannot open Cybertron's read-only model store. The full
+MiniLM/E5 LoCoMo comparison completed on 2026-11-28 and favored MiniLM on both
+retrieval quality and latency; an E5 LongMemEval campaign is not planned.
 
 The full LongMemEval MiniLM run started on 2026-11-28 was stopped on
 2026-11-29 after about 21 hours, with 10,873 of 22,407 memories stored and no
-report. A deterministic smoke profile now samples five eligible queries and
-their complete haystacks, uses zero warmups and one recall per query, and logs
-memory/query progress. Its report records the sampling method and seed and is
-not a substitute for full-corpus quality evidence.
+report. The default `smoke` profile now samples one deterministic eligible
+query and its complete haystack from any supported conversation dataset, uses
+zero warmups and one recall, and logs memory/query progress. Increase the
+sample with `--sample-queries N`. Use `--profile full` to run every eligible
+query. Smoke reports include the sampling method and seed and are diagnostic;
+they do not provide full-corpus quality evidence. The five-query smoke report
+below predates the one-query default.
 
 Run the smoke profile with:
 
@@ -267,7 +275,7 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --model sentence-transformers/all-MiniLM-L6-v2 \
   --model-dir benchmarks/data/models/sentence-transformers/all-MiniLM-L6-v2 \
   --model-lock benchmarks/models/all-MiniLM-L6-v2.lock.json \
-  --profile smoke --ablation full \
+  --profile smoke --sample-queries 1 --ablation full \
   --out-dir benchmarks/results
 ```
 
@@ -284,7 +292,7 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --model sentence-transformers/all-MiniLM-L6-v2 \
   --model-dir benchmarks/data/models/sentence-transformers/all-MiniLM-L6-v2 \
   --model-lock benchmarks/models/all-MiniLM-L6-v2.lock.json \
-  --ablation full --warmups 1 --repetitions 3 \
+  --profile full --ablation full --warmups 1 --repetitions 3 \
   --out-dir benchmarks/results
 
 go run -tags fts5 ./cmd/mira-benchmark evaluate \
@@ -296,7 +304,7 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --model sentence-transformers/all-MiniLM-L6-v2 \
   --model-dir benchmarks/data/models/sentence-transformers/all-MiniLM-L6-v2 \
   --model-lock benchmarks/models/all-MiniLM-L6-v2.lock.json \
-  --ablation full --warmups 1 --repetitions 3 \
+  --profile full --ablation full --warmups 1 --repetitions 3 \
   --out-dir benchmarks/results
 
 go run -tags fts5 ./cmd/mira-benchmark evaluate \
@@ -305,7 +313,7 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --model sentence-transformers/all-MiniLM-L6-v2 \
   --model-dir benchmarks/data/models/sentence-transformers/all-MiniLM-L6-v2 \
   --model-lock benchmarks/models/all-MiniLM-L6-v2.lock.json \
-  --ablation all --warmups 1 --repetitions 3 \
+  --profile full --ablation all --warmups 1 --repetitions 3 \
   --out-dir benchmarks/results
 ```
 

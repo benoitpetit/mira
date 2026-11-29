@@ -16,7 +16,8 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	fs.SetOutput(stderr)
 	datasetName := fs.String("dataset", "", "dataset: locomo, longmemeval, or mira-targeted")
 	dataDir := fs.String("data-dir", "", "local directory containing the dataset file")
-	profile := fs.String("profile", "full", "evaluation profile: full or smoke (5 deterministic LongMemEval queries)")
+	profile := fs.String("profile", "smoke", "evaluation profile: smoke (default) or full")
+	sampleQueries := fs.Int("sample-queries", 1, "queries in the deterministic smoke sample")
 	fileName := fs.String("file", "", "dataset filename within data-dir")
 	revision := fs.String("revision", "", "upstream dataset revision or commit")
 	license := fs.String("license", "", "license identifier for this local dataset copy")
@@ -50,11 +51,11 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		return fmt.Errorf("--out-dir is required")
 	}
 	if profileName == "smoke" {
-		if name != "longmemeval" {
-			return fmt.Errorf("the smoke profile currently supports only LongMemEval")
-		}
 		if !strings.EqualFold(strings.TrimSpace(*ablation), "full") {
 			return fmt.Errorf("the smoke profile requires --ablation full")
+		}
+		if *sampleQueries < 1 {
+			return fmt.Errorf("--sample-queries must be positive")
 		}
 		if !provided["warmups"] {
 			*warmups = 0
@@ -120,19 +121,19 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	var datasetSample *DatasetSample
 	if profileName == "smoke" {
 		const sampleSeed int64 = 42
-		dataset, err = sampleDatasetQueries(dataset, 5, sampleSeed)
+		dataset, err = sampleDatasetQueries(dataset, *sampleQueries, sampleSeed)
 		if err != nil {
-			return fmt.Errorf("select LongMemEval smoke sample: %w", err)
+			return fmt.Errorf("select conversation smoke sample: %w", err)
 		}
 		manifestSeed = sampleSeed
 		manifestGenerator += "-sha256-query-sample-v1"
 		datasetSample = &DatasetSample{
-			Method:               "sha256-query-id",
+			Method:               "sha256-query-id-v1",
 			Seed:                 sampleSeed,
 			PopulationQueryCount: sourceQueryCount,
 			SelectedQueryCount:   len(dataset.Queries),
 		}
-		fmt.Fprintf(stdout, "Smoke profile: selected %d of %d eligible queries; memories=%d; warmups=%d; repetitions=%d\n", len(dataset.Queries), sourceQueryCount, len(dataset.Memories), *warmups, *repetitions)
+		fmt.Fprintf(stdout, "Smoke profile: selected %d of %d eligible queries; memories=%d; warmups=%d; repetitions=%d; use --profile full for the full corpus\n", len(dataset.Queries), sourceQueryCount, len(dataset.Memories), *warmups, *repetitions)
 	}
 	manifest, err := BuildManifest(dataset, manifestSeed, manifestGenerator)
 	if err != nil {
