@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserve safe embedding migration and vector-store fallback behavior across SQLite and PostgreSQL.
 - Protect Windows local-auth token files and validate request Host/Origin values for local HTTP services.
+- Load local BERT/MiniLM and E5 models on Windows through a temporary writable
+  copy of Cybertron's Badger embedding repository; close and remove the copy
+  with the embedder.
 
 ## [0.8.6] - 2026-10-07
 

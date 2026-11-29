@@ -68,10 +68,11 @@
 - Modify: `docs/superpowers/specs/2026-11-29-longmemeval-mini-diagnostic-design.md`
 - Artifact: one report under `benchmarks/results/`
 
-- [x] Document the mini profile command, the evidence/distractor sampling rule, why its metrics cannot stand in for full-corpus quality, and the current Windows model-loader limitation.
+- [x] Document the mini profile command, the evidence/distractor sampling rule, why its metrics cannot stand in for full-corpus quality, and the Windows model-loader workaround.
 - [x] Build with `go build -tags fts5 ./cmd/mira-benchmark` (successful).
 - [x] Run only the mini profile on the existing local LongMemEval file and pinned MiniLM model using `--sample-queries 10 --distractors-per-query 8`; the native Windows attempt selected 10/470 queries and 99/22,407 memories, then hit Badger v3's Windows read-only limitation.
 - [x] Run the bounded mini profile in Debian, track it until exit, keep the report local (ignored by `benchmarks/results/*.json`), validate it, and record the outcome in the spec. It indexed 99 memories in 12m15s; all 10 recalls completed and report validation passed. No full-profile run was started.
+- [x] Make standard BERT/MiniLM and E5 embedding stores load on Windows through a temporary writable repository copy. A native MiniLM encode returned 384 values and confirmed that the temporary copy was removed on close. The one-query benchmark reached app initialization after loading the model, then stopped because this local Go environment has CGO disabled and the SQLite driver requires CGO.
 - [x] Commit the sampler, CLI, and documentation changes locally on `main`.
 
 The generated report is diagnostic only. It records `source.dirty=true` because Git in Debian sees the Windows-mounted checkout's line endings as changes with `core.autocrlf` unset; the host checkout is clean, and Debian reports clean status with `core.autocrlf=true`.

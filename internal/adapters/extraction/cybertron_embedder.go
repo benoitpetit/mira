@@ -5,16 +5,19 @@ package extraction
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
 	"github.com/benoitpetit/mira/internal/usecases/ports"
+	"github.com/dgraph-io/badger/v3"
 	"github.com/nlpodyssey/cybertron/pkg/models/bert"
 	"github.com/nlpodyssey/cybertron/pkg/tasks"
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
@@ -96,6 +99,7 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 	// Check if model already exists locally
 	modelPath := filepath.Join(opts.ModelsDir, opts.ModelName)
 	modelExists := validModelConfig(filepath.Join(modelPath, "config.json"))
+	modelDownloaded := false
 	e5Model := strings.Contains(strings.ToLower(opts.ModelName), "multilingual-e5-")
 	if e5Model && !modelExists {
 		return nil, fmt.Errorf("multilingual E5 must be installed from a pinned local model directory before loading")
@@ -133,7 +137,18 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		if e5Model {
 			return loadE5TextEncoding(modelPath)
 		}
-		return tasks.Load[textencoding.Interface](&tasks.Config{ModelsDir: opts.ModelsDir, ModelName: opts.ModelName})
+		if runtime.GOOS == "windows" && hasConvertedBertModel(modelPath) {
+			return loadBertTextEncoding(modelPath)
+		}
+		loaded, err := tasks.Load[textencoding.Interface](&tasks.Config{ModelsDir: opts.ModelsDir, ModelName: opts.ModelName})
+		if err == nil || runtime.GOOS != "windows" || !errors.Is(err, badger.ErrWindowsNotSupported) {
+			return loaded, err
+		}
+		// Cybertron's read-only Badger stores cannot open on Windows. Its load
+		// path has already downloaded/converted missing models before that error.
+		modelDownloaded = !modelExists
+		modelExists = validModelConfig(filepath.Join(modelPath, "config.json"))
+		return loadBertTextEncoding(modelPath)
 	}
 
 	// Load the first model instance (triggers download if needed for standard models)
@@ -156,8 +171,12 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		mi, err := loadModel()
 		if err != nil {
 			// Finalize already loaded models on error
+			var cleanupErr error
 			for _, loaded := range models {
-				tasks.Finalize(loaded)
+				cleanupErr = errors.Join(cleanupErr, finalizeTextEncoding(loaded))
+			}
+			if cleanupErr != nil {
+				err = fmt.Errorf("%w (model cleanup failed: %v)", err, cleanupErr)
 			}
 			return nil, fmt.Errorf("failed to load cybertron model instance %d: %w", i+1, err)
 		}
@@ -165,13 +184,17 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 	}
 	tokenizer, maxSequenceTokens, err := loadTokenizer(modelPath, e5Model)
 	if err != nil {
+		var cleanupErr error
 		for _, loaded := range models {
-			tasks.Finalize(loaded)
+			cleanupErr = errors.Join(cleanupErr, finalizeTextEncoding(loaded))
+		}
+		if cleanupErr != nil {
+			err = fmt.Errorf("%w (model cleanup failed: %v)", err, cleanupErr)
 		}
 		return nil, fmt.Errorf("load tokenizer for model %s: %w", opts.ModelName, err)
 	}
 
-	if !modelExists {
+	if !modelExists || modelDownloaded {
 		log.Printf("[Embedder] Model downloaded and loaded successfully (%d instances)", opts.PoolSize)
 	} else {
 		log.Printf("[Embedder] Model loaded from cache (%d instances)", opts.PoolSize)
@@ -194,6 +217,40 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		lifecycleCtx:      lifecycleCtx,
 		lifecycleCancel:   lifecycleCancel,
 	}, nil
+}
+
+func hasConvertedBertModel(modelPath string) bool {
+	for _, name := range []string{"config.json", "tokenizer_config.json", "vocab.txt", "spago_model.bin"} {
+		info, err := os.Stat(filepath.Join(modelPath, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	repoPath := filepath.Join(modelPath, "repo")
+	for _, store := range []string{
+		"store_cG9zaXRpb25z",
+		"store_dG9rZW5fdHlwZXM",
+		"store_dG9rZW5z",
+	} {
+		storePath := filepath.Join(repoPath, store)
+		info, err := os.Stat(storePath)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		entries, err := os.ReadDir(storePath)
+		if err != nil || len(entries) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func finalizeTextEncoding(model textencoding.Interface) error {
+	if closer, ok := model.(interface{ Close() error }); ok {
+		return closer.Close()
+	}
+	tasks.Finalize(model)
+	return nil
 }
 
 func loadTokenizer(modelPath string, e5Model bool) (tokenizers.Tokenizer, int, error) {
@@ -503,7 +560,7 @@ func (c *CybertronEmbedder) CloseContext(ctx context.Context) error {
 				drained = append(drained, <-c.modelPool)
 			}
 			for _, m := range drained {
-				tasks.Finalize(m)
+				c.closeErr = errors.Join(c.closeErr, finalizeTextEncoding(m))
 			}
 			close(c.modelPool)
 			close(c.closeDone)

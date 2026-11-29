@@ -249,9 +249,14 @@ production SLO or a model-selection decision. As of 2026-11-16, no complete
 LongMemEval MiniLM report is available and no campaign is running. A Linux
 attempt decoded the corpus and loaded MiniLM, then was stopped before indexing
 or recall when host physical free RAM reached 0.11 GiB; it produced no report.
-Native Windows cannot open Cybertron's read-only model store. The full
-MiniLM/E5 LoCoMo comparison completed on 2026-11-28 and favored MiniLM on both
-retrieval quality and latency; an E5 LongMemEval campaign is not planned.
+The full MiniLM/E5 LoCoMo comparison completed on 2026-11-28 and favored
+MiniLM on both retrieval quality and latency; an E5 LongMemEval campaign is
+not planned. Native Windows MiniLM loading now uses a disposable writable
+copy of the pinned embedding repository because Badger v3 does not support
+read-only mode on Windows. A native encode produced the expected 384 values
+and removed its temporary repository on close. The benchmark command also
+needs CGO for its SQLite backend; the local Go environment has CGO disabled,
+so its one-query end-to-end check stopped at SQLite initialization.
 
 The full LongMemEval MiniLM run started on 2026-11-28 was stopped on
 2026-11-29 after about 21 hours, with 10,873 of 22,407 memories stored and no
@@ -304,9 +309,10 @@ go run -tags fts5 ./cmd/mira-benchmark evaluate \
   --out-dir benchmarks/results
 ```
 
-Native Windows runs currently stop during Cybertron model initialization:
-Badger's read-only embedding store is unsupported on Windows. Run this
-evaluation on Linux until that dependency path supports Windows.
+On Windows, model loading copies only the embedding repository to a temporary
+writable directory and removes it when the embedder closes. The pinned model
+files stay unchanged. Build the benchmark with a working CGO toolchain to use
+its SQLite backend on Windows.
 
 The full-profile runner requires the exact source revision and license label,
 uses pinned local model artifacts, creates disposable SQLite storage, and

@@ -61,6 +61,11 @@ Le lancement natif Windows a sélectionné 10 questions sur 470, avec 19
 sessions de preuve et 80 distracteurs, soit 99 mémoires sur 22 407. Il s'est
 arrêté avant la mesure: Cybertron ouvre le dépôt Badger en lecture seule et
 Badger v3 renvoie `Read-only mode is not supported on Windows`.
+La résolution locale copie désormais le dépôt Badger MiniLM dans un répertoire
+temporaire en mode inscriptible sous Windows, puis ferme le dépôt et supprime
+la copie à l’arrêt. Un encode natif a renvoyé 384 dimensions sans modifier le
+modèle épinglé. Le benchmark complet reste différé; le mini d’une requête n’a
+pas atteint SQLite dans cet environnement, compilé avec `CGO_ENABLED=0`.
 
 Le run borné sous Debian (4 CPU, limite mémoire 6 Gio, MiniLM verrouillé) a
 indexé les 99 mémoires en **12 min 15 s** et exécuté les dix rappels sans

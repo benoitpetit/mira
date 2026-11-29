@@ -19,8 +19,10 @@ import (
 )
 
 type e5TextEncoding struct {
-	model     *bert.ModelForSequenceEncoding
-	tokenizer *sentencepiece.Tokenizer
+	model         *bert.ModelForSequenceEncoding
+	tokenizer     *sentencepiece.Tokenizer
+	embeddings    *diskstore.Repository
+	temporaryRepo string
 }
 
 func loadE5TextEncoding(modelPath string) (textencoding.Interface, error) {
@@ -37,22 +39,37 @@ func loadE5TextEncoding(modelPath string) (textencoding.Interface, error) {
 			return nil, fmt.Errorf("convert multilingual E5 weights: %w", err)
 		}
 	}
-	repo, err := diskstore.NewRepository(repoPath, diskstore.ReadOnlyMode)
+	repo, temporaryRepo, err := openEmbeddingRepository(repoPath)
 	if err != nil {
 		return nil, fmt.Errorf("load multilingual E5 embedding repository: %w", err)
 	}
 	model, err := nn.LoadFromFile[*bert.ModelForSequenceEncoding](modelFile)
 	if err != nil {
+		_ = closeEmbeddingRepository(repo, temporaryRepo)
 		return nil, fmt.Errorf("load multilingual E5 model: %w", err)
 	}
 	if err := model.Bert.SetEmbeddings(repo); err != nil {
+		_ = closeEmbeddingRepository(repo, temporaryRepo)
 		return nil, fmt.Errorf("attach multilingual E5 embeddings: %w", err)
 	}
 	tokenizer, err := sentencepiece.NewFromModelFolder(modelPath, false)
 	if err != nil {
+		_ = closeEmbeddingRepository(repo, temporaryRepo)
 		return nil, fmt.Errorf("load multilingual E5 SentencePiece tokenizer: %w", err)
 	}
-	return &e5TextEncoding{model: model, tokenizer: tokenizer}, nil
+	return &e5TextEncoding{
+		model:         model,
+		tokenizer:     tokenizer,
+		embeddings:    repo,
+		temporaryRepo: temporaryRepo,
+	}, nil
+}
+
+func (e *e5TextEncoding) Close() error {
+	err := closeEmbeddingRepository(e.embeddings, e.temporaryRepo)
+	e.embeddings = nil
+	e.temporaryRepo = ""
+	return err
 }
 
 func prepareE5ModelFiles(modelPath string) error {
