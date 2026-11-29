@@ -660,6 +660,30 @@ du ré-encodage transactionnel. En cas d'échec avant la promotion, rétablir la
 configuration précédente et redémarrer MIRA avant tout rappel; les anciens
 vecteurs restent la référence.
 
+MiniLM reste le modèle local par défaut. Pour choisir un autre modèle Cybertron
+local, modifier `embeddings.current_model`. Pour utiliser un service local ou
+externe compatible avec l’API d’embeddings OpenAI, définir
+`embeddings.provider: openai-compatible`, configurer `embeddings.endpoint` et
+`embeddings.current_model`, puis définir la variable d’environnement indiquée
+par `embeddings.api_key_env` si le service exige une authentification. Régler
+`embeddings.dimension` sur la taille des vecteurs renvoyés. Pour
+`text-embedding-3-*`, MIRA demande cette dimension au service. Avec ce choix,
+les souvenirs et les requêtes de recherche sont envoyés à l’endpoint configuré.
+Changer de modèle ou de fournisseur nécessite `mira reembed --yes`. Un endpoint
+externe n’est pas forcément plus rapide : la latence dépend de son matériel et
+du réseau, et son utilisation peut être facturée.
+
+Exemple avec un service compatible OpenAI :
+
+```yaml
+embeddings:
+  provider: "openai-compatible"
+  current_model: "text-embedding-3-small"
+  endpoint: "https://api.openai.com/v1"
+  api_key_env: "OPENAI_API_KEY"
+  dimension: 384
+```
+
 > **Votre mémoire IA vous appartient.** Pas de lock-in, pas de dépendance cloud. Exportez, sauvegardez ou migrez à tout moment.
 
 ### 4. Utiliser les outils MCP
@@ -743,11 +767,16 @@ storage:
     encryption_key: "" # Préférer MIRA_SQLITE_KEY ; ne jamais committer une vraie clé
 
 embeddings:
+  provider: "cybertron" # cybertron (local) ou openai-compatible (API HTTP locale/distante)
   current_model: "sentence-transformers/all-MiniLM-L6-v2"
   model_hash: "e9e2c8815f70dad4"
   dimension: 384
   batch_size: 32
   cache_size: 1000
+  # Paramètres facultatifs du fournisseur OpenAI-compatible ; garder les clés dans l'environnement.
+  # endpoint: "https://api.openai.com/v1"
+  # api_key_env: "OPENAI_API_KEY"
+  # timeout_seconds: 30
 
 hnsw:
   M: 32

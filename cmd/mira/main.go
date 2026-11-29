@@ -2483,6 +2483,7 @@ Examples:
 			}
 			fmt.Printf("Config OK: %s\n", path)
 			fmt.Printf("  storage path : %s\n", cfg.Storage.Path)
+			fmt.Printf("  embedder     : %s\n", cfg.Embeddings.Provider)
 			fmt.Printf("  model        : %s\n", cfg.Embeddings.CurrentModel)
 			fmt.Printf("  mcp transport: %s\n", cfg.MCP.Transport)
 			return nil

@@ -11,11 +11,18 @@ storage:
     encryption_key: "" # Optional SQLCipher key; without it mira.db is not encrypted
 
 embeddings:
+  provider: "cybertron" # cybertron (local) | openai-compatible (local or remote HTTP API)
   current_model: "sentence-transformers/all-MiniLM-L6-v2"
   model_hash: "e9e2c8815f70dad4"
   dimension: 384
   batch_size: 32
   cache_size: 1000
+  # Optional OpenAI-compatible provider settings. API keys stay in environment variables.
+  # endpoint: "https://api.openai.com/v1"
+  # api_key_env: "OPENAI_API_KEY"
+  # timeout_seconds: 30
+  # passage_prefix: "passage: "
+  # query_prefix: "query: "
 
 # HNSW Vector Index Configuration
 # Approximate nearest-neighbor search; no general complexity bound is claimed

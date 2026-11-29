@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Optional multilingual `intfloat/multilingual-e5-small` embeddings with a pinned model lock and role-specific query/passage prefixes. MiniLM remains the default.
+- Optional local or remote OpenAI-compatible embedding endpoint, selected by configuration; MiniLM remains the default local provider/model.
 - Local conversation-evaluation tooling for LoCoMo, LongMemEval, and the MIRA diagnostic dataset, including ablations, paired comparisons, and report validation.
 
 ### Changed

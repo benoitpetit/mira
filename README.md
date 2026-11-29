@@ -662,6 +662,29 @@ transactional re-embedding succeeds. If it fails before promotion, restore the
 previous model configuration and restart MIRA before using recall; the old
 vectors remain authoritative.
 
+MiniLM stays the default local model. Select another local Cybertron model by
+changing `embeddings.current_model`. For a local or remote service implementing
+the OpenAI embeddings API, set `embeddings.provider` to `openai-compatible`,
+configure `embeddings.endpoint` and `embeddings.current_model`, and set the
+environment variable named by `embeddings.api_key_env` when authentication is
+required. Set `embeddings.dimension` to the vector size returned by that model.
+For `text-embedding-3-*`, MIRA requests the configured output dimension. Memory
+text and search queries are sent to the configured endpoint when this provider
+is selected. Changing model or provider requires `mira reembed --yes`.
+An external endpoint is not automatically faster; latency and throughput depend
+on its hardware and network, and remote use can incur provider charges.
+
+Example for an OpenAI-compatible service:
+
+```yaml
+embeddings:
+  provider: "openai-compatible"
+  current_model: "text-embedding-3-small"
+  endpoint: "https://api.openai.com/v1"
+  api_key_env: "OPENAI_API_KEY"
+  dimension: 384
+```
+
 > **Your AI memory belongs to you.** No lock-in, no cloud dependency. Export, backup, or migrate at any time.
 
 ### 4. Use MCP Tools
@@ -745,11 +768,16 @@ storage:
     encryption_key: "" # Prefer MIRA_SQLITE_KEY; never commit a real key
 
 embeddings:
+  provider: "cybertron" # cybertron (local) or openai-compatible (local/remote HTTP API)
   current_model: "sentence-transformers/all-MiniLM-L6-v2"
   model_hash: "e9e2c8815f70dad4"
   dimension: 384
   batch_size: 32
   cache_size: 1000
+  # Optional OpenAI-compatible provider settings; keep API keys in environment variables.
+  # endpoint: "https://api.openai.com/v1"
+  # api_key_env: "OPENAI_API_KEY"
+  # timeout_seconds: 30
 
 hnsw:
   M: 32

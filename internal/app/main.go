@@ -327,6 +327,26 @@ func (a *Application) initEmbedder(modelsDir string) {
 		a.embedder = extraction.NewSimpleEmbedder(cfg.Embeddings.Dimension)
 		return
 	}
+	if cfg.Embeddings.Provider == config.EmbeddingProviderOpenAICompatible {
+		remoteEmbedder, err := extraction.NewOpenAICompatibleEmbedder(extraction.OpenAICompatibleEmbedderOptions{
+			Endpoint:      cfg.Embeddings.Endpoint,
+			ModelName:     cfg.Embeddings.CurrentModel,
+			Dimension:     cfg.Embeddings.Dimension,
+			APIKeyEnv:     cfg.Embeddings.APIKeyEnv,
+			Timeout:       time.Duration(cfg.Embeddings.TimeoutSeconds) * time.Second,
+			PassagePrefix: cfg.Embeddings.PassagePrefix,
+			QueryPrefix:   cfg.Embeddings.QueryPrefix,
+		})
+		if err != nil {
+			a.embedderLoadErr = err
+			slog.Warn("failed to configure openai-compatible embedding provider", "error", err)
+			a.embedder = extraction.NewSimpleEmbedder(cfg.Embeddings.Dimension)
+			return
+		}
+		a.embedder = remoteEmbedder
+		slog.Info("embedding provider initialized", "provider", cfg.Embeddings.Provider, "model", cfg.Embeddings.CurrentModel)
+		return
+	}
 
 	cybertronEmbedder, err := extraction.NewCybertronEmbedder(extraction.CybertronEmbedderOptions{
 		ModelName: cfg.Embeddings.CurrentModel,

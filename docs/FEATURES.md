@@ -76,7 +76,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | Causal Relation Modifier | Reliable causal neighbours adjust selection without hiding contradictions |
 | Dynamic Renormalization | Overlap, causal relation, session and diversity modifiers recalculated during greedy selection |
 | Adaptive Confidence Threshold | IQR mode uses the first quartile of extraction confidence with a configured floor; low-confidence inclusion is opt-in and recall may return no results |
-| Cross-Language Recall | Depends on the configured embedding model; the default MiniLM is English-focused, while multilingual E5 is configurable but has not been evaluated here |
+| Cross-Language Recall | Depends on the configured embedding model; the default MiniLM is English-focused, multilingual E5 is configurable, and local/remote OpenAI-compatible embedding endpoints are optional |
 | User Preference Lane | With no explicit `kind` filter, recalls `user` and `identity` memories from `general` using 20% of the effective estimated-token budget; unused budget flows to other results |
 | Fallback Wings | Comma-separated alternate wings searched if primary is empty |
 | Query Expansion | Generates query variants and averages embeddings |
@@ -248,7 +248,7 @@ the server.
 | Entity Extraction | Capitalized word detection + known entity gazetteers |
 | Subject Inference | Infers subjects from sentence structure |
 | Token Cost Estimation | Local conservative estimates using whitespace count and Unicode character count; values are not exact counts from a model-specific tokenizer |
-| Default Embedding Model | `all-MiniLM-L6-v2` (English-focused); configurable multilingual model support, with cross-language quality unmeasured |
+| Default Embedding Model | `all-MiniLM-L6-v2` (English-focused); Cybertron model IDs and OpenAI-compatible local/remote endpoints are configurable |
 | Causal Pattern Detection | Regex-based relation detection (EN + FR) |
 | Model Hash Tracking | Tracks which embedding model generated each vector |
 | T0/T1 Validation Alerts | Inconsistencies stored in `fingerprint.data.custom.validation_alerts` |

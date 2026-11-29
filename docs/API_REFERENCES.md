@@ -522,8 +522,11 @@ MIRA combines embedding similarity and lexical retrieval. The default
 `all-MiniLM-L6-v2` model is English-focused; cross-language matches depend on
 the configured model and are not guaranteed. MIRA supports multilingual E5
 query/passage prefixes, but French and code recall have not yet been evaluated
-locally. A fallback with relaxed thresholds broadens candidate matching but
-does not translate the query.
+locally. A local Cybertron model or an explicitly configured local/remote
+OpenAI-compatible embeddings endpoint can be selected. Changing the provider or
+model requires re-embedding stored memories before recall. A fallback with
+relaxed thresholds broadens candidate matching but does not translate the
+query.
 
 ```json
 // French query against English memories

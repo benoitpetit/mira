@@ -4,7 +4,9 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
@@ -15,10 +17,12 @@ import (
 
 // Default transport constants.
 const (
-	TransportStdio = "stdio"
-	TransportSSE   = "sse"
-	TransportHTTP  = "http"
-	CurrentVersion = "0.8.6"
+	TransportStdio                    = "stdio"
+	TransportSSE                      = "sse"
+	TransportHTTP                     = "http"
+	CurrentVersion                    = "0.8.6"
+	EmbeddingProviderCybertron        = "cybertron"
+	EmbeddingProviderOpenAICompatible = "openai-compatible"
 )
 
 // Config represents complete configuration
@@ -80,7 +84,7 @@ func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 	}
 	embeddingsNode := yamlMappingValue(node, "embeddings")
 	if yamlMappingValue(embeddingsNode, "current_model") != nil && yamlMappingValue(embeddingsNode, "model_hash") == nil {
-		decoded.Embeddings.ModelHash = util.ComputeModelHash(decoded.Embeddings.CurrentModel)
+		decoded.Embeddings.ModelHash = util.ComputeModelHash(decoded.Embeddings.modelIdentity())
 	}
 
 	*c = Config(decoded)
@@ -210,12 +214,33 @@ type StorageConfig struct {
 }
 
 type EmbeddingsConfig struct {
+	Provider          string `yaml:"provider"`
 	CurrentModel      string `yaml:"current_model"`
 	ModelHash         string `yaml:"model_hash"`
 	Dimension         int    `yaml:"dimension"`
 	BatchSize         int    `yaml:"batch_size"`
 	CacheSize         int    `yaml:"cache_size"`
+	Endpoint          string `yaml:"endpoint,omitempty"`
+	APIKeyEnv         string `yaml:"api_key_env,omitempty"`
+	TimeoutSeconds    int    `yaml:"timeout_seconds,omitempty"`
+	PassagePrefix     string `yaml:"passage_prefix,omitempty"`
+	QueryPrefix       string `yaml:"query_prefix,omitempty"`
 	UseSimpleEmbedder bool   `yaml:"use_simple_embedder,omitempty"` // For testing
+}
+
+func (c EmbeddingsConfig) modelIdentity() string {
+	provider := strings.ToLower(strings.TrimSpace(c.Provider))
+	if provider == "" || provider == EmbeddingProviderCybertron {
+		return c.CurrentModel
+	}
+	return strings.Join([]string{
+		provider,
+		strings.TrimRight(strings.TrimSpace(c.Endpoint), "/"),
+		c.CurrentModel,
+		strconv.Itoa(c.Dimension),
+		c.PassagePrefix,
+		c.QueryPrefix,
+	}, "\x00")
 }
 
 type AllocatorConfig struct {
@@ -334,6 +359,7 @@ func Default() *Config {
 			},
 		},
 		Embeddings: EmbeddingsConfig{
+			Provider:     EmbeddingProviderCybertron,
 			CurrentModel: "sentence-transformers/all-MiniLM-L6-v2",
 			ModelHash:    util.ComputeModelHash("sentence-transformers/all-MiniLM-L6-v2"),
 			Dimension:    384,
@@ -595,6 +621,32 @@ func (c *Config) Validate() error {
 	if c.Embeddings.CurrentModel == "" {
 		c.Embeddings.CurrentModel = "sentence-transformers/all-MiniLM-L6-v2"
 	}
+	c.Embeddings.Provider = strings.ToLower(strings.TrimSpace(c.Embeddings.Provider))
+	if c.Embeddings.Provider == "" {
+		c.Embeddings.Provider = EmbeddingProviderCybertron
+	}
+	switch c.Embeddings.Provider {
+	case EmbeddingProviderCybertron:
+	case EmbeddingProviderOpenAICompatible:
+		endpoint := strings.TrimSpace(c.Embeddings.Endpoint)
+		parsed, err := url.Parse(endpoint)
+		if err != nil || parsed == nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return fmt.Errorf("embeddings.endpoint must be an absolute HTTP(S) URL for the openai-compatible provider")
+		}
+		if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return fmt.Errorf("embeddings.endpoint must not contain credentials, a query string, or a fragment")
+		}
+		if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+			return fmt.Errorf("embeddings.endpoint must use HTTPS unless it points to localhost")
+		}
+		c.Embeddings.Endpoint = strings.TrimRight(endpoint, "/")
+		if c.Embeddings.TimeoutSeconds <= 0 {
+			c.Embeddings.TimeoutSeconds = 30
+		}
+		c.Embeddings.APIKeyEnv = strings.TrimSpace(c.Embeddings.APIKeyEnv)
+	default:
+		return fmt.Errorf("embeddings.provider must be %q or %q", EmbeddingProviderCybertron, EmbeddingProviderOpenAICompatible)
+	}
 
 	// Allocator validation
 	if c.Allocator.DefaultBudget <= 0 {
@@ -830,7 +882,7 @@ func (c *Config) Validate() error {
 
 	// ModelHash is derived from the selected model everywhere in the embedder
 	// pipeline; normalize stale hand-written values to that same identity.
-	c.Embeddings.ModelHash = util.ComputeModelHash(c.Embeddings.CurrentModel)
+	c.Embeddings.ModelHash = util.ComputeModelHash(c.Embeddings.modelIdentity())
 
 	// Agent memory is built into MIRA. The former enabled switch is retained in
 	// the Go shape only for configuration compatibility and cannot disable it.
@@ -881,6 +933,14 @@ func (c *Config) ValidateHTTPBindings() error {
 		return fmt.Errorf("mcp.auth_token is required when mcp.address is not loopback")
 	}
 	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // isLoopbackListenAddress reports whether an address binds only to the local
