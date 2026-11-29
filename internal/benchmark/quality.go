@@ -16,6 +16,8 @@ type qualityMemoryStore interface {
 	StoreWithProvenance(context.Context, string, string, *string, *mira.MemoryType, *mira.MemoryProvenance) (*mira.StoreMemoryOutput, error)
 }
 
+type QualityProgressFunc func(stage string, completed, total int)
+
 // RunQualityTrack measures the public Application recall API using a fresh
 // caller-owned MIRA application. Fixture ingestion and ID mapping happen
 // before query timings start.
@@ -24,6 +26,10 @@ func RunQualityTrack(ctx context.Context, app *mira.Application, dataset Dataset
 }
 
 func RunQualityTrackWithWarmups(ctx context.Context, app *mira.Application, dataset Dataset, warmups, repetitions int) (QualityTrack, error) {
+	return RunQualityTrackWithWarmupsProgress(ctx, app, dataset, warmups, repetitions, nil)
+}
+
+func RunQualityTrackWithWarmupsProgress(ctx context.Context, app *mira.Application, dataset Dataset, warmups, repetitions int, progress QualityProgressFunc) (QualityTrack, error) {
 	if app == nil {
 		return QualityTrack{}, fmt.Errorf("MIRA application is required")
 	}
@@ -36,14 +42,17 @@ func RunQualityTrackWithWarmups(ctx context.Context, app *mira.Application, data
 	if warmups < 0 {
 		return QualityTrack{}, fmt.Errorf("quality warmups cannot be negative")
 	}
-	stableIDs, err := ingestQualityMemories(ctx, app, dataset)
+	stableIDs, err := ingestQualityMemoriesProgress(ctx, app, dataset, progress)
 	if err != nil {
 		return QualityTrack{}, err
 	}
 
 	track := QualityTrack{Status: TrackAvailable, QueryCount: len(dataset.Queries), Results: make([]QueryResult, 0, len(dataset.Queries))}
 	successfulQueries := 0
-	for _, query := range dataset.Queries {
+	if progress != nil {
+		progress("recall", 0, len(dataset.Queries))
+	}
+	for queryIndex, query := range dataset.Queries {
 		result := QueryResult{QueryID: query.ID, Language: query.Language}
 		var latestIDs []string
 		metricTotals := QualityMetrics{}
@@ -89,6 +98,9 @@ func RunQualityTrackWithWarmups(ctx context.Context, app *mira.Application, data
 			successfulQueries++
 		}
 		track.Results = append(track.Results, result)
+		if progress != nil {
+			progress("recall", queryIndex+1, len(dataset.Queries))
+		}
 	}
 	if successfulQueries > 0 {
 		track.Metrics = scaleMetrics(track.Metrics, 1/float64(successfulQueries))
@@ -98,13 +110,20 @@ func RunQualityTrackWithWarmups(ctx context.Context, app *mira.Application, data
 }
 
 func ingestQualityMemories(ctx context.Context, app qualityMemoryStore, dataset Dataset) (map[string]string, error) {
+	return ingestQualityMemoriesProgress(ctx, app, dataset, nil)
+}
+
+func ingestQualityMemoriesProgress(ctx context.Context, app qualityMemoryStore, dataset Dataset, progress QualityProgressFunc) (map[string]string, error) {
 	status, statusErr := app.GetStatus(ctx)
 	if statusErr == nil && qualityImportFastPathEligible(status, dataset) {
-		return ingestQualityMemoriesWithProvenance(ctx, app, dataset.Memories)
+		return ingestQualityMemoriesWithProvenanceProgress(ctx, app, dataset.Memories, progress)
 	}
 
 	stableIDs := make(map[string]string, len(dataset.Memories))
-	for _, memory := range dataset.Memories {
+	if progress != nil {
+		progress("memory", 0, len(dataset.Memories))
+	}
+	for index, memory := range dataset.Memories {
 		room := memory.Room
 		stored, err := app.Store(ctx, memory.Content, memory.Wing, &room, nil)
 		if err != nil {
@@ -115,13 +134,23 @@ func ingestQualityMemories(ctx context.Context, app qualityMemoryStore, dataset 
 			return nil, err
 		}
 		stableIDs[verbatimID] = memory.ID
+		if progress != nil {
+			progress("memory", index+1, len(dataset.Memories))
+		}
 	}
 	return stableIDs, nil
 }
 
 func ingestQualityMemoriesWithProvenance(ctx context.Context, app qualityMemoryStore, memories []Memory) (map[string]string, error) {
+	return ingestQualityMemoriesWithProvenanceProgress(ctx, app, memories, nil)
+}
+
+func ingestQualityMemoriesWithProvenanceProgress(ctx context.Context, app qualityMemoryStore, memories []Memory, progress QualityProgressFunc) (map[string]string, error) {
 	stableIDs := make(map[string]string, len(memories))
-	for _, memory := range memories {
+	if progress != nil {
+		progress("memory", 0, len(memories))
+	}
+	for index, memory := range memories {
 		room := memory.Room
 		sessionID := memory.SessionID
 		if sessionID == "" {
@@ -137,6 +166,9 @@ func ingestQualityMemoriesWithProvenance(ctx context.Context, app qualityMemoryS
 			return nil, err
 		}
 		stableIDs[verbatimID] = memory.ID
+		if progress != nil {
+			progress("memory", index+1, len(memories))
+		}
 	}
 	return stableIDs, nil
 }

@@ -47,18 +47,26 @@ type SourceIdentity struct {
 	Dirty  bool   `json:"dirty"`
 }
 type DatasetIdentity struct {
-	Name            string `json:"name"`
-	Version         string `json:"version"`
-	SHA256          string `json:"sha256"`
-	SourceURL       string `json:"source_url,omitempty"`
-	SourceRevision  string `json:"source_revision,omitempty"`
-	SourceLicense   string `json:"source_license,omitempty"`
-	FileSHA256      string `json:"file_sha256,omitempty"`
-	Seed            int64  `json:"seed"`
-	MemoryCount     int    `json:"memory_count"`
-	QueryCount      int    `json:"query_count"`
-	JudgmentCount   int    `json:"judgment_count"`
-	ExcludedQueries int    `json:"excluded_queries,omitempty"`
+	Name            string         `json:"name"`
+	Version         string         `json:"version"`
+	SHA256          string         `json:"sha256"`
+	SourceURL       string         `json:"source_url,omitempty"`
+	SourceRevision  string         `json:"source_revision,omitempty"`
+	SourceLicense   string         `json:"source_license,omitempty"`
+	FileSHA256      string         `json:"file_sha256,omitempty"`
+	Seed            int64          `json:"seed"`
+	MemoryCount     int            `json:"memory_count"`
+	QueryCount      int            `json:"query_count"`
+	JudgmentCount   int            `json:"judgment_count"`
+	ExcludedQueries int            `json:"excluded_queries,omitempty"`
+	Sample          *DatasetSample `json:"sample,omitempty"`
+}
+
+type DatasetSample struct {
+	Method               string `json:"method"`
+	Seed                 int64  `json:"seed"`
+	PopulationQueryCount int    `json:"population_query_count"`
+	SelectedQueryCount   int    `json:"selected_query_count"`
 }
 type RuntimeEnvironment struct {
 	MiraVersion     string   `json:"mira_version"`
@@ -183,6 +191,14 @@ func ValidateReport(r Report) error {
 	if r.Dataset.ExcludedQueries < 0 {
 		return fmt.Errorf("dataset excluded_queries cannot be negative")
 	}
+	if sample := r.Dataset.Sample; sample != nil {
+		if strings.TrimSpace(sample.Method) == "" || sample.Seed < 0 || sample.PopulationQueryCount < 1 || sample.SelectedQueryCount < 1 || sample.SelectedQueryCount > sample.PopulationQueryCount {
+			return fmt.Errorf("dataset sample metadata is invalid")
+		}
+		if sample.SelectedQueryCount != r.Dataset.QueryCount {
+			return fmt.Errorf("dataset sample selected query count must match dataset query_count")
+		}
+	}
 	if r.Dataset.SourceURL != "" && (strings.TrimSpace(r.Dataset.SourceRevision) == "" || strings.TrimSpace(r.Dataset.SourceLicense) == "") {
 		return fmt.Errorf("dataset source URL requires revision and license provenance")
 	}
@@ -210,6 +226,9 @@ func ValidateReport(r Report) error {
 func ValidateOfficialRun(r Report) error {
 	if err := ValidateReport(r); err != nil {
 		return err
+	}
+	if r.Dataset.Sample != nil {
+		return fmt.Errorf("official run cannot use a sampled dataset")
 	}
 	if r.Source.Dirty {
 		return fmt.Errorf("official run requires a clean source tree")

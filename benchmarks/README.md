@@ -248,6 +248,29 @@ Native Windows cannot open Cybertron's read-only model store. Full E5 runs and
 paired comparisons remain pending until the memory peak is understood or a
 host with substantially more free physical RAM is available.
 
+The full LongMemEval MiniLM run started on 2026-11-28 was stopped on
+2026-11-29 after about 21 hours, with 10,873 of 22,407 memories stored and no
+report. A deterministic smoke profile now samples five eligible queries and
+their complete haystacks, uses zero warmups and one recall per query, and logs
+memory/query progress. Its report records the sampling method and seed and is
+not a substitute for full-corpus quality evidence.
+
+Run the smoke profile with:
+
+```bash
+go run -tags fts5 ./cmd/mira-benchmark evaluate \
+  --dataset longmemeval \
+  --data-dir benchmarks/data/longmemeval \
+  --file longmemeval_s_cleaned.json \
+  --revision 98d7416c24c778c2fee6e6f3006e7a073259d48f \
+  --license MIT \
+  --model sentence-transformers/all-MiniLM-L6-v2 \
+  --model-dir benchmarks/data/models/sentence-transformers/all-MiniLM-L6-v2 \
+  --model-lock benchmarks/models/all-MiniLM-L6-v2.lock.json \
+  --profile smoke --ablation full \
+  --out-dir benchmarks/results
+```
+
 The full-profile runner requires the exact source revision and license label,
 uses pinned local model artifacts, creates disposable SQLite storage, and
 writes an aggregate report without conversation/query text:

@@ -16,6 +16,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	fs.SetOutput(stderr)
 	datasetName := fs.String("dataset", "", "dataset: locomo, longmemeval, or mira-targeted")
 	dataDir := fs.String("data-dir", "", "local directory containing the dataset file")
+	profile := fs.String("profile", "full", "evaluation profile: full or smoke (5 deterministic LongMemEval queries)")
 	fileName := fs.String("file", "", "dataset filename within data-dir")
 	revision := fs.String("revision", "", "upstream dataset revision or commit")
 	license := fs.String("license", "", "license identifier for this local dataset copy")
@@ -29,10 +30,16 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	provided := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { provided[f.Name] = true })
 	if *datasetName == "" {
 		return fmt.Errorf("--dataset is required")
 	}
 	name := strings.ToLower(strings.TrimSpace(*datasetName))
+	profileName := strings.ToLower(strings.TrimSpace(*profile))
+	if profileName != "full" && profileName != "smoke" {
+		return fmt.Errorf("unsupported evaluation profile %q", *profile)
+	}
 	if name != "locomo" && name != "longmemeval" && name != "mira-targeted" {
 		return fmt.Errorf("unsupported conversation dataset %q", *datasetName)
 	}
@@ -41,6 +48,20 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	}
 	if strings.TrimSpace(*outputDir) == "" {
 		return fmt.Errorf("--out-dir is required")
+	}
+	if profileName == "smoke" {
+		if name != "longmemeval" {
+			return fmt.Errorf("the smoke profile currently supports only LongMemEval")
+		}
+		if !strings.EqualFold(strings.TrimSpace(*ablation), "full") {
+			return fmt.Errorf("the smoke profile requires --ablation full")
+		}
+		if !provided["warmups"] {
+			*warmups = 0
+		}
+		if !provided["repetitions"] {
+			*repetitions = 1
+		}
 	}
 	variants, err := EvaluationVariants(*ablation)
 	if err != nil {
@@ -93,7 +114,27 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	if name != "mira-targeted" {
 		dataset.Version = *revision
 	}
-	manifest, err := BuildManifest(dataset, 0, "conversation-adapter-v1")
+	sourceQueryCount := len(dataset.Queries)
+	manifestSeed := int64(0)
+	manifestGenerator := "conversation-adapter-v1"
+	var datasetSample *DatasetSample
+	if profileName == "smoke" {
+		const sampleSeed int64 = 42
+		dataset, err = sampleDatasetQueries(dataset, 5, sampleSeed)
+		if err != nil {
+			return fmt.Errorf("select LongMemEval smoke sample: %w", err)
+		}
+		manifestSeed = sampleSeed
+		manifestGenerator += "-sha256-query-sample-v1"
+		datasetSample = &DatasetSample{
+			Method:               "sha256-query-id",
+			Seed:                 sampleSeed,
+			PopulationQueryCount: sourceQueryCount,
+			SelectedQueryCount:   len(dataset.Queries),
+		}
+		fmt.Fprintf(stdout, "Smoke profile: selected %d of %d eligible queries; memories=%d; warmups=%d; repetitions=%d\n", len(dataset.Queries), sourceQueryCount, len(dataset.Memories), *warmups, *repetitions)
+	}
+	manifest, err := BuildManifest(dataset, manifestSeed, manifestGenerator)
 	if err != nil {
 		return err
 	}
@@ -162,7 +203,27 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 			return fmt.Errorf("initialize %s benchmark application: %w", variant.Name, appErr)
 		}
 		startupMS := float64(time.Since(started).Nanoseconds()) / 1e6
-		quality, runErr := RunQualityTrackWithWarmups(ctx, application, dataset, *warmups, *repetitions)
+		progressStarted := make(map[string]time.Time)
+		quality, runErr := RunQualityTrackWithWarmupsProgress(ctx, application, dataset, *warmups, *repetitions, func(stage string, completed, total int) {
+			if _, exists := progressStarted[stage]; !exists {
+				progressStarted[stage] = time.Now()
+			}
+			if stage == "memory" && completed > 0 && completed%10 != 0 && completed != total {
+				return
+			}
+			if stage == "recall" && completed > 0 && completed%5 != 0 && completed != total {
+				return
+			}
+			elapsed := time.Since(progressStarted[stage]).Round(time.Second)
+			eta := "unknown"
+			if completed > 0 && total >= completed {
+				rate := float64(completed) / time.Since(progressStarted[stage]).Seconds()
+				if rate > 0 {
+					eta = (time.Duration(float64(total-completed) / rate * float64(time.Second))).Round(time.Second).String()
+				}
+			}
+			fmt.Fprintf(stdout, "Progress %s %d/%d elapsed=%s eta~%s\n", stage, completed, total, elapsed, eta)
+		})
 		memoryBytes, memorySource, memoryErr := readProcessMemory()
 		closeErr = application.Close()
 		if runErr != nil {
@@ -184,6 +245,10 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 			return buildErr
 		}
 		report.Benchmark.Variant = variant.Name
+		if profileName == "smoke" {
+			report.Benchmark.Variant += "-smoke"
+			report.Dataset.Sample = datasetSample
+		}
 		report.Run.Track = "all"
 		report.Performance = PerformanceTrack{
 			Status: TrackAvailable, Backend: "sqlite", Concurrency: 1,
@@ -210,7 +275,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		if err := ValidateReport(report); err != nil {
 			return fmt.Errorf("validate %s evaluation report: %w", variant.Name, err)
 		}
-		outputPath := filepath.Join(*outputDir, fmt.Sprintf("%s-%s-%s.json", dataset.Name, variant.Name, time.Now().UTC().Format("20060102T150405Z")))
+		outputPath := filepath.Join(*outputDir, fmt.Sprintf("%s-%s-%s.json", dataset.Name, report.Benchmark.Variant, time.Now().UTC().Format("20060102T150405Z")))
 		output, createErr := os.OpenFile(outputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if createErr != nil {
 			return fmt.Errorf("create evaluation report: %w", createErr)
@@ -225,7 +290,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 			_ = os.Remove(outputPath)
 			return closeErr
 		}
-		fmt.Fprintf(stdout, "Wrote %s conversation quality report to %s (queries=%d excluded=%d dirty=%t)\n", variant.Name, outputPath, len(dataset.Queries), dataset.ExcludedQueries, dirty)
+		fmt.Fprintf(stdout, "Wrote %s conversation quality report to %s (queries=%d excluded=%d dirty=%t)\n", report.Benchmark.Variant, outputPath, len(dataset.Queries), dataset.ExcludedQueries, dirty)
 	}
 	return nil
 }
