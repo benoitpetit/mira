@@ -111,7 +111,7 @@ jobs:
             suffix: darwin-amd64
           - goos: darwin
             goarch: arm64
-            runner: macos-14
+            runner: macos-15
             suffix: darwin-arm64
           - goos: windows
             goarch: amd64
