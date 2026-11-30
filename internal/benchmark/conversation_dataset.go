@@ -18,6 +18,7 @@ const maxConversationDatasetBytes = 1 << 30
 
 var locomoSessionKey = regexp.MustCompile(`^session_(\d+)$`)
 var locomoEvidenceToken = regexp.MustCompile(`D\d+:\d+`)
+var locomoSessionDateSuffix = "_date_time"
 
 const (
 	locomoSourceURL      = "https://github.com/snap-research/LoCoMo"
@@ -36,9 +37,11 @@ type locomoSample struct {
 }
 
 type locomoTurn struct {
-	Speaker string `json:"speaker"`
-	ID      string `json:"dia_id"`
-	Text    string `json:"text"`
+	Speaker     string `json:"speaker"`
+	ID          string `json:"dia_id"`
+	Text        string `json:"text"`
+	BlipCaption string `json:"blip_caption"`
+	Query       string `json:"query"`
 }
 
 type longMemEvalTurn struct {
@@ -129,8 +132,19 @@ func LoadLoCoMo(r io.Reader) (Dataset, error) {
 		}
 		wing := conversationStoreIdentifier("locomo", sampleID)
 		dialogueTurns := make(map[string]string)
+		sessionDates := make(map[string]string)
 		sessionKeys := make([]string, 0, len(sample.Conversation))
-		for key := range sample.Conversation {
+		for key, raw := range sample.Conversation {
+			if strings.HasSuffix(key, locomoSessionDateSuffix) {
+				session := strings.TrimSuffix(key, locomoSessionDateSuffix)
+				if locomoSessionKey.MatchString(session) {
+					var date string
+					if err := json.Unmarshal(raw, &date); err == nil {
+						sessionDates[session] = strings.TrimSpace(date)
+					}
+				}
+				continue
+			}
 			if locomoSessionKey.MatchString(key) {
 				sessionKeys = append(sessionKeys, key)
 			}
@@ -151,7 +165,7 @@ func LoadLoCoMo(r io.Reader) (Dataset, error) {
 					return fmt.Errorf("LoCoMo sample %q %s turn[%d] requires dia_id and text", sampleID, sessionKey, turnIndex)
 				}
 				memoryID := sampleID + "/" + id
-				content := conversationTurnContent(turn.Speaker, turn.Text)
+				content := locomoTurnContent(turn, sessionDates[sessionKey])
 				dataset.Memories = append(dataset.Memories, Memory{ID: memoryID, Content: content, SessionID: sampleID + "/" + sessionKey, Wing: wing, Room: conversationStoreIdentifier("turn", id)})
 				dialogueTurns[id] = memoryID
 			}
@@ -311,6 +325,23 @@ func LoadLongMemEval(r io.Reader) (Dataset, error) {
 		return Dataset{}, fmt.Errorf("adapt LongMemEval dataset: %w", err)
 	}
 	return dataset, nil
+}
+
+// locomoTurnContent keeps the session timestamp and image metadata that make
+// LoCoMo temporal and image questions answerable. The upstream turn text alone
+// often says "yesterday" or "last Saturday" without any absolute date.
+func locomoTurnContent(turn locomoTurn, sessionDate string) string {
+	content := conversationTurnContent(turn.Speaker, turn.Text)
+	if date := strings.TrimSpace(sessionDate); date != "" {
+		content = "[" + date + "] " + content
+	}
+	if caption := strings.TrimSpace(turn.BlipCaption); caption != "" {
+		content += " (image: " + caption + ")"
+	}
+	if query := strings.TrimSpace(turn.Query); query != "" {
+		content += " (image query: " + query + ")"
+	}
+	return content
 }
 
 func conversationTurnContent(speaker, text string) string {

@@ -139,6 +139,43 @@ func TestLoadLoCoMoConversationFixtures(t *testing.T) {
 	}
 }
 
+func TestLoadLoCoMoIncludesSessionDateInMemoryContent(t *testing.T) {
+	dataset, err := LoadLoCoMo(strings.NewReader(locomoFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[1 January 2025] Alice: I prefer tea."
+	if dataset.Memories[0].Content != want {
+		t.Fatalf("memory content = %q, want %q", dataset.Memories[0].Content, want)
+	}
+}
+
+func TestLoadLoCoMoIncludesImageCaption(t *testing.T) {
+	fixture := `[
+	  {
+	    "sample_id":"image-1",
+	    "conversation":{
+	      "session_1_date_time":"2 February 2025",
+	      "session_1":[
+	        {"speaker":"Alice","dia_id":"D1:1","text":"Look at this.","blip_caption":"a dog in a park","query":"dog in park"}
+	      ]
+	    },
+	    "qa":[{"question":"What is in the picture?","answer":"PRIVATE_GOLD","evidence":["D1:1"],"category":4}]
+	  }
+	]`
+	dataset, err := LoadLoCoMo(strings.NewReader(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := dataset.Memories[0].Content
+	if !strings.Contains(content, "image: a dog in a park") {
+		t.Fatalf("memory content %q does not retain the BLIP caption", content)
+	}
+	if !strings.Contains(content, "image query: dog in park") {
+		t.Fatalf("memory content %q does not retain the image query", content)
+	}
+}
+
 func TestLoadLoCoMoExpandsCompoundEvidence(t *testing.T) {
 	fixture := strings.Replace(locomoFixture, `"evidence":["D1:1"]`, `"evidence":["D1:1; D1:2"]`, 1)
 	dataset, err := LoadLoCoMo(strings.NewReader(fixture))
