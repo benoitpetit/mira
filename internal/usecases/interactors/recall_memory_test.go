@@ -1473,6 +1473,48 @@ func strPtr(s string) *string {
 	return &s
 }
 
+func TestExecuteRanksSelectedMemoriesByFinalScore(t *testing.T) {
+	now := time.Now()
+	high := createTestCandidateWithScore("high-score", now, 0.9, 100)
+	cheap := createTestCandidateWithScore("cheap", now, 0.8, 10)
+	// Orthogonal embeddings keep the overlap penalty out of the final score.
+	high.Embedding = createQueryVector(1)
+	cheap.Embedding = createQueryVector(0)
+	cheap.Embedding[1] = 1
+	// The greedy allocator favours gain per token, so the short memory is
+	// selected first even though its final score is lower.
+	high.Verbatim.Content = strings.Repeat("word ", 30)
+	cheap.Verbatim.Content = "x"
+
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = false
+	config.SearchTimeClusteringEnabled = false
+	embedder := &mockRecallEmbedder{encodeFunc: func(ctx context.Context, text string) ([]float32, error) {
+		query := createQueryVector(1)
+		query[1] = 1
+		return query, nil
+	}}
+	uc := NewRecallMemory(
+		&mockRecallVectorStore{candidates: []*entities.Candidate{high, cheap}},
+		&mockRecallOverlapCache{}, &mockRecallCausalGraph{}, embedder,
+		&mockRecallRenderer{}, config, &mockRecallMetricsCollector{}, nil,
+	)
+
+	out, err := uc.Execute(context.Background(), RecallMemoryInput{Query: "query", Budget: 300})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if len(out.Memories) != 2 {
+		t.Fatalf("selected %d memories, want 2", len(out.Memories))
+	}
+	if out.Memories[0].CandidateID != high.ID() {
+		t.Fatalf("first memory = %s, want higher-score %s (allocation order leaked into ranking)", out.Memories[0].CandidateID, high.ID())
+	}
+	if out.Memories[1].CandidateID != cheap.ID() {
+		t.Fatalf("second memory = %s, want lower-score %s", out.Memories[1].CandidateID, cheap.ID())
+	}
+}
+
 // Ensure interfaces are implemented
 var _ ports.Embedder = (*mockRecallEmbedder)(nil)
 var _ ports.OverlapCache = (*mockRecallOverlapCache)(nil)

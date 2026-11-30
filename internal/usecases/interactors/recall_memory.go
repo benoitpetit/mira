@@ -552,6 +552,10 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	// 6. Greedy selection starts with the reserved memories so cross-wing overlap,
 	// causal links, and the single hard budget still apply across the full result.
 	selected := uc.selectGreedyWithSeed(ctx, pruned, budget, input.SessionID, preferenceSelected, preferenceSeeds)
+	// The allocator inserts by marginal score per token. Callers consume the
+	// result as a ranked list, so expose the final relevance order instead of
+	// the allocation order.
+	sortSelectedMemoriesByScore(selected)
 
 	totalTokens := 0
 	for _, s := range selected {
@@ -640,6 +644,18 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		BudgetUnit:  "estimated_tokens",
 		BudgetUsed:  budgetUsed,
 	}, nil
+}
+
+// sortSelectedMemoriesByScore ranks the selected set by the final candidate
+// score. The allocator's gain-per-token order is an optimal packing order, not
+// a relevance ranking, and would otherwise leak into the public API result.
+func sortSelectedMemoriesByScore(selected []*valueobjects.SelectedMemory) {
+	sort.SliceStable(selected, func(i, j int) bool {
+		if selected[i].Confidence == selected[j].Confidence {
+			return selected[i].CandidateID.String() < selected[j].CandidateID.String()
+		}
+		return selected[i].Confidence > selected[j].Confidence
+	})
 }
 
 func excludeCandidates(candidates []*entities.Candidate, excluded []uuid.UUID) []*entities.Candidate {
