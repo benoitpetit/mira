@@ -9,7 +9,7 @@ import (
 // BuildEvaluationReport creates a text-free report from local conversation
 // retrieval results. The report carries source provenance and per-language
 // metrics, but never embeds the dataset or query text.
-func BuildEvaluationReport(dataset Dataset, manifest DatasetManifest, lock EmbeddingModelLock, quality QualityTrack, environment RuntimeEnvironment, warmups, repetitions int, commit string, dirty bool) (Report, error) {
+func BuildEvaluationReport(dataset Dataset, manifest DatasetManifest, lock EmbeddingModelLock, quality QualityTrack, environment RuntimeEnvironment, startedAt time.Time, warmups, repetitions int, commit string, dirty bool) (Report, error) {
 	if err := ValidateDataset(dataset); err != nil {
 		return Report{}, err
 	}
@@ -45,11 +45,10 @@ func BuildEvaluationReport(dataset Dataset, manifest DatasetManifest, lock Embed
 		backend = "sqlite"
 		environment.StorageBackend = backend
 	}
-	now := time.Now().UTC()
 	report := Report{
 		SchemaVersion: ReportSchemaVersion,
 		Benchmark:     BenchmarkIdentity{Name: "mira-conversation-quality", Version: "1.0.0", Variant: "full"},
-		Run:           RunIdentity{ID: now.Format("20060102T150405.000000000Z"), StartedAtUTC: now, Track: "quality"},
+		Run:           RunIdentity{ID: startedAt.Format("20060102T150405.000000000Z"), StartedAtUTC: startedAt, Track: "quality"},
 		Source:        SourceIdentity{Commit: commit, Dirty: dirty},
 		Dataset:       identity,
 		Environment:   environment,

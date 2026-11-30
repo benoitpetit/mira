@@ -12,6 +12,7 @@ import (
 )
 
 func evaluateConversationCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	startedAt := time.Now().UTC()
 	fs := flag.NewFlagSet("evaluate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	datasetName := fs.String("dataset", "", "dataset: locomo, longmemeval, or mira-targeted")
@@ -265,7 +266,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 			}
 			return fmt.Errorf("quality evaluation had %d failed queries", quality.FailedQueries)
 		}
-		report, buildErr := BuildEvaluationReport(dataset, manifest, lock, quality, collectEnvironment("sqlite", ""), *warmups, *repetitions, commit, dirty)
+		report, buildErr := BuildEvaluationReport(dataset, manifest, lock, quality, collectEnvironment("sqlite", ""), startedAt, *warmups, *repetitions, commit, dirty)
 		if buildErr != nil {
 			return buildErr
 		}

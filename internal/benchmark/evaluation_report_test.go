@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEvaluationReportOmitsConversationText(t *testing.T) {
@@ -29,7 +30,7 @@ func TestEvaluationReportOmitsConversationText(t *testing.T) {
 	}
 	lock := EmbeddingModelLock{ModelID: DefaultEmbeddingModelID, Dimension: DefaultEmbeddingDimension, Revision: strings.Repeat("b", 40), Files: []ModelArtifact{{Path: "model.bin", SHA256: strings.Repeat("c", 64)}}}
 	environment := RuntimeEnvironment{MiraVersion: "test", GoVersion: "go-test", OS: "test", Arch: "test", LogicalCPUs: 1, GOMAXPROCS: 1, StorageBackend: "sqlite"}
-	report, err := BuildEvaluationReport(dataset, manifest, lock, quality, environment, 0, 1, strings.Repeat("d", 40), true)
+	report, err := BuildEvaluationReport(dataset, manifest, lock, quality, environment, time.Now().UTC(), 0, 1, strings.Repeat("d", 40), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +49,42 @@ func TestEvaluationReportOmitsConversationText(t *testing.T) {
 	}
 	if report.Quality.Results[0].Language != "fr" || report.Quality.MetricsByLanguage["fr"].MRR != 1 {
 		t.Fatalf("language metrics missing from report: %+v", report.Quality)
+	}
+}
+
+func TestEvaluationReportUsesProvidedStartTime(t *testing.T) {
+	startedAt := time.Date(2026, 11, 30, 21, 28, 15, 123456789, time.UTC)
+	dataset := Dataset{
+		SchemaVersion: DatasetSchemaVersion,
+		Name:          "mira-targeted",
+		Version:       "1.0.0",
+		Provenance:    &DatasetProvenance{SourceURL: "internal", Revision: "fixture", License: "MIRA project", SHA256: strings.Repeat("a", 64), InternalDiagnostic: true},
+		Memories:      []Memory{{ID: "m1", Content: "x"}},
+		Queries:       []Query{{ID: "q1", Text: "q", Language: "en", Wing: "w", Budget: 128}},
+		Judgments:     []Judgment{{QueryID: "q1", MemoryID: "m1", Grade: 2}},
+	}
+	manifest, err := BuildManifest(dataset, 0, "adapter-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quality := QualityTrack{
+		Status: TrackAvailable, QueryCount: 1,
+		Metrics:           QualityMetrics{RecallAt5: 1, RecallAt10: 1, RecallAt20: 1, MRR: 1, NDCGAt10: 1},
+		MetricsByLanguage: map[string]QualityMetrics{"en": {RecallAt5: 1, RecallAt10: 1, RecallAt20: 1, MRR: 1, NDCGAt10: 1}},
+		Results:           []QueryResult{{QueryID: "q1", Language: "en", RankedIDs: []string{"m1"}, Metrics: QualityMetrics{RecallAt5: 1, RecallAt10: 1, RecallAt20: 1, MRR: 1, NDCGAt10: 1}}},
+	}
+	lock := EmbeddingModelLock{ModelID: DefaultEmbeddingModelID, Dimension: DefaultEmbeddingDimension, Revision: strings.Repeat("b", 40), Files: []ModelArtifact{{Path: "model.bin", SHA256: strings.Repeat("c", 64)}}}
+	environment := RuntimeEnvironment{MiraVersion: "test", GoVersion: "go-test", OS: "test", Arch: "test", LogicalCPUs: 1, GOMAXPROCS: 1, StorageBackend: "sqlite"}
+
+	report, err := BuildEvaluationReport(dataset, manifest, lock, quality, environment, startedAt, 0, 1, strings.Repeat("d", 40), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Run.StartedAtUTC.Equal(startedAt) {
+		t.Fatalf("StartedAtUTC = %v, want %v", report.Run.StartedAtUTC, startedAt)
+	}
+	if want := startedAt.Format("20060102T150405.000000000Z"); report.Run.ID != want {
+		t.Fatalf("run ID = %q, want %q", report.Run.ID, want)
 	}
 }
 

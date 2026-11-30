@@ -111,11 +111,11 @@ func comparisonFixtureReports(t *testing.T) (Report, Report) {
 	baselineLock := EmbeddingModelLock{ModelID: DefaultEmbeddingModelID, Dimension: 384, Revision: strings.Repeat("b", 40), Files: []ModelArtifact{{Path: "model.bin", SHA256: strings.Repeat("c", 64)}}}
 	candidateLock := baselineLock
 	candidateLock.ModelID = "intfloat/multilingual-e5-small"
-	baseline, err := BuildEvaluationReport(dataset, manifest, baselineLock, full, environment, 0, 1, strings.Repeat("d", 40), false)
+	baseline, err := BuildEvaluationReport(dataset, manifest, baselineLock, full, environment, time.Unix(1, 0).UTC(), 0, 1, strings.Repeat("d", 40), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := BuildEvaluationReport(dataset, manifest, candidateLock, degraded, environment, 0, 1, strings.Repeat("d", 40), false)
+	candidate, err := BuildEvaluationReport(dataset, manifest, candidateLock, degraded, environment, time.Unix(2, 0).UTC(), 0, 1, strings.Repeat("d", 40), false)
 	if err != nil {
 		t.Fatal(err)
 	}
