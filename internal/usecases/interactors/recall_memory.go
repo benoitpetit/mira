@@ -217,7 +217,7 @@ type RecallMemoryConfig struct {
 func DefaultRecallMemoryConfig() RecallMemoryConfig {
 	return RecallMemoryConfig{
 		DefaultBudget:                 4000,
-		MaxCandidates:                 100,
+		MaxCandidates:                 200,
 		EarlyPruningThreshold:         0.6,
 		SessionWindowSeconds:          7200,
 		SessionBoostBeta:              0.2,
@@ -231,7 +231,7 @@ func DefaultRecallMemoryConfig() RecallMemoryConfig {
 		ThresholdFloor:                0.15,
 		ThresholdCeiling:              0.75,
 		EnableFTS5:                    true,
-		FTS5Limit:                     100,
+		FTS5Limit:                     200,
 		RRFK:                          60,
 		QueryExpansionEnabled:         true,
 		QueryExpansionNumVariants:     3,

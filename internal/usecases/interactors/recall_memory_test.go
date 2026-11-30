@@ -1473,6 +1473,43 @@ func strPtr(s string) *string {
 	return &s
 }
 
+type recordingRecallVectorStore struct {
+	mockRecallVectorStore
+	denseLimits  []int
+	lexicalLimits []int
+}
+
+func (m *recordingRecallVectorStore) Search(ctx context.Context, vector []float32, limit int, wing, room *string) ([]*entities.Candidate, error) {
+	m.denseLimits = append(m.denseLimits, limit)
+	return nil, nil
+}
+
+func (m *recordingRecallVectorStore) SearchLexical(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error) {
+	m.lexicalLimits = append(m.lexicalLimits, limit)
+	return nil, nil
+}
+
+func TestRecallRequestsConfiguredCandidateDepth(t *testing.T) {
+	store := &recordingRecallVectorStore{}
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = false
+	uc := NewRecallMemory(store, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
+
+	if _, err := uc.Execute(context.Background(), RecallMemoryInput{
+		Query: "a longer query with several words", Budget: 1000,
+	}); err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+
+	if len(store.denseLimits) == 0 || store.denseLimits[0] != 200 {
+		t.Fatalf("primary dense search limit = %v, want first request of 200", store.denseLimits)
+	}
+	if len(store.lexicalLimits) == 0 || store.lexicalLimits[0] != 200 {
+		t.Fatalf("primary lexical search limit = %v, want first request of 200", store.lexicalLimits)
+	}
+}
+
 func TestExecuteRanksSelectedMemoriesByFinalScore(t *testing.T) {
 	now := time.Now()
 	high := createTestCandidateWithScore("high-score", now, 0.9, 100)

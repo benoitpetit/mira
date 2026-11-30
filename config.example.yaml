@@ -37,7 +37,7 @@ hnsw:
 
 allocator:
   default_budget: 4000
-  max_candidates: 100
+  max_candidates: 200
   early_pruning_threshold: 0.6 # Deprecated compatibility field; recall uses extraction confidence
   session_window_seconds: 7200
   session_boost_beta: 0.2
@@ -83,7 +83,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 100
+  fts5_limit: 200
   rrf_k: 60
   query_expansion:
     enabled: true
