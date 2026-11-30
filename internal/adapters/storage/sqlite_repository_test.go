@@ -2407,7 +2407,7 @@ func TestGetTimeline_PaginatesFingerprintsForSameVerbatimAndTimestamp(t *testing
 		if err := repo.StoreFingerprint(ctx, fp); err != nil {
 			t.Fatalf("StoreFingerprint: %v", err)
 		}
-		if _, err := repo.db.ExecContext(ctx, `UPDATE fingerprints SET extracted_at = ? WHERE id = ?`, float64(instant.Unix()), fp.ID[:]); err != nil {
+		if _, err := repo.db.ExecContext(ctx, `UPDATE fingerprints SET extracted_at = ? WHERE id = ?`, valueobjects.ExtractedAtSeconds(instant), fp.ID[:]); err != nil {
 			t.Fatalf("set deterministic extracted_at: %v", err)
 		}
 	}
@@ -2469,6 +2469,31 @@ func TestGetTimeline_MalformedBoundsAndCursorReturnErrors(t *testing.T) {
 	}
 }
 
+func TestFingerprintExtractedAtPreservesMilliseconds(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	verbatim := entities.NewVerbatim("precision-test", "wing-a", nil)
+	if err := repo.StoreVerbatim(ctx, verbatim); err != nil {
+		t.Fatalf("StoreVerbatim: %v", err)
+	}
+	fp := entities.NewFingerprint(verbatim.ID, valueobjects.TypeFact, "precision-test")
+	at := time.Date(2026, 11, 30, 15, 4, 5, 123_000_000, time.UTC)
+	fp.ExtractedAt = at
+	if err := repo.StoreFingerprint(ctx, fp); err != nil {
+		t.Fatalf("StoreFingerprint: %v", err)
+	}
+
+	got, err := repo.GetFingerprintByID(ctx, fp.ID)
+	if err != nil {
+		t.Fatalf("GetFingerprintByID: %v", err)
+	}
+	if !got.ExtractedAt.Equal(at) {
+		t.Fatalf("extracted_at lost precision: got %s, want %s", got.ExtractedAt, at)
+	}
+}
+
 func storeTimelineAt(t *testing.T, repo *SQLiteRepository, content, wing string, at time.Time) *entities.Verbatim {
 	t.Helper()
 	ctx := context.Background()
@@ -2481,7 +2506,7 @@ func storeTimelineAt(t *testing.T, repo *SQLiteRepository, content, wing string,
 	if err := repo.StoreFingerprint(ctx, fp); err != nil {
 		t.Fatalf("StoreFingerprint: %v", err)
 	}
-	if _, err := repo.db.ExecContext(ctx, `UPDATE fingerprints SET extracted_at = ? WHERE verbatim_id = ?`, float64(at.Unix()), v.ID[:]); err != nil {
+	if _, err := repo.db.ExecContext(ctx, `UPDATE fingerprints SET extracted_at = ? WHERE verbatim_id = ?`, valueobjects.ExtractedAtSeconds(at), v.ID[:]); err != nil {
 		t.Fatalf("set deterministic extracted_at: %v", err)
 	}
 	return v

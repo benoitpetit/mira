@@ -274,7 +274,7 @@ func (r *PostgreSQLRepository) StoreFingerprintTx(ctx context.Context, tx *sql.T
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO fingerprints (id, verbatim_id, ftype, extracted_at, entities, subjects, decision, data, fact_count, token_estimate, model_hash)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		fp.ID, fp.VerbatimID, string(fp.Type), float64(fp.ExtractedAt.Unix()),
+		fp.ID, fp.VerbatimID, string(fp.Type), valueobjects.ExtractedAtSeconds(fp.ExtractedAt),
 		entitiesJSON, subjectsJSON, decision, dataJSON,
 		fp.FactCount, fp.TokenEstimate, fp.ModelHash,
 	)
@@ -305,7 +305,7 @@ func (r *PostgreSQLRepository) GetFingerprintByID(ctx context.Context, id uuid.U
 	}
 
 	fp.Type = valueobjects.MemoryType(ftype)
-	fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+	fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 
 	if decision.Valid {
 		fp.Decision = &decision.String
@@ -344,7 +344,7 @@ func (r *PostgreSQLRepository) GetFingerprintByVerbatimID(ctx context.Context, v
 	}
 
 	fp.Type = valueobjects.MemoryType(ftype)
-	fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+	fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 
 	if decision.Valid {
 		fp.Decision = &decision.String
@@ -399,7 +399,7 @@ func (r *PostgreSQLRepository) GetRecentFingerprintsByWingTx(ctx context.Context
 		}
 
 		fp.Type = valueobjects.MemoryType(ftype)
-		fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+		fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 		if decision.Valid {
 			fp.Decision = &decision.String
 		}
@@ -877,8 +877,8 @@ func (r *PostgreSQLRepository) GetTimeline(ctx context.Context, wing string, roo
 		items = append(items, &valueobjects.TimelineItem{
 			ID:              uid.String(),
 			CursorID:        cursorID.String(),
-			Timestamp:       time.Unix(int64(extractedAt), 0).Format("2006-01-02 15:04"),
-			CursorTimestamp: time.Unix(int64(extractedAt), 0).UTC().Format(time.RFC3339Nano),
+			Timestamp:       valueobjects.TimeFromExtractedAtSeconds(extractedAt).Format("2006-01-02 15:04"),
+			CursorTimestamp: valueobjects.TimeFromExtractedAtSeconds(extractedAt).UTC().Format(time.RFC3339Nano),
 			Type:            valueobjects.MemoryType(memTypeStr),
 			LifecycleState:  lifecycleState,
 			Summary:         summary,
@@ -920,7 +920,7 @@ func buildPostgreSQLTimelineQuery(wing string, room *string, memType *valueobjec
 			return "", nil, fmt.Errorf("invalid since value %q: %w", *since, err)
 		}
 		query += fmt.Sprintf(" AND f.extracted_at >= $%d", argIdx)
-		args = append(args, valueobjects.TimelineBoundUnixSeconds(timestamp, false))
+		args = append(args, valueobjects.TimelineBoundStoredValue(timestamp, false))
 		argIdx++
 	}
 	if until != nil {
@@ -929,7 +929,7 @@ func buildPostgreSQLTimelineQuery(wing string, room *string, memType *valueobjec
 			return "", nil, fmt.Errorf("invalid until value %q: %w", *until, err)
 		}
 		query += fmt.Sprintf(" AND f.extracted_at <= $%d", argIdx)
-		args = append(args, valueobjects.TimelineBoundUnixSeconds(timestamp, true))
+		args = append(args, valueobjects.TimelineBoundStoredValue(timestamp, true))
 		argIdx++
 	}
 	if cursor != nil && *cursor != "" {
@@ -939,12 +939,12 @@ func buildPostgreSQLTimelineQuery(wing string, room *string, memType *valueobjec
 		}
 		if legacy {
 			query += fmt.Sprintf(" AND f.extracted_at < $%d", argIdx)
-			args = append(args, float64(timestamp.Unix()))
+			args = append(args, valueobjects.ExtractedAtSeconds(timestamp))
 			argIdx++
 		} else {
 			id, _ := uuid.Parse(cursorID) // ParseTimelineCursor validates the UUID.
 			query += fmt.Sprintf(" AND (f.extracted_at < $%d OR (f.extracted_at = $%d AND f.id < $%d))", argIdx, argIdx+1, argIdx+2)
-			args = append(args, float64(timestamp.Unix()), float64(timestamp.Unix()), id)
+			args = append(args, valueobjects.ExtractedAtSeconds(timestamp), valueobjects.ExtractedAtSeconds(timestamp), id)
 			argIdx += 3
 		}
 	}

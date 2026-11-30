@@ -37,11 +37,27 @@ func TestBuildPostgreSQLTimelineQueryUsesNumericBoundsAndStableCursor(t *testing
 	if args[3] != float64(time.Date(2026, 10, 3, 14, 15, 16, 0, time.UTC).Unix()) {
 		t.Errorf("since arg = %#v, want numeric Unix seconds", args[3])
 	}
-	if args[4] != float64(time.Date(2026, 10, 4, 23, 59, 59, 0, time.UTC).Unix()) {
-		t.Errorf("date-only until arg = %#v, want end of UTC day in Unix seconds", args[4])
+	wantUntil := valueobjects.ExtractedAtSeconds(time.Date(2026, 10, 4, 23, 59, 59, 999_000_000, time.UTC))
+	if args[4] != wantUntil {
+		t.Errorf("date-only until arg = %#v, want end of UTC day at stored millisecond precision", args[4])
 	}
 	if args[5] != args[6] || args[7] != id {
 		t.Errorf("cursor args = %#v, want repeated timestamp and UUID tie-breaker", args[5:])
+	}
+}
+
+func TestBuildPostgreSQLTimelineQueryPreservesFractionalCursor(t *testing.T) {
+	cursorTime := time.Date(2026, 10, 3, 14, 15, 16, 456_000_000, time.UTC)
+	id := uuid.MustParse("123e4567-e89b-12d3-a456-426614174000")
+	cursor := valueobjects.FormatTimelineCursor(cursorTime, id.String())
+
+	_, args, err := buildPostgreSQLTimelineQuery("", nil, nil, nil, nil, 10, &cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := valueobjects.ExtractedAtSeconds(cursorTime)
+	if len(args) != 3 || args[0] != want || args[1] != want || args[2] != id {
+		t.Fatalf("fractional cursor args = %#v, want repeated %v and UUID tie-breaker", args, want)
 	}
 }
 

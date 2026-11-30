@@ -323,7 +323,7 @@ func (r *SQLiteRepository) StoreFingerprintTx(ctx context.Context, tx *sql.Tx, f
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO fingerprints (id, verbatim_id, ftype, extracted_at, entities, subjects, decision, data, fact_count, token_estimate, model_hash)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		fp.ID[:], fp.VerbatimID[:], string(fp.Type), float64(fp.ExtractedAt.Unix()),
+		fp.ID[:], fp.VerbatimID[:], string(fp.Type), valueobjects.ExtractedAtSeconds(fp.ExtractedAt),
 		string(entitiesJSON), string(subjectsJSON), decision, string(dataJSON),
 		fp.FactCount, fp.TokenEstimate, fp.ModelHash,
 	)
@@ -365,7 +365,7 @@ func (r *SQLiteRepository) GetFingerprintByID(ctx context.Context, id uuid.UUID)
 	}
 
 	fp.Type = valueobjects.MemoryType(ftype)
-	fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+	fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 
 	if decision.Valid {
 		fp.Decision = &decision.String
@@ -415,7 +415,7 @@ func (r *SQLiteRepository) GetFingerprintByVerbatimID(ctx context.Context, verba
 	}
 
 	fp.Type = valueobjects.MemoryType(ftype)
-	fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+	fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 
 	if decision.Valid {
 		fp.Decision = &decision.String
@@ -473,7 +473,7 @@ func (r *SQLiteRepository) GetRecentFingerprintsByWingTx(ctx context.Context, tx
 		fp.ID, _ = uuid.FromBytes(idBytes)
 		fp.VerbatimID, _ = uuid.FromBytes(verbatimIDBytes)
 		fp.Type = valueobjects.MemoryType(ftype)
-		fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+		fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 		if decision.Valid {
 			fp.Decision = &decision.String
 		}
@@ -987,7 +987,7 @@ func (r *SQLiteRepository) GetTimeline(ctx context.Context, wing string, room *s
 		if err != nil {
 			return nil, fmt.Errorf("invalid since value %q: %w", *since, err)
 		}
-		args = append(args, valueobjects.TimelineBoundUnixSeconds(timestamp, false))
+		args = append(args, valueobjects.TimelineBoundStoredValue(timestamp, false))
 	}
 	if until != nil {
 		query += " AND f.extracted_at <= ?"
@@ -995,7 +995,7 @@ func (r *SQLiteRepository) GetTimeline(ctx context.Context, wing string, room *s
 		if err != nil {
 			return nil, fmt.Errorf("invalid until value %q: %w", *until, err)
 		}
-		args = append(args, valueobjects.TimelineBoundUnixSeconds(timestamp, true))
+		args = append(args, valueobjects.TimelineBoundStoredValue(timestamp, true))
 	}
 	if cursor != nil && *cursor != "" {
 		timestamp, cursorID, legacy, err := valueobjects.ParseTimelineCursor(*cursor)
@@ -1004,11 +1004,11 @@ func (r *SQLiteRepository) GetTimeline(ctx context.Context, wing string, room *s
 		}
 		if legacy {
 			query += " AND f.extracted_at < ?"
-			args = append(args, float64(timestamp.Unix()))
+			args = append(args, valueobjects.ExtractedAtSeconds(timestamp))
 		} else {
 			id, _ := uuid.Parse(cursorID) // ParseTimelineCursor validates the UUID.
 			query += " AND (f.extracted_at < ? OR (f.extracted_at = ? AND f.id < ?))"
-			args = append(args, float64(timestamp.Unix()), float64(timestamp.Unix()), id[:])
+			args = append(args, valueobjects.ExtractedAtSeconds(timestamp), valueobjects.ExtractedAtSeconds(timestamp), id[:])
 		}
 	}
 
@@ -1064,8 +1064,8 @@ func (r *SQLiteRepository) GetTimeline(ctx context.Context, wing string, room *s
 		items = append(items, &valueobjects.TimelineItem{
 			ID:              uid.String(),
 			CursorID:        fingerprintID.String(),
-			Timestamp:       time.Unix(int64(extractedAt), 0).Format("2006-01-02 15:04"),
-			CursorTimestamp: time.Unix(int64(extractedAt), 0).UTC().Format(time.RFC3339Nano),
+			Timestamp:       valueobjects.TimeFromExtractedAtSeconds(extractedAt).Format("2006-01-02 15:04"),
+			CursorTimestamp: valueobjects.TimeFromExtractedAtSeconds(extractedAt).UTC().Format(time.RFC3339Nano),
 			Type:            valueobjects.MemoryType(memTypeStr),
 			LifecycleState:  lifecycleState,
 			Summary:         summary,

@@ -2,6 +2,7 @@ package valueobjects
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -9,6 +10,29 @@ import (
 )
 
 const timelineCursorVersion = "v1:"
+
+// ExtractedAtSeconds converts a time to the millisecond precision stored in
+// fingerprints.extracted_at. Milliseconds survive float64 epoch seconds exactly;
+// sub-millisecond components are intentionally dropped.
+func ExtractedAtSeconds(timestamp time.Time) float64 {
+	return float64(timestamp.UnixMilli()) / 1000
+}
+
+// TimeFromExtractedAtSeconds decodes a stored fingerprints.extracted_at value.
+// Whole-second values written by older releases decode unchanged.
+func TimeFromExtractedAtSeconds(seconds float64) time.Time {
+	return time.UnixMilli(int64(math.Round(seconds * 1000)))
+}
+
+// TimelineBoundStoredValue keeps the inclusive/exclusive semantics of a date or
+// timestamp bound while preserving the stored millisecond precision.
+func TimelineBoundStoredValue(timestamp time.Time, upperBound bool) float64 {
+	millis := timestamp.UnixMilli()
+	if !upperBound && timestamp.Nanosecond()%int(time.Millisecond) != 0 {
+		millis++
+	}
+	return float64(millis) / 1000
+}
 
 // ParseTimelineBound accepts RFC3339 timestamps and ISO calendar dates.
 // Date-only lower bounds start at UTC midnight; upper bounds include the full day.
@@ -26,16 +50,6 @@ func ParseTimelineBound(value string, upperBound bool) (time.Time, error) {
 		timestamp = timestamp.AddDate(0, 0, 1).Add(-time.Nanosecond)
 	}
 	return timestamp.UTC(), nil
-}
-
-// TimelineBoundUnixSeconds converts a bound to the precision stored in extracted_at.
-// A fractional inclusive lower bound must round up; upper bounds round down via Unix.
-func TimelineBoundUnixSeconds(timestamp time.Time, upperBound bool) float64 {
-	seconds := timestamp.Unix()
-	if !upperBound && timestamp.Nanosecond() > 0 {
-		seconds++
-	}
-	return float64(seconds)
 }
 
 // FormatTimelineCursor creates a versioned cursor with the complete timestamp and row ID.

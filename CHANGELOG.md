@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Store fingerprint `extracted_at` at millisecond precision while keeping whole-second values from earlier releases readable. Timeline cursors now carry the fractional timestamp; legacy timestamp-only cursors remain compatible.
+
 ## [0.9.0] - 2026-11-30
 
 ### Added

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/benoitpetit/mira/internal/util"
 	"github.com/google/uuid"
@@ -99,7 +100,7 @@ func (s *SQLiteVectorStore) Search(ctx context.Context, vector []float32, limit 
 
 		fp.ID, _ = uuid.FromBytes(fpID)
 		fp.VerbatimID = v.ID
-		fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+		fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 		if decision.Valid {
 			fp.Decision = &decision.String
 		}
@@ -232,7 +233,7 @@ func (s *SQLiteVectorStore) SearchLexical(ctx context.Context, query string, lim
 
 		fp.ID, _ = uuid.FromBytes(fpID)
 		fp.VerbatimID = v.ID
-		fp.ExtractedAt = time.Unix(int64(extractedAt), 0)
+		fp.ExtractedAt = valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 		if decision.Valid {
 			fp.Decision = &decision.String
 		}

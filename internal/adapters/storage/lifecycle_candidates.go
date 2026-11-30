@@ -148,7 +148,7 @@ func makeTimelineItem(id, fingerprintID uuid.UUID, typeValue string, extractedAt
 	if summary == "" {
 		summary = "Memory " + id.String()[:8]
 	}
-	timestamp := time.Unix(int64(extractedAt), 0)
+	timestamp := valueobjects.TimeFromExtractedAtSeconds(extractedAt)
 	return &valueobjects.TimelineItem{
 		ID: id.String(), CursorID: fingerprintID.String(),
 		Timestamp: timestamp.Format("2006-01-02 15:04"), CursorTimestamp: timestamp.UTC().Format(time.RFC3339Nano),
