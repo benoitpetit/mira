@@ -1155,7 +1155,7 @@ Voir [docs/API_REFERENCES.md](docs/API_REFERENCES.md) pour la référence compl�
 
 ### Benchmarks
 
-Les rapports officiels de la release v0.8.6 sont publiés sur la
+Les rapports officiels de la release v0.9.0 sont publiés sur la
 [page benchmarks de MIRA](https://mira.devbyben.fr/benchmarks). La qualité du
 rappel est évaluée sur un jeu synthétique fixe ; les latences distinguent les
 préparations, les recherches, la construction HNSW et le rappel complet. Les

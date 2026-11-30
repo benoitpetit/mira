@@ -1155,7 +1155,7 @@ See [docs/API_REFERENCES.md](docs/API_REFERENCES.md) for full request/response s
 
 ### Benchmarking
 
-The official v0.8.6 release reports are published on the [MIRA benchmarks page](https://mira.devbyben.fr/benchmarks). Recall quality is evaluated on a fixed synthetic dataset; latency cases separate setup, search, HNSW construction, and full recall. SQLite and PostgreSQL pgvector are reported separately, each with its own source, model, host, database version, and samples. These results describe one run on one machine and do not predict every workload. `make bench-locomo` remains a local CBA selector microbenchmark; despite its name, it does not run the LoCoMo dataset or measure full recall.
+The official v0.9.0 release reports are published on the [MIRA benchmarks page](https://mira.devbyben.fr/benchmarks). Recall quality is evaluated on a fixed synthetic dataset; latency cases separate setup, search, HNSW construction, and full recall. SQLite and PostgreSQL pgvector are reported separately, each with its own source, model, host, database version, and samples. These results describe one run on one machine and do not predict every workload. `make bench-locomo` remains a local CBA selector microbenchmark; despite its name, it does not run the LoCoMo dataset or measure full recall.
 
 The reproducible public protocol separates recall quality from component and
 application latency. It records raw samples and host, model, backend, dataset,

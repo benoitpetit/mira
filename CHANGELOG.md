@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
 ### Added
 - Optional multilingual `intfloat/multilingual-e5-small` embeddings with a pinned model lock and role-specific query/passage prefixes. MiniLM remains the default.
 - Optional local or remote OpenAI-compatible embedding endpoint, selected by configuration; MiniLM remains the default local provider/model.
