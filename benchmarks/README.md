@@ -92,6 +92,24 @@ when the checkout volume has limited space.
 `MIRA_BENCH_REPORT`, `BENCH_WARMUPS`, and `BENCH_REPETITIONS` to select a profile
 and output path. `make bench-public-validate` validates that local report.
 
+### Candidate benchmark before release
+
+To measure a version candidate before its release exists, keep the source tree
+clean and set `CurrentVersion` to the candidate version. Set
+`MIRA_BENCH_MODEL_DIR` to the pinned local MiniLM directory, then run:
+
+```bash
+make bench-candidate VERSION=0.9.0
+```
+
+This uses the same SQLite release profile, model lock, 100/1,000/10,000 memory
+sizes, two warmups, and five measured repetitions as the release benchmark. It
+writes `benchmarks/candidates/mira-benchmark-v0.9.0-candidate.json` and validates
+the report against the public protocol. The candidate target does not create or
+push a tag, contact GitHub, upload a release asset, or publish the site. Review
+and commit the report before linking it from the site as a pre-release
+candidate. Use `bench-release` only after a release tag and GitHub release exist.
+
 ## Conversation retrieval benchmarks
 
 MIRA evaluates conversation retrieval from local files. It does not download

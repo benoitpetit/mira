@@ -83,5 +83,5 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 
 ---
 
-*Documentation updated for MIRA 0.8.6; local source may include later changes.*
+*Documentation updated for MIRA 0.9.0.*
 *Last updated: 2026-11-30*

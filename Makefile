@@ -1,4 +1,4 @@
-.PHONY: build test clean run deps lint install bench bench-full bench-locomo bench-public bench-public-validate bench-release
+.PHONY: build test clean run deps lint install bench bench-full bench-locomo bench-public bench-public-validate bench-candidate bench-release
 
 BINARY=mira
 GO=go
@@ -34,6 +34,9 @@ bench-public:
 
 bench-public-validate:
 	$(GO) run -tags $(GOTAGS) ./cmd/mira-benchmark validate --report "$(MIRA_BENCH_REPORT)"
+
+bench-candidate:
+	bash ./scripts/candidate-benchmark.sh "$(VERSION)"
 
 bench-release:
 	./scripts/release-benchmark.sh "$(VERSION)" "$(MIRA_SITE_DIR)"

@@ -2,7 +2,7 @@
 name: mira
 description: Persistent, local project memory through the MIRA MCP server.
 author: benoitpetit
-version: "0.8.6"
+version: "0.9.0"
 tags: [memory, mcp, mira]
 ---
 
