@@ -63,6 +63,34 @@ func TestConversationEvaluationCommandValidatesLocalInputs(t *testing.T) {
 	}
 }
 
+func TestSmokeProfileAcceptsAblation(t *testing.T) {
+	var out, errOut bytes.Buffer
+	err := RunBenchmarkCommand(context.Background(), []string{
+		"evaluate", "--dataset", "locomo", "--data-dir", t.TempDir(), "--out-dir", t.TempDir(),
+		"--profile", "smoke", "--ablation", "without-relevance",
+	}, &out, &errOut)
+	if err == nil {
+		t.Fatal("expected validation to stop at the missing model directory")
+	}
+	if strings.Contains(err.Error(), "smoke profile requires --ablation full") {
+		t.Fatalf("smoke profile rejected the ablation before model validation: %v", err)
+	}
+	if !strings.Contains(err.Error(), "--model-dir or MIRA_BENCH_MODEL_DIR is required") {
+		t.Fatalf("error = %v, want to reach model-dir validation", err)
+	}
+}
+
+func TestMiniProfileStillRejectsAblation(t *testing.T) {
+	var out, errOut bytes.Buffer
+	err := RunBenchmarkCommand(context.Background(), []string{
+		"evaluate", "--dataset", "longmemeval", "--data-dir", t.TempDir(), "--out-dir", t.TempDir(),
+		"--profile", "mini", "--ablation", "without-relevance",
+	}, &out, &errOut)
+	if err == nil || !strings.Contains(err.Error(), "mini profile requires --ablation full") {
+		t.Fatalf("error = %v, want mini profile ablation rejection", err)
+	}
+}
+
 func TestEvaluationInputPathCannotEscapeDataDirectory(t *testing.T) {
 	root := t.TempDir()
 	if _, err := evaluationInputPath(root, "../outside.json"); err == nil {

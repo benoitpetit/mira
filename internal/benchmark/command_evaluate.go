@@ -59,7 +59,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		return fmt.Errorf("--distractors-per-query is supported only with --profile mini")
 	}
 	if profileName == "smoke" || profileName == "mini" {
-		if !strings.EqualFold(strings.TrimSpace(*ablation), "full") {
+		if profileName == "mini" && !strings.EqualFold(strings.TrimSpace(*ablation), "full") {
 			return fmt.Errorf("the %s profile requires --ablation full", profileName)
 		}
 		if profileName == "mini" && !provided["sample-queries"] {
