@@ -61,11 +61,35 @@ func TestSelectClusterRepresentatives(t *testing.T) {
 	}
 
 	reps := selectClusterRepresentatives(clusters)
-	if len(reps) != 2 {
-		t.Fatalf("expected 2 representatives, got %d", len(reps))
+	if len(reps) != 3 {
+		t.Fatalf("expected 3 representatives, got %d", len(reps))
 	}
-	if reps[0].ID() != v2.ID {
-		t.Errorf("expected best candidate (v2) as representative, got %s", reps[0].ID())
+	if reps[0].ID() != v2.ID || reps[1].ID() != v1.ID || reps[2].ID() != v3.ID {
+		t.Errorf("representatives = %s, %s, %s; want v2, v1, v3", reps[0].ID(), reps[1].ID(), reps[2].ID())
+	}
+}
+
+func TestSelectClusterRepresentativesKeepsSecondBestForSimilarCluster(t *testing.T) {
+	makeCandidate := func(label string, score float64) *entities.Candidate {
+		verbatim := entities.NewVerbatim(label, "w", nil)
+		candidate := entities.NewCandidate(&entities.Fingerprint{ID: verbatim.ID}, verbatim, []float32{1, 0, 0})
+		candidate.Score = score
+		return candidate
+	}
+	best := makeCandidate("best", 0.9)
+	second := makeCandidate("second", 0.8)
+	distinct := makeCandidate("distinct", 0.5)
+	distinct.Embedding = []float32{0, 1, 0}
+
+	reps := selectClusterRepresentatives([][]*entities.Candidate{{best, second}, {distinct}})
+	if len(reps) != 3 {
+		t.Fatalf("representatives = %d, want both similar candidates and the distinct one", len(reps))
+	}
+	if reps[0].ID() != best.ID() || reps[1].ID() != second.ID() {
+		t.Fatalf("similar cluster order = %v, %v; want best then second best", reps[0].ID(), reps[1].ID())
+	}
+	if reps[2].ID() != distinct.ID() {
+		t.Fatalf("singleton representative = %s, want %s", reps[2].ID(), distinct.ID())
 	}
 }
 
@@ -78,8 +102,8 @@ func TestSelectClusterRepresentativesUsesQueryScore(t *testing.T) {
 	c2.Relevance, c2.Density, c2.Score = .60, .60, .90
 
 	reps := selectClusterRepresentatives([][]*entities.Candidate{{c1, c2}})
-	if len(reps) != 1 || reps[0].ID() != v2.ID {
-		t.Fatalf("expected highest query-score candidate, got %+v", reps)
+	if len(reps) != 2 || reps[0].ID() != v2.ID || reps[1].ID() != v1.ID {
+		t.Fatalf("expected both candidates ordered by query score, got %+v", reps)
 	}
 }
 
@@ -103,7 +127,7 @@ func TestClusterRepresentativeUsesCompositeScoreForZeroScore(t *testing.T) {
 	bestLowID := &entities.Candidate{Memory: &entities.Fingerprint{ID: uuid.MustParse("22222222-2222-2222-2222-222222222222")}, Relevance: .3, Density: .1, Score: .5}
 
 	representatives := selectClusterRepresentatives([][]*entities.Candidate{{zero, bestHighID, bestLowID}})
-	if len(representatives) != 1 || representatives[0] != bestLowID {
-		t.Fatalf("representative should use composite score and break ties by UUID, got %+v", representatives)
+	if len(representatives) != 2 || representatives[0] != bestLowID || representatives[1] != bestHighID {
+		t.Fatalf("representatives should use composite score and break ties by UUID, got %+v", representatives)
 	}
 }

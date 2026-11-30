@@ -1,6 +1,8 @@
 package interactors
 
 import (
+	"sort"
+
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/util"
 )
@@ -40,9 +42,10 @@ func clusterCandidates(candidates []*entities.Candidate, threshold float64) [][]
 	return clusters
 }
 
-// selectClusterRepresentatives picks one representative per cluster.
-// For singletons, the candidate is kept as-is.
-// For clusters, the candidate with the highest Relevance*Density is chosen.
+// selectClusterRepresentatives keeps up to two representatives per cluster.
+// A single representative discards near-duplicate conversation turns whose
+// exact wording is the evidence for a question; keeping the runner-up preserves
+// those turns without removing the clustering guard against redundant context.
 func selectClusterRepresentatives(clusters [][]*entities.Candidate) []*entities.Candidate {
 	var representatives []*entities.Candidate
 	for _, cluster := range clusters {
@@ -53,16 +56,19 @@ func selectClusterRepresentatives(clusters [][]*entities.Candidate) []*entities.
 			representatives = append(representatives, cluster[0])
 			continue
 		}
-		best := cluster[0]
-		bestScore := clusterRepresentativeScore(best)
-		for _, c := range cluster[1:] {
-			score := clusterRepresentativeScore(c)
-			if score > bestScore || (score == bestScore && c.ID().String() < best.ID().String()) {
-				bestScore = score
-				best = c
+		members := append([]*entities.Candidate(nil), cluster...)
+		sort.SliceStable(members, func(i, j int) bool {
+			left, right := clusterRepresentativeScore(members[i]), clusterRepresentativeScore(members[j])
+			if left == right {
+				return members[i].ID().String() < members[j].ID().String()
 			}
+			return left > right
+		})
+		keep := 2
+		if keep > len(members) {
+			keep = len(members)
 		}
-		representatives = append(representatives, best)
+		representatives = append(representatives, members[:keep]...)
 	}
 	return representatives
 }
