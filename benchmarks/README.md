@@ -169,8 +169,9 @@ revision, model protocol, host, and storage backend. Results from `mira-targeted
 not establish LoCoMo/LongMemEval quality or generated-answer accuracy.
 The synthetic public fixture (20 memories, 6 queries) and a conversation
 profile such as LoCoMo measure very different things: the fixture is room-scoped
-and reports recall@5 1.000, while the v0.9.0 baseline of the full LoCoMo
-retrieval-only run (before the recall fixes) reports recall@5 0.033. Publish
+and reports recall@5 1.000, while the full LoCoMo retrieval-only run reports
+recall@5 0.033 before the recall fixes and 0.165 after them (local, unpublished,
+commit `bea0c3a`). Publish
 them side by side with their protocols rather than
 quoting the synthetic figure as general accuracy. Use
 `--profile smoke --sample-queries N` for a deterministic bounded subset of a
