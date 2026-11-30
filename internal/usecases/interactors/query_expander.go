@@ -15,7 +15,7 @@ var stopWords = map[string]bool{
 	"by": true, "from": true, "as": true, "into": true, "through": true, "during": true,
 	"before": true, "after": true, "above": true, "below": true, "between": true, "under": true,
 	"and": true, "but": true, "or": true, "yet": true, "so": true, "if": true, "because": true,
-	"although": true, "though": true, "while": true, "that": true,
+	"although": true, "though": true, "while": true, "where": true, "when": true, "that": true,
 	"this": true, "these": true, "those": true, "i": true, "you": true, "he": true, "she": true,
 	"it": true, "we": true, "they": true, "me": true, "him": true, "her": true, "us": true,
 	"them": true, "my": true, "your": true, "his": true, "its": true, "our": true, "their": true,
@@ -27,6 +27,13 @@ var stopWords = map[string]bool{
 	"je": true, "tu": true, "il": true, "elle": true, "nous": true, "vous": true, "ils": true,
 	"elles": true, "mon": true, "ton": true, "son": true, "notre": true, "votre": true, "leur": true,
 	"ce": true, "cet": true, "cette": true, "ces": true, "est": true, "sont": true, "été": true,
+}
+
+// questionWords carry retrieval intent ("when" asks for a date). They stay
+// in stopWords for tag boosting and tokenization, but expansion must keep them.
+var questionWords = map[string]bool{
+	"when": true, "where": true, "why": true, "how": true,
+	"quand": true, "où": true, "pourquoi": true, "comment": true,
 }
 
 var punctuationRe = regexp.MustCompile(`[^\w\s]`)
@@ -59,7 +66,7 @@ func expandQuery(query string, numVariants int) []string {
 		// Variant without stop words
 		var filtered []string
 		for _, w := range words {
-			if !stopWords[w] && w != "" {
+			if (!stopWords[w] || questionWords[w]) && w != "" {
 				filtered = append(filtered, w)
 			}
 		}

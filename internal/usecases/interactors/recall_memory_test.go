@@ -1556,8 +1556,9 @@ func TestExecuteRanksSelectedMemoriesByFinalScore(t *testing.T) {
 	high.Embedding = createQueryVector(1)
 	cheap.Embedding = createQueryVector(0)
 	cheap.Embedding[1] = 1
-	// The greedy allocator favours gain per token, so the short memory is
-	// selected first even though its final score is lower.
+	// The greedy allocator packs by gain per token, so the short memory is
+	// selected first. Final scores are computed after selection; the public
+	// result must be ranked by those scores, not by packing order.
 	high.Verbatim.Content = strings.Repeat("word ", 30)
 	cheap.Verbatim.Content = "x"
 

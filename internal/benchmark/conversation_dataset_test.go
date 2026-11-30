@@ -150,6 +150,25 @@ func TestLoadLoCoMoIncludesSessionDateInMemoryContent(t *testing.T) {
 	}
 }
 
+func TestLoadLoCoMoWithoutMetadataKeepsPlainContent(t *testing.T) {
+	fixture := `[
+	  {
+	    "sample_id":"plain-1",
+	    "conversation":{
+	      "session_1":[{"speaker":"Bob","dia_id":"D1:1","text":"We will meet."}]
+	    },
+	    "qa":[{"question":"What did Bob say?","answer":"PRIVATE_GOLD","evidence":["D1:1"],"category":4}]
+	  }
+	]`
+	dataset, err := LoadLoCoMo(strings.NewReader(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dataset.Memories[0].Content != "Bob: We will meet." {
+		t.Fatalf("memory content = %q, want unchanged plain turn text", dataset.Memories[0].Content)
+	}
+}
+
 func TestLoadLoCoMoIncludesImageCaption(t *testing.T) {
 	fixture := `[
 	  {

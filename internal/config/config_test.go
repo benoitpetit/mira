@@ -160,6 +160,9 @@ func TestValidateAppliesDefaults(t *testing.T) {
 			DefaultBudget: 0,
 			MaxCandidates: 0,
 		},
+		Recall: RecallConfig{
+			FTS5Limit: 0,
+		},
 	}
 
 	err := cfg.Validate()
@@ -180,8 +183,11 @@ func TestValidateAppliesDefaults(t *testing.T) {
 	if cfg.Allocator.DefaultBudget != 4000 {
 		t.Errorf("Allocator.DefaultBudget = %d, want 4000", cfg.Allocator.DefaultBudget)
 	}
-	if cfg.Allocator.MaxCandidates != 100 {
-		t.Errorf("Allocator.MaxCandidates = %d, want 100", cfg.Allocator.MaxCandidates)
+	if cfg.Allocator.MaxCandidates != 200 {
+		t.Errorf("Allocator.MaxCandidates = %d, want 200", cfg.Allocator.MaxCandidates)
+	}
+	if cfg.Recall.FTS5Limit != 200 {
+		t.Errorf("Recall.FTS5Limit = %d, want 200", cfg.Recall.FTS5Limit)
 	}
 }
 

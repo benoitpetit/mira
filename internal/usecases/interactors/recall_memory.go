@@ -1269,11 +1269,7 @@ func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*
 	// of this recall to avoid one SQL round trip per visit.
 	overlapMemo := make(map[string]float64)
 	overlapFor := func(candidateID, selectedID uuid.UUID, candidateEmbedding, selectedEmbedding []float32) float64 {
-		left, right := candidateID.String(), selectedID.String()
-		if left > right {
-			left, right = right, left
-		}
-		key := left + ":" + right
+		key := unorderedCandidatePair(candidateID, selectedID)
 		if cached, ok := overlapMemo[key]; ok {
 			return cached
 		}

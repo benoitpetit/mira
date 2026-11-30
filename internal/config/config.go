@@ -368,7 +368,7 @@ func Default() *Config {
 		},
 		Allocator: AllocatorConfig{
 			DefaultBudget:          4000,
-			MaxCandidates:          100,
+			MaxCandidates:          200,
 			EarlyPruningThreshold:  0.6,
 			SessionWindowSeconds:   7200,
 			SessionBoostBeta:       0.2,
@@ -457,7 +457,7 @@ func Default() *Config {
 			AdaptiveThresholdFloor:   0.15,
 			AdaptiveThresholdCeiling: 0.75,
 			EnableFTS5:               true,
-			FTS5Limit:                100,
+			FTS5Limit:                200,
 			RRFK:                     60,
 			QueryExpansion: QueryExpansionConfig{
 				Enabled:     true,
@@ -656,7 +656,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("allocator default budget exceeds maximum of %d", valueobjects.MaxRecallBudget)
 	}
 	if c.Allocator.MaxCandidates <= 0 {
-		c.Allocator.MaxCandidates = 100
+		c.Allocator.MaxCandidates = 200
 	}
 	if c.Allocator.EarlyPruningThreshold < 0 || c.Allocator.EarlyPruningThreshold > 1 {
 		c.Allocator.EarlyPruningThreshold = 0.6
@@ -801,7 +801,7 @@ func (c *Config) Validate() error {
 		c.Recall.AdaptiveThresholdCeiling = 0.75
 	}
 	if c.Recall.FTS5Limit <= 0 {
-		c.Recall.FTS5Limit = 100
+		c.Recall.FTS5Limit = 200
 	}
 	if c.Recall.RRFK <= 0 {
 		c.Recall.RRFK = 60
