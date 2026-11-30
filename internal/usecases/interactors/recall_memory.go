@@ -551,7 +551,10 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 
 	// 6. Greedy selection starts with the reserved memories so cross-wing overlap,
 	// causal links, and the single hard budget still apply across the full result.
-	selected := uc.selectGreedyWithSeed(ctx, pruned, budget, input.SessionID, preferenceSelected, preferenceSeeds)
+	relevanceSelected, relevanceCandidates := uc.relevanceSeeds(pruned, budget)
+	seeds := append(append([]*valueobjects.SelectedMemory(nil), relevanceSelected...), preferenceSelected...)
+	seedCandidates := append(append([]*entities.Candidate(nil), relevanceCandidates...), preferenceSeeds...)
+	selected := uc.selectGreedyWithSeed(ctx, pruned, budget, input.SessionID, seeds, seedCandidates)
 	// The allocator inserts by marginal score per token. Callers consume the
 	// result as a ranked list, so expose the final relevance order instead of
 	// the allocation order.
@@ -644,6 +647,48 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		BudgetUnit:  "estimated_tokens",
 		BudgetUsed:  budgetUsed,
 	}, nil
+}
+
+// relevanceSlotBudgetShare is the part of the budget reserved for the
+// highest-scoring candidates regardless of their token cost. The greedy packer
+// otherwise favours short memories and can push long evidence out entirely.
+const relevanceSlotBudgetShare = 0.15
+
+// relevanceSeeds picks the highest-scoring candidates that fit a reserved
+// share of the budget. They are handed to the allocator as pre-selected seeds
+// so a long, highly relevant memory cannot be crowded out by short ones.
+func (uc *RecallMemory) relevanceSeeds(candidates []*entities.Candidate, budget int) ([]*valueobjects.SelectedMemory, []*entities.Candidate) {
+	reserve := int(math.Ceil(float64(budget) * relevanceSlotBudgetShare))
+	if reserve <= 0 || len(candidates) == 0 {
+		return nil, nil
+	}
+	ranked := append([]*entities.Candidate(nil), candidates...)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].Score == ranked[j].Score {
+			return ranked[i].ID().String() < ranked[j].ID().String()
+		}
+		return ranked[i].Score > ranked[j].Score
+	})
+
+	var selected []*valueobjects.SelectedMemory
+	var seedCandidates []*entities.Candidate
+	remaining := reserve
+	for _, candidate := range ranked {
+		if candidate == nil || candidate.Memory == nil || candidate.Verbatim == nil {
+			continue
+		}
+		mode, rendered, cost, fits := uc.fitRenderedMode(candidate, valueobjects.ModeVerbatim, remaining)
+		if !fits || cost <= 0 {
+			continue
+		}
+		selected = append(selected, valueobjects.NewSelectedMemory(candidate.ID(), candidate.Verbatim.ID, mode, cost, rendered, candidate.Score).WithSources(candidate.RetrievalSources))
+		seedCandidates = append(seedCandidates, candidate)
+		remaining -= cost
+		if remaining <= 0 {
+			break
+		}
+	}
+	return selected, seedCandidates
 }
 
 // sortSelectedMemoriesByScore ranks the selected set by the final candidate

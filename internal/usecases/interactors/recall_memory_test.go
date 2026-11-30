@@ -1489,6 +1489,64 @@ func (m *recordingRecallVectorStore) SearchLexical(ctx context.Context, query st
 	return nil, nil
 }
 
+func TestRelevanceSeedsPrioritiseScoreWithinReservedBudget(t *testing.T) {
+	uc := NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, &mockRecallRenderer{}, DefaultRecallMemoryConfig(), nil, nil)
+
+	long := createTestCandidateWithScore("long", time.Now(), 0.7, 143)
+	long.Verbatim.Content = strings.Repeat("word ", 100)
+	candidates := []*entities.Candidate{long}
+	for i := 0; i < 5; i++ {
+		short := createTestCandidateWithScore(fmt.Sprintf("short-%d", i), time.Now(), 0.6, 10)
+		short.Verbatim.Content = strings.Repeat("x ", 7)
+		candidates = append(candidates, short)
+	}
+
+	seeds, seedCandidates := uc.relevanceSeeds(candidates, 1024)
+	if len(seeds) == 0 || seeds[0].CandidateID != long.ID() {
+		t.Fatalf("relevance seeds = %+v, want the long high-score candidate first", seeds)
+	}
+	if len(seedCandidates) != len(seeds) {
+		t.Fatalf("seed candidates = %d, seeds = %d; want one candidate per seed", len(seedCandidates), len(seeds))
+	}
+	total := 0
+	for _, seed := range seeds {
+		total += seed.TokenCost
+	}
+	if total > 154 {
+		t.Fatalf("seed cost = %d, want at most 15%% of 1024 (154)", total)
+	}
+}
+
+func TestExecuteRespectsBudgetWithRelevanceSeeds(t *testing.T) {
+	long := createTestCandidateWithScore("long", time.Now(), 0.7, 143)
+	long.Verbatim.Content = strings.Repeat("word ", 100)
+	candidates := []*entities.Candidate{long}
+	for i := 0; i < 5; i++ {
+		short := createTestCandidateWithScore(fmt.Sprintf("short-%d", i), time.Now(), 0.6, 10)
+		short.Verbatim.Content = strings.Repeat("x ", 7)
+		candidates = append(candidates, short)
+	}
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = false
+	config.SearchTimeClusteringEnabled = false
+	uc := NewRecallMemory(&mockRecallVectorStore{candidates: candidates}, &mockRecallOverlapCache{},
+		&mockRecallCausalGraph{}, &mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
+
+	out, err := uc.Execute(context.Background(), RecallMemoryInput{
+		Query: "a longer query with enough words", Budget: 1024,
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if out.TotalTokens > 1024 {
+		t.Fatalf("total tokens = %d, want at most 1024 with relevance seeds", out.TotalTokens)
+	}
+	if len(out.Memories) == 0 {
+		t.Fatal("Execute returned no memories")
+	}
+}
+
 func TestExpandQueryKeepsTemporalQuestionWords(t *testing.T) {
 	variants := expandQuery("when did caroline go to the group", 3)
 	if len(variants) < 2 {
@@ -1567,7 +1625,7 @@ func TestExecuteRanksSelectedMemoriesByFinalScore(t *testing.T) {
 	config.SearchTimeClusteringEnabled = false
 	embedder := &mockRecallEmbedder{encodeFunc: func(ctx context.Context, text string) ([]float32, error) {
 		query := createQueryVector(1)
-		query[1] = 1
+		query[1] = 0.1
 		return query, nil
 	}}
 	uc := NewRecallMemory(
