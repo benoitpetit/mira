@@ -51,6 +51,7 @@ type NativeExtractor struct {
 // NativeExtractorOptions configures the extractor
 type NativeExtractorOptions struct {
 	ModelName       string
+	ModelHash       string
 	MinEntityLength int
 	CausalLookback  int
 	CausalMaxDays   int
@@ -63,8 +64,13 @@ func NewNativeExtractor(embedder ports.Embedder, opts NativeExtractorOptions) (*
 		minEntityLen = 2
 	}
 
-	// Compute model hash using the canonical hash function
-	modelHash := util.ComputeModelHash(opts.ModelName)
+	modelHash := strings.TrimSpace(opts.ModelHash)
+	if modelHash == "" {
+		// Preserve the model-name identity for standalone callers. The app passes
+		// the configured embedding identity, which may also include provider,
+		// endpoint, dimension, and role prefixes.
+		modelHash = util.ComputeModelHash(opts.ModelName)
+	}
 
 	e := &NativeExtractor{
 		embedder:        embedder,

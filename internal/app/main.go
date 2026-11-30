@@ -370,6 +370,7 @@ func (a *Application) initExtractor() error {
 	guardedEmbedder := compatibilityGuardedEmbedder{inner: a.embedder, state: a.embeddingCompatibility}
 	nativeOpts := extraction.NativeExtractorOptions{
 		ModelName:       cfg.Embeddings.CurrentModel,
+		ModelHash:       cfg.Embeddings.ModelHash,
 		MinEntityLength: cfg.Extraction.MinEntityLength,
 		CausalLookback:  cfg.Extraction.CausalLookback,
 		CausalMaxDays:   cfg.Extraction.CausalMaxDays,

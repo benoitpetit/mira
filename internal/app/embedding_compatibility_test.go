@@ -6,9 +6,51 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/benoitpetit/mira/internal/adapters/extraction"
+	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 )
+
+func TestConfiguredEmbeddingIdentityIsUsedForStoredVectors(t *testing.T) {
+	const configuredHash = "external-provider-identity-hash"
+	cfg := config.Default()
+	cfg.Embeddings.Provider = config.EmbeddingProviderOpenAICompatible
+	cfg.Embeddings.CurrentModel = "text-embedding-3-small"
+	cfg.Embeddings.Endpoint = "https://embeddings.example/v1"
+	cfg.Embeddings.Dimension = 2
+	cfg.Embeddings.ModelHash = configuredHash
+	cfg.Extraction.LLM.Enabled = false
+
+	compatibility := &embeddingCompatibilityState{}
+	compatibility.set(EmbeddingCompatibility{
+		State:      embeddingStateCompatible,
+		Compatible: true,
+		ModelHash:  configuredHash,
+		Dimension:  2,
+	})
+	app := &Application{
+		config:                 cfg,
+		embedder:               extraction.NewSimpleEmbedder(2),
+		embeddingCompatibility: compatibility,
+	}
+	if err := app.initExtractor(); err != nil {
+		t.Fatalf("initExtractor: %v", err)
+	}
+
+	verbatim := entities.NewVerbatim("We chose SQLite because it is local.", "project", nil)
+	fingerprint, embedding, err := app.extractor.ExtractPipeline(context.Background(), verbatim, (*valueobjects.MemoryType)(nil))
+	if err != nil {
+		t.Fatalf("ExtractPipeline: %v", err)
+	}
+	if fingerprint.ModelHash != configuredHash {
+		t.Errorf("fingerprint model hash = %q, want configured embedding identity %q", fingerprint.ModelHash, configuredHash)
+	}
+	if embedding.ModelHash != configuredHash {
+		t.Errorf("stored embedding model hash = %q, want configured embedding identity %q", embedding.ModelHash, configuredHash)
+	}
+}
 
 func TestEmbeddingCompatibilityBlocksMixedModelsAndDimensions(t *testing.T) {
 	rows := []*entities.Embedding{
