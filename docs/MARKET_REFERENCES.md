@@ -1,8 +1,9 @@
 # Market benchmark references
 
 This page records publicly reported competitor measurements as market context.
-They must not be compared numerically with MIRA's local synthetic-recall
-benchmark and are never embedded in a MIRA benchmark report.
+They must not be compared numerically with either of MIRA's local retrieval
+profiles (the synthetic fixture or the conversation datasets) and are never
+embedded in a MIRA benchmark report.
 
 ## Why there is no leaderboard
 
@@ -19,7 +20,8 @@ seconds or accuracy percentages directly would be misleading.
 
 | System | Source protocol | Published result | Interpretation |
 |---|---|---|---|
-| MIRA | Versioned synthetic retrieval-quality and component-performance protocol; 20 memories, 6 queries, 8 judgments | No official result published | The fixture checks protocol and regressions; it is not LoCoMo, general answer-quality evidence, or a competitor score. |
+| MIRA (synthetic) | Versioned retrieval-quality and component-performance protocol; 20 memories, 6 queries, 8 judgments | Recall@5 1.000, MRR 0.833 (local report, 0.9.0) | The fixture checks protocol and regressions; it is not LoCoMo, general answer-quality evidence, or a competitor score. |
+| MIRA (LoCoMo, local/unpublished) | Retrieval-only adaptation of `locomo10.json`; 5,882 turns, 1,976 eligible QA, 2,800 judgments, 1024-token budget, 0 warmups / 1 repetition | Recall@5 0.033, recall@10 0.063, MRR 0.035, nDCG@10 0.029 | Diagnostic only. Session dates and image captions are retained in the indexed text, but LoCoMo is an answer-generation benchmark: most answers need inference across turns. These retrieval scores are not answer accuracy and are not comparable to hosted end-to-end figures. |
 | Mem0 managed platform | LoCoMo, single-pass retrieval, top-200 budget | Score 92.5; mean 6,956 tokens; p50 0.88 s | Vendor-managed, end-to-end score. The authors state that managed optimizations are not identical to the open-source SDK. |
 | Mem0 managed platform | LongMemEval, same managed stack | Score 94.4; mean 6,800 tokens; p50 1.09 s | Same caveat: not a local SDK or retrieval-only measurement. |
 | Zep | LongMemEval, GPT-4o, hosted Zep service | 71.2% score; 2.58 s; 1.6K average context tokens | The paper reports a remote service and GPT-4o answer evaluation, unlike MIRA's local retrieval measurement. |

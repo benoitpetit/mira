@@ -167,6 +167,14 @@ store conversation, question, or answer text. `mira-benchmark compare` compares
 compatible full-profile reports with a paired bootstrap; use the same dataset
 revision, model protocol, host, and storage backend. Results from `mira-targeted` are diagnostic and do
 not establish LoCoMo/LongMemEval quality or generated-answer accuracy.
+The synthetic public fixture (20 memories, 6 queries) and a conversation
+profile such as LoCoMo measure very different things: the fixture is room-scoped
+and reports recall@5 1.000, while the full LoCoMo retrieval-only run reports
+recall@5 0.033. Publish them side by side with their protocols rather than
+quoting the synthetic figure as general accuracy. Use
+`--profile smoke --sample-queries N` for a deterministic bounded subset of a
+conversation dataset locally, or `--profile full` for every eligible query;
+do not publish derived conversation records.
 
 Datasets must be obtained from their upstream sources and used under the terms
 for the exact local copy: [LoCoMo's repository and CC BY-NC 4.0
