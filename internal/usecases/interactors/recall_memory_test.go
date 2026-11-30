@@ -1523,6 +1523,72 @@ var _ ports.VectorStore = (*mockRecallVectorStore)(nil)
 var _ ports.FingerprintRenderer = (*mockRecallRenderer)(nil)
 var _ ports.MetricsCollector = (*mockRecallMetricsCollector)(nil)
 
+type countingRecallOverlapCache struct {
+	data map[string]float64
+	gets int
+	sets int
+}
+
+func (c *countingRecallOverlapCache) key(idA, idB uuid.UUID) string {
+	left, right := idA.String(), idB.String()
+	if left > right {
+		left, right = right, left
+	}
+	return left + ":" + right
+}
+
+func (c *countingRecallOverlapCache) Get(_ context.Context, idA, idB uuid.UUID) (float64, bool) {
+	c.gets++
+	if c.data == nil {
+		return 0, false
+	}
+	value, ok := c.data[c.key(idA, idB)]
+	return value, ok
+}
+
+func (c *countingRecallOverlapCache) Set(_ context.Context, idA, idB uuid.UUID, similarity float64) {
+	c.sets++
+	if c.data == nil {
+		c.data = make(map[string]float64)
+	}
+	c.data[c.key(idA, idB)] = similarity
+}
+
+func TestSelectGreedyOverlapCacheTouchesEachPairOnce(t *testing.T) {
+	const candidateCount = 6
+	candidates := make([]*entities.Candidate, 0, candidateCount)
+	for i := 0; i < candidateCount; i++ {
+		candidate := createTestCandidateWithScore(fmt.Sprintf("candidate-%d", i), time.Now(), 0.9, 10)
+		candidate.Embedding = make([]float32, candidateCount)
+		candidate.Embedding[i] = 1
+		candidate.Verbatim.Content = "x"
+		candidate.Relevance = 1
+		candidate.Density = 1
+		candidate.Recency = 1
+		candidate.ExtractionConfidence = 1
+		candidate.ValidationFreshness = 1
+		candidate.LifecycleFactor = 1
+		candidate.BeliefCalibration = 1
+		candidates = append(candidates, candidate)
+	}
+
+	cache := &countingRecallOverlapCache{}
+	uc := NewRecallMemory(&mockRecallVectorStore{}, cache, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, &mockRecallRenderer{}, DefaultRecallMemoryConfig(), nil, nil)
+	selected := uc.selectGreedy(context.Background(), candidates, 10000, nil)
+	if len(selected) != candidateCount {
+		t.Fatalf("selected %d memories, want %d", len(selected), candidateCount)
+	}
+
+	uniquePairs := candidateCount * (candidateCount - 1) / 2
+	if cache.gets > uniquePairs {
+		t.Fatalf("overlap cache Get called %d times, want at most %d unique pairs", cache.gets, uniquePairs)
+	}
+	if cache.sets > uniquePairs {
+		t.Fatalf("overlap cache Set called %d times, want at most %d unique pairs", cache.sets, uniquePairs)
+	}
+}
+
 // ----------------------------------------------------------------------------
 // adaptiveThresholdMeanStddev
 // ----------------------------------------------------------------------------

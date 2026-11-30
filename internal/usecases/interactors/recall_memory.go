@@ -1258,23 +1258,41 @@ func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*
 	}
 	legacyRelationReader, hasLegacyReader := uc.causalGraph.(ports.CausalRelationReader)
 
+	// A pair's overlap is immutable for a fixed set of embeddings. The greedy
+	// loop revisits the same pairs on every pop, so memoize them for the life
+	// of this recall to avoid one SQL round trip per visit.
+	overlapMemo := make(map[string]float64)
+	overlapFor := func(candidateID, selectedID uuid.UUID, candidateEmbedding, selectedEmbedding []float32) float64 {
+		left, right := candidateID.String(), selectedID.String()
+		if left > right {
+			left, right = right, left
+		}
+		key := left + ":" + right
+		if cached, ok := overlapMemo[key]; ok {
+			return cached
+		}
+		var overlap float64
+		if uc.overlapCache != nil {
+			if cached, ok := uc.overlapCache.Get(ctx, candidateID, selectedID); ok {
+				overlap = cached
+			} else {
+				overlap = util.CosineSimilarity(candidateEmbedding, selectedEmbedding)
+				uc.overlapCache.Set(ctx, candidateID, selectedID, overlap)
+			}
+		} else {
+			overlap = util.CosineSimilarity(candidateEmbedding, selectedEmbedding)
+		}
+		overlapMemo[key] = overlap
+		return overlap
+	}
+
 	for len(remaining) > 0 && budget-tokensUsed > 0 {
 		// Recompute every remaining candidate against the complete current
 		// selection before choosing the next marginal result.
 		for _, candidate := range remaining {
 			maxOverlap := 0.0
 			for i, selectedMemory := range selected {
-				var overlap float64
-				if uc.overlapCache != nil {
-					if cached, ok := uc.overlapCache.Get(ctx, candidate.ID(), selectedMemory.CandidateID); ok {
-						overlap = cached
-					} else {
-						overlap = util.CosineSimilarity(candidate.Embedding, selectedEmbeddings[i])
-						uc.overlapCache.Set(ctx, candidate.ID(), selectedMemory.CandidateID, overlap)
-					}
-				} else {
-					overlap = util.CosineSimilarity(candidate.Embedding, selectedEmbeddings[i])
-				}
+				overlap := overlapFor(candidate.ID(), selectedMemory.CandidateID, candidate.Embedding, selectedEmbeddings[i])
 				if overlap > maxOverlap {
 					maxOverlap = overlap
 				}
