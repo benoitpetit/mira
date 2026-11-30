@@ -35,13 +35,13 @@ echo -e "${BLUE}  MIRA Pre-publish Script v${VERSION}${NC}"
 echo -e "${BLUE}═══════════════════════════════════════════════════${NC}\n"
 
 # Store old version for comparison
-OLD_VERSION=$(sed -n 's/.*CurrentVersion = "\([0-9.]*\)".*/\1/p' internal/config/config.go | head -1)
+OLD_VERSION=$(sed -n 's/.*CurrentVersion[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p' internal/config/config.go | head -1)
 OLD_VERSION=${OLD_VERSION:-unknown}
 
 echo -e "${YELLOW}Step 1/6: Updating version from ${OLD_VERSION} to ${VERSION}...${NC}"
 
 # Update the single runtime version source.
-sed -i "s/CurrentVersion = \"[0-9.]*\"/CurrentVersion = \"${VERSION}\"/g" internal/config/config.go
+sed -i "s/CurrentVersion[[:space:]]*=[[:space:]]*\"[0-9.]*\"/CurrentVersion = \"${VERSION}\"/g" internal/config/config.go
 
 # Update version in config files (example + local if exists)
 sed -i "s/version: \"[0-9.]*\"/version: \"${VERSION}\"/g" config.example.yaml

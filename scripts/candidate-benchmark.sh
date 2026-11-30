@@ -10,7 +10,7 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-EXPECTED_VERSION="$(sed -n 's/.*CurrentVersion = "\([0-9.]*\)".*/\1/p' internal/config/config.go | head -1)"
+EXPECTED_VERSION="$(sed -n 's/.*CurrentVersion[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p' internal/config/config.go | head -1)"
 if [[ "$EXPECTED_VERSION" != "$VERSION" ]]; then
   echo "Core version is ${EXPECTED_VERSION:-unknown}; expected $VERSION" >&2
   exit 1

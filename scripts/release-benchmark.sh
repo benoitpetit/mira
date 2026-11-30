@@ -11,7 +11,7 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 TAG="v${VERSION}"
-EXPECTED_VERSION="$(sed -n 's/.*CurrentVersion = "\([0-9.]*\)".*/\1/p' internal/config/config.go | head -1)"
+EXPECTED_VERSION="$(sed -n 's/.*CurrentVersion[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p' internal/config/config.go | head -1)"
 HEAD_TAG="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
 REPORT="benchmarks/results/mira-benchmark-${TAG}.json"
 POSTGRES_REPORT="benchmarks/results/mira-benchmark-${TAG}-postgres.json"
