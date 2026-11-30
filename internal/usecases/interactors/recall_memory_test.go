@@ -1489,6 +1489,44 @@ func (m *recordingRecallVectorStore) SearchLexical(ctx context.Context, query st
 	return nil, nil
 }
 
+func TestExpandQueryKeepsTemporalQuestionWords(t *testing.T) {
+	variants := expandQuery("when did caroline go to the group", 3)
+	if len(variants) < 2 {
+		t.Fatalf("expandQuery returned %d variants, want at least an original and a keyword variant", len(variants))
+	}
+	if !strings.Contains(variants[1], "when") {
+		t.Fatalf("keyword variant %q dropped the temporal question word", variants[1])
+	}
+}
+
+func TestQueryEmbeddingWeightsOriginalVariant(t *testing.T) {
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = true
+	config.QueryExpansionNumVariants = 1
+	embedder := &mockRecallEmbedder{encodeFunc: func(ctx context.Context, text string) ([]float32, error) {
+		if text == "When did X happen?" {
+			return []float32{1, 0, 0}, nil
+		}
+		return []float32{0, 1, 0}, nil
+	}}
+	uc := NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		embedder, &mockRecallRenderer{}, config, nil, nil)
+
+	vec, err := uc.getQueryEmbedding(context.Background(), "When did X happen?")
+	if err != nil {
+		t.Fatalf("getQueryEmbedding failed: %v", err)
+	}
+	want := []float32{0.6, 0.4, 0}
+	if len(vec) != len(want) {
+		t.Fatalf("vector length = %d, want %d", len(vec), len(want))
+	}
+	for i := range want {
+		if math.Abs(float64(vec[i]-want[i])) > 1e-6 {
+			t.Fatalf("vector = %v, want %v (original must outweigh the expansion)", vec, want)
+		}
+	}
+}
+
 func TestRecallRequestsConfiguredCandidateDepth(t *testing.T) {
 	store := &recordingRecallVectorStore{}
 	config := DefaultRecallMemoryConfig()

@@ -106,6 +106,10 @@ func TestRecallKeepsSparseMemoryBelowDensityMidpoint(t *testing.T) {
 
 func TestLexicalRRFResultSurvivesWeakCosine(t *testing.T) {
 	dense := createTestCandidateWithScore("dense", time.Now(), .9, 50)
+	// Keep the two candidates orthogonal: this test is about lexical RRF
+	// surviving weak cosine, not about the similarity-cluster representative.
+	dense.Embedding = make([]float32, 384)
+	dense.Embedding[1] = 1
 	weakLexical := createTestCandidateWithScore("lexical", time.Now(), .9, 50)
 	weakLexical.Embedding = make([]float32, 384)
 	weakLexical.Embedding[0] = 1

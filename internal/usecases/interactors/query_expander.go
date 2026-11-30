@@ -15,7 +15,7 @@ var stopWords = map[string]bool{
 	"by": true, "from": true, "as": true, "into": true, "through": true, "during": true,
 	"before": true, "after": true, "above": true, "below": true, "between": true, "under": true,
 	"and": true, "but": true, "or": true, "yet": true, "so": true, "if": true, "because": true,
-	"although": true, "though": true, "while": true, "where": true, "when": true, "that": true,
+	"although": true, "though": true, "while": true, "that": true,
 	"this": true, "these": true, "those": true, "i": true, "you": true, "he": true, "she": true,
 	"it": true, "we": true, "they": true, "me": true, "him": true, "her": true, "us": true,
 	"them": true, "my": true, "your": true, "his": true, "its": true, "our": true, "their": true,

@@ -728,11 +728,18 @@ func (uc *RecallMemory) getQueryEmbedding(ctx context.Context, query string) ([]
 		if len(variants) == 1 {
 			vec, err = ports.EncodeQuery(ctx, uc.embedder, variants[0])
 		} else {
-			// Average embeddings of all variants
+			// Keep the caller's wording dominant: the original query carries the
+			// question intent (when/where/who) that keyword variants can drop.
+			weights := make([]float64, len(variants))
+			weights[0] = 0.6
+			otherWeight := 0.4 / float64(len(variants)-1)
+			for i := 1; i < len(variants); i++ {
+				weights[i] = otherWeight
+			}
 			dim := -1
 			var sum []float64
-			count := 0
-			for _, v := range variants {
+			weightSum := 0.0
+			for i, v := range variants {
 				ev, eErr := ports.EncodeQuery(ctx, uc.embedder, v)
 				if eErr != nil {
 					continue
@@ -744,16 +751,15 @@ func (uc *RecallMemory) getQueryEmbedding(ctx context.Context, query string) ([]
 				if len(ev) != dim {
 					continue
 				}
-				count++
-				for i := range ev {
-					sum[i] += float64(ev[i])
+				weightSum += weights[i]
+				for j := range ev {
+					sum[j] += weights[i] * float64(ev[j])
 				}
 			}
-			if sum != nil && count > 0 {
+			if sum != nil && weightSum > 0 {
 				vec = make([]float32, dim)
-				divisor := float64(count)
 				for i := range sum {
-					vec[i] = float32(sum[i] / divisor)
+					vec[i] = float32(sum[i] / weightSum)
 				}
 			}
 		}
