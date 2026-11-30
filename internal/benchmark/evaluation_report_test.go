@@ -86,6 +86,18 @@ func TestEvaluationReportUsesProvidedStartTime(t *testing.T) {
 	if want := startedAt.Format("20060102T150405.000000000Z"); report.Run.ID != want {
 		t.Fatalf("run ID = %q, want %q", report.Run.ID, want)
 	}
+
+	offset := time.Date(2026, 11, 30, 22, 28, 15, 0, time.FixedZone("CET", 3600))
+	offsetReport, err := BuildEvaluationReport(dataset, manifest, lock, quality, environment, offset, 0, 1, strings.Repeat("d", 40), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offsetReport.Run.StartedAtUTC.Location() != time.UTC || offsetReport.Run.StartedAtUTC != offset.UTC() {
+		t.Fatalf("StartedAtUTC = %v, want UTC-normalized %v", offsetReport.Run.StartedAtUTC, offset.UTC())
+	}
+	if want := offset.UTC().Format("20060102T150405.000000000Z"); offsetReport.Run.ID != want {
+		t.Fatalf("run ID = %q, want UTC-normalized %q", offsetReport.Run.ID, want)
+	}
 }
 
 func TestQualityMetricsByLanguageAggregatesPerQuery(t *testing.T) {

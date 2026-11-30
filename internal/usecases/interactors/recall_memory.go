@@ -555,6 +555,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	seeds := append(append([]*valueobjects.SelectedMemory(nil), relevanceSelected...), preferenceSelected...)
 	seedCandidates := append(append([]*entities.Candidate(nil), relevanceCandidates...), preferenceSeeds...)
 	selected := uc.selectGreedyWithSeed(ctx, pruned, budget, input.SessionID, seeds, seedCandidates)
+	uc.rescoreSelectedSeeds(selected, seeds, pruned)
 	// The allocator inserts by marginal score per token. Callers consume the
 	// result as a ranked list, so expose the final relevance order instead of
 	// the allocation order.
@@ -650,9 +651,81 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 }
 
 // relevanceSlotBudgetShare is the part of the budget reserved for the
-// highest-scoring candidates regardless of their token cost. The greedy packer
-// otherwise favours short memories and can push long evidence out entirely.
+// highest-scoring candidates whose verbatim rendering fits that share. The
+// greedy packer otherwise favours short memories; longer ones stay in the
+// general pool and can still use the full budget.
 const relevanceSlotBudgetShare = 0.15
+
+// rescoreSelectedSeeds recomputes the confidence of pre-selected seeds against
+// the complete result. The greedy loop scores only its remaining candidates;
+// without this pass a seed would keep its base score while every other memory
+// carries a score adjusted for overlap, session and diversity.
+func (uc *RecallMemory) rescoreSelectedSeeds(selected []*valueobjects.SelectedMemory, seeds []*valueobjects.SelectedMemory, candidates []*entities.Candidate) {
+	seedIDs := make(map[uuid.UUID]bool, len(seeds))
+	for _, seed := range seeds {
+		if seed != nil {
+			seedIDs[seed.CandidateID] = true
+		}
+	}
+	if len(seedIDs) == 0 {
+		return
+	}
+	byID := make(map[uuid.UUID]*entities.Candidate, len(candidates))
+	for _, candidate := range candidates {
+		if candidate != nil && candidate.Memory != nil {
+			byID[candidate.ID()] = candidate
+		}
+	}
+	coveredSubjects := make(map[string]bool)
+	for _, memory := range selected {
+		if candidate := byID[memory.CandidateID]; candidate != nil && candidate.Memory != nil {
+			for _, subject := range candidate.Memory.Subjects {
+				coveredSubjects[strings.ToLower(subject)] = true
+			}
+		}
+	}
+	for _, memory := range selected {
+		if !seedIDs[memory.CandidateID] {
+			continue
+		}
+		candidate := byID[memory.CandidateID]
+		if candidate == nil {
+			continue
+		}
+		maxOverlap := 0.0
+		sessionBoost := 1.0
+		for _, other := range selected {
+			if other.CandidateID == memory.CandidateID {
+				continue
+			}
+			otherCandidate := byID[other.CandidateID]
+			if otherCandidate == nil {
+				continue
+			}
+			if overlap := util.CosineSimilarity(candidate.Embedding, otherCandidate.Embedding); overlap > maxOverlap {
+				maxOverlap = overlap
+			}
+			if otherCandidate.Verbatim != nil && candidate.Verbatim != nil &&
+				math.Abs(candidate.Verbatim.CreatedAt.Sub(otherCandidate.Verbatim.CreatedAt).Seconds()) < float64(uc.sessionWindowSeconds) {
+				sessionBoost = math.Min(1.0+uc.sessionBoostBeta, uc.sessionBoostMax)
+			}
+		}
+		candidate.MaxOverlap = maxOverlap
+		candidate.CausalPenalty = 1
+		candidate.SessionBoost = sessionBoost
+		diversityBoost := 1.0
+		if candidate.Memory != nil && len(candidate.Memory.Subjects) > 0 {
+			newSubjects := 0
+			for _, subject := range candidate.Memory.Subjects {
+				if !coveredSubjects[strings.ToLower(subject)] {
+					newSubjects++
+				}
+			}
+			diversityBoost += uc.diversityBoostAlpha * float64(newSubjects) / float64(len(candidate.Memory.Subjects))
+		}
+		memory.Confidence = recallCandidateScore(candidate, uc.benchmarkAblation, uc.sessionMemoryBoost, false, diversityBoost)
+	}
+}
 
 // relevanceSeeds picks the highest-scoring candidates that fit a reserved
 // share of the budget. They are handed to the allocator as pre-selected seeds
@@ -678,7 +751,9 @@ func (uc *RecallMemory) relevanceSeeds(candidates []*entities.Candidate, budget 
 			continue
 		}
 		mode, rendered, cost, fits := uc.fitRenderedMode(candidate, valueobjects.ModeVerbatim, remaining)
-		if !fits || cost <= 0 {
+		if !fits || cost <= 0 || mode != valueobjects.ModeVerbatim {
+			// A seed locked into a shorter rendering could never be upgraded
+			// back to verbatim once removed from the greedy pool.
 			continue
 		}
 		selected = append(selected, valueobjects.NewSelectedMemory(candidate.ID(), candidate.Verbatim.ID, mode, cost, rendered, candidate.Score).WithSources(candidate.RetrievalSources))

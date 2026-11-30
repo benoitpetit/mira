@@ -1518,6 +1518,42 @@ func TestRelevanceSeedsPrioritiseScoreWithinReservedBudget(t *testing.T) {
 	}
 }
 
+func TestExecuteRanksNonSeedByFinalScoreBeforeOverlappedSeed(t *testing.T) {
+	now := time.Now()
+	first := createTestCandidateWithScore("overlap-first", now, 0.9, 20)
+	second := createTestCandidateWithScore("overlap-second", now, 0.9, 20)
+	independent := createTestCandidateWithScore("independent", now.Add(-24*time.Hour), 0.6, 60)
+	first.Verbatim.Content = strings.Repeat("word ", 10)
+	second.Verbatim.Content = strings.Repeat("word ", 10)
+	independent.Verbatim.Content = strings.Repeat("word ", 40)
+	first.Embedding = createQueryVector(1)
+	second.Embedding = createQueryVector(1)
+	independent.Embedding = createQueryVector(1)
+	independent.Embedding[1] = 0.6
+
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = false
+	config.SearchTimeClusteringEnabled = false
+	embedder := &mockRecallEmbedder{encodeFunc: func(ctx context.Context, text string) ([]float32, error) {
+		return createQueryVector(1), nil
+	}}
+	uc := NewRecallMemory(&mockRecallVectorStore{candidates: []*entities.Candidate{first, second, independent}},
+		&mockRecallOverlapCache{}, &mockRecallCausalGraph{}, embedder, &mockRecallRenderer{}, config, nil, nil)
+
+	out, err := uc.Execute(context.Background(), RecallMemoryInput{
+		Query: "a longer query with enough words", Budget: 300,
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if len(out.Memories) != 3 {
+		t.Fatalf("selected %d memories, want 3", len(out.Memories))
+	}
+	if out.Memories[0].CandidateID != independent.ID() {
+		t.Fatalf("first memory = %s, want independent non-seed %s: seeds keep pre-rescore confidence", out.Memories[0].CandidateID, independent.ID())
+	}
+}
+
 func TestExecuteRespectsBudgetWithRelevanceSeeds(t *testing.T) {
 	long := createTestCandidateWithScore("long", time.Now(), 0.7, 143)
 	long.Verbatim.Content = strings.Repeat("word ", 100)
@@ -1544,6 +1580,90 @@ func TestExecuteRespectsBudgetWithRelevanceSeeds(t *testing.T) {
 	}
 	if len(out.Memories) == 0 {
 		t.Fatal("Execute returned no memories")
+	}
+	foundLong := false
+	for _, memory := range out.Memories {
+		if memory.CandidateID == long.ID() {
+			foundLong = true
+			break
+		}
+	}
+	if !foundLong {
+		t.Fatal("long high-score candidate was not reserved by the relevance slot")
+	}
+}
+
+func TestRelevanceSeedsHandleTinyBudgetsAndEqualScores(t *testing.T) {
+	uc := NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, &mockRecallRenderer{}, DefaultRecallMemoryConfig(), nil, nil)
+	for _, budget := range []int{0, 1, 2} {
+		first := createTestCandidateWithScore("first", time.Now(), 0.5, 10)
+		first.Verbatim.Content = "word"
+		seeds, seedCandidates := uc.relevanceSeeds([]*entities.Candidate{first}, budget)
+		if len(seeds) != 0 || len(seedCandidates) != 0 {
+			t.Fatalf("budget %d produced %d seeds, want none", budget, len(seeds))
+		}
+	}
+
+	low := createTestCandidateWithScore("low-uuid", time.Now(), 0.7, 10)
+	high := createTestCandidateWithScore("high-uuid", time.Now(), 0.7, 10)
+	low.Verbatim.Content = "word"
+	high.Verbatim.Content = "word"
+	seeds, _ := uc.relevanceSeeds([]*entities.Candidate{low, high}, 1024)
+	if len(seeds) != 2 {
+		t.Fatalf("equal-score seeds = %d, want 2", len(seeds))
+	}
+	wantFirst := low.ID().String()
+	if high.ID().String() < wantFirst {
+		wantFirst = high.ID().String()
+	}
+	if seeds[0].CandidateID.String() != wantFirst {
+		t.Fatalf("equal-score tie-break = %s, want %s", seeds[0].CandidateID, wantFirst)
+	}
+}
+
+func TestExecuteDoesNotDoubleCountPreferenceAndRelevanceSeeds(t *testing.T) {
+	primary := createTestCandidateWithScore("primary", time.Now(), 0.9, 20)
+	primary.Verbatim.Content = strings.Repeat("word ", 10)
+	general := createTestCandidateWithScore("preference", time.Now(), 0.8, 20)
+	general.Verbatim.Content = strings.Repeat("word ", 10)
+	general.Verbatim.Kind = valueobjects.KindUser
+	store := &mockRecallVectorStore{candidates: []*entities.Candidate{primary}}
+	config := DefaultRecallMemoryConfig()
+	config.QueryExpansionEnabled = false
+	config.SearchTimeClusteringEnabled = false
+	uc := NewRecallMemory(store, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
+	uc.tagRepo = nil
+
+	// The general-wing search returns the preference candidate while the
+	// primary search returns the relevance candidate.
+	uc.vectorStore = &mockRecallVectorStore{
+		candidates:        []*entities.Candidate{primary},
+		lexicalCandidates: []*entities.Candidate{general},
+		searchFunc: func(ctx context.Context, vector []float32, limit int, wing, room *string) ([]*entities.Candidate, error) {
+			if wing != nil && *wing == "general" {
+				return []*entities.Candidate{general}, nil
+			}
+			return []*entities.Candidate{primary}, nil
+		},
+	}
+
+	out, err := uc.Execute(context.Background(), RecallMemoryInput{
+		Query: "a longer query with enough words", Budget: 500,
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	seen := make(map[uuid.UUID]bool, len(out.Memories))
+	for _, memory := range out.Memories {
+		if seen[memory.CandidateID] {
+			t.Fatalf("duplicate selected memory %s", memory.CandidateID)
+		}
+		seen[memory.CandidateID] = true
+	}
+	if out.TotalTokens > 500 {
+		t.Fatalf("total tokens = %d, want at most 500", out.TotalTokens)
 	}
 }
 

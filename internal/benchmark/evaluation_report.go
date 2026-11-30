@@ -45,6 +45,7 @@ func BuildEvaluationReport(dataset Dataset, manifest DatasetManifest, lock Embed
 		backend = "sqlite"
 		environment.StorageBackend = backend
 	}
+	startedAt = startedAt.UTC()
 	report := Report{
 		SchemaVersion: ReportSchemaVersion,
 		Benchmark:     BenchmarkIdentity{Name: "mira-conversation-quality", Version: "1.0.0", Variant: "full"},
