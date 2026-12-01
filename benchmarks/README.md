@@ -171,7 +171,7 @@ The synthetic public fixture (20 memories, 6 queries) and a conversation
 profile such as LoCoMo measure very different things: the fixture is room-scoped
 and reports recall@5 1.000, while the full LoCoMo retrieval-only run reports
 recall@5 0.033 before the recall fixes and 0.205 after them (local, unpublished,
-commit `eef62d6`). An 11-variant ablation on a 30-question smoke subset is
+commit `92f38a3`). An 11-variant ablation on a 30-question smoke subset is
 available in local reports; only relevance, density and belief calibration had
 a bootstrap 95% interval excluding zero for MRR. Publish
 them side by side with their protocols rather than
