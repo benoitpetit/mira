@@ -20,7 +20,7 @@ const (
 	TransportStdio                    = "stdio"
 	TransportSSE                      = "sse"
 	TransportHTTP                     = "http"
-	CurrentVersion                    = "0.9.0"
+	CurrentVersion                    = "0.9.1"
 	EmbeddingProviderCybertron        = "cybertron"
 	EmbeddingProviderOpenAICompatible = "openai-compatible"
 )

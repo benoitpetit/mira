@@ -407,7 +407,7 @@ func collectEnvironment(backend, databaseURL string) RuntimeEnvironment {
 	host, _ := os.Hostname()
 	version := mira.DefaultConfig().System.Version
 	if version == "" {
-		version = "0.9.0"
+		version = "0.9.1"
 	}
 	if backend == "" {
 		backend = "sqlite"

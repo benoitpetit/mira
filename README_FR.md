@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.0-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.1-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [Référence API](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [English](README.md)
 
@@ -1155,7 +1155,7 @@ Voir [docs/API_REFERENCES.md](docs/API_REFERENCES.md) pour la référence compl�
 
 ### Benchmarks
 
-Les rapports officiels de la release v0.9.0 sont publiés sur la
+Les rapports officiels de la release v0.9.1 sont publiés sur la
 [page benchmarks de MIRA](https://mira.devbyben.fr/benchmarks). La qualité du
 rappel est évaluée sur un jeu synthétique fixe ; les latences distinguent les
 préparations, les recherches, la construction HNSW et le rappel complet. Les

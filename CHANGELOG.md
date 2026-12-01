@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-01
+
 ### Changed
-- Store fingerprint `extracted_at` at millisecond precision while keeping whole-second values from earlier releases readable. Timeline cursors now carry the fractional timestamp; legacy timestamp-only cursors remain compatible.
+- Recall returns memories ranked by final score instead of the allocator's gain-per-token order, with a deterministic UUID tie-break.
+- Recall reserves 15% of the budget for the highest-scoring verbatim candidates and recomputes their confidence against the final selection.
+- Candidate pool depth and FTS5 limit increased from 100 to 200 in code defaults, config example and application defaults.
+- Query expansion keeps question words such as "when" and "where" and weights the caller's original embedding at 0.6.
+- Similarity clustering keeps up to two representatives per cluster instead of one.
+- Conversation evaluations record the real run start time in `run.started_at_utc` and `run.id`, normalized to UTC; smoke profiles accept `--ablation all`.
+
+### Fixed
+- LoCoMo adapter retains session dates and image captions in indexed memory content; judgment IDs and excluded-query counts are unchanged.
+- Pairwise overlap similarity is memoized per recall, removing repeated SQL round trips from the greedy allocator.
+- Production configuration defaults now match the experimental candidate depth.
+
+### Benchmarks
+- Full LoCoMo retrieval-only run: recall@5 0.205, recall@10 0.302, MRR 0.150, nDCG@10 0.173 on 1,976 queries (baseline v0.9.0: 0.033 / 0.063 / 0.035 / 0.029).
+- Eleven-variant ablation on a 30-question subset; only relevance, density and belief calibration have bootstrap 95% intervals excluding zero for MRR.
+- Reports are text-free and validated; latency from the concurrent run is explicitly not published as a performance figure.
 
 ## [0.9.0] - 2026-11-30
 
