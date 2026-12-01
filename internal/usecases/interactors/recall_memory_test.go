@@ -1475,16 +1475,21 @@ func strPtr(s string) *string {
 
 type recordingRecallVectorStore struct {
 	mockRecallVectorStore
-	denseLimits  []int
+	mu            sync.Mutex
+	denseLimits   []int
 	lexicalLimits []int
 }
 
 func (m *recordingRecallVectorStore) Search(ctx context.Context, vector []float32, limit int, wing, room *string) ([]*entities.Candidate, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.denseLimits = append(m.denseLimits, limit)
 	return nil, nil
 }
 
 func (m *recordingRecallVectorStore) SearchLexical(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.lexicalLimits = append(m.lexicalLimits, limit)
 	return nil, nil
 }
