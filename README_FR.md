@@ -1111,6 +1111,7 @@ L’endpoint `/openapi.json` et les fichiers statiques du dashboard restent publ
 | `POST` | `/api/v1/memories/recall` | Recall de contexte (pipeline CBA complet) |
 | `POST` | `/api/v1/memories/search` | Recherche sémantique vectorielle |
 | `POST` | `/api/v1/memories/consolidate` | Consolider les mémoires redondantes |
+| `POST` | `/api/v1/memories/revoke-consolidation` | Revenir d'une synthèse à ses mémoires sources |
 | `DELETE` | `/api/v1/memories` | Effacer les mémoires (global ou scopé) |
 | `GET` | `/api/v1/timeline` | Timeline chronologique |
 | `POST` | `/api/v1/archive` | Archiver les vieilles mémoires |

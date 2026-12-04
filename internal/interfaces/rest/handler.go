@@ -58,6 +58,11 @@ type (
 		Execute(ctx context.Context, input interactors.ConsolidateMemoriesInput) (*interactors.ConsolidateMemoriesOutput, error)
 	}
 
+	// RevokeConsolidationExecutor reverts a synthesis to its source memories.
+	RevokeConsolidationExecutor interface {
+		Execute(ctx context.Context, synthesizedID uuid.UUID) error
+	}
+
 	// ClearMemoryExecutor clears memories by mode.
 	ClearMemoryExecutor interface {
 		Execute(ctx context.Context, input interactors.ClearMemoryInput) (*interactors.ClearMemoryOutput, error)
@@ -105,6 +110,7 @@ type Handler struct {
 	del               DeleteMemoryExecutor
 	search            SearchSemanticExecutor
 	consolidate       ConsolidateMemoriesExecutor
+	revoke            RevokeConsolidationExecutor
 	clear             ClearMemoryExecutor
 	timeline          GetTimelineExecutor
 	archive           ArchiveMemoriesExecutor
@@ -161,6 +167,13 @@ func NewHandler(
 	}
 }
 
+// WithRevokeConsolidation enables synthesis revocation without changing the
+// positional constructor contract. Without it the route answers 503.
+func (h *Handler) WithRevokeConsolidation(revoke RevokeConsolidationExecutor) *Handler {
+	h.revoke = revoke
+	return h
+}
+
 // SetMaxContentLength sets the REST memory content limit in Unicode code points.
 // The request body allowance grows as needed for JSON-escaped UTF-8 content.
 func (h *Handler) SetMaxContentLength(maxContentLength int) {
@@ -200,6 +213,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/memories/recall", h.handleRecall)
 	mux.HandleFunc("POST /api/v1/memories/search", h.handleSearch)
 	mux.HandleFunc("POST /api/v1/memories/consolidate", h.handleConsolidate)
+	mux.HandleFunc("POST /api/v1/memories/revoke-consolidation", h.handleRevokeConsolidation)
 	mux.HandleFunc("POST /api/v1/memories/ingest", h.handleIngest)
 
 	// CRUD
@@ -585,6 +599,31 @@ func (h *Handler) handleConsolidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// POST /api/v1/memories/revoke-consolidation
+func (h *Handler) handleRevokeConsolidation(w http.ResponseWriter, r *http.Request) {
+	if h.revoke == nil {
+		writeError(w, http.StatusServiceUnavailable, "consolidation revocation is not available")
+		return
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(body.ID))
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "id must be a memory or fingerprint UUID")
+		return
+	}
+	if err := h.revoke.Execute(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"revoked": true, "id": id})
 }
 
 // DELETE /api/v1/memories  (body: {"mode":"global|room","wing":"...","room":"..."}; "all" is a deprecated global alias)

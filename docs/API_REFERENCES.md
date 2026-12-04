@@ -741,6 +741,7 @@ this is endpoint authentication, not per-user or per-wing authorization.
 | `POST` | `/api/v1/memories/recall` | Recall context (full CBA pipeline) |
 | `POST` | `/api/v1/memories/search` | Pure semantic vector search |
 | `POST` | `/api/v1/memories/consolidate` | Consolidate redundant memories in a wing |
+| `POST` | `/api/v1/memories/revoke-consolidation` | Revert a synthesis to its source memories |
 | `DELETE` | `/api/v1/memories` | Clear memories (global or scoped) |
 | `GET` | `/api/v1/timeline` | Chronological memory timeline |
 | `POST` | `/api/v1/archive` | Trigger archival of expired memories |
@@ -1016,6 +1017,35 @@ Identify and merge near-duplicate memories within a wing.
   "removed_ids": ["uuid1", "uuid2", "uuid3"]
 }
 ```
+
+---
+
+### POST /api/v1/memories/revoke-consolidation — Revoke consolidation
+
+Revert a synthesis to its source memories in one transaction. The synthesis is
+marked contested and is no longer recalled; its sources are restored. Retry is
+idempotent. Accepts the synthesis verbatim UUID or its fingerprint UUID.
+
+**Request body:**
+
+```json
+{
+  "id": "f1d2d2f9-24e9-486a-9fdf-71d7e5b7e14a"
+}
+```
+
+**Response: 200 OK**
+
+```json
+{
+  "revoked": true,
+  "id": "f1d2d2f9-24e9-486a-9fdf-71d7e5b7e14a"
+}
+```
+
+Errors: `503` when the revocation interactor is not wired, `422` for a
+malformed id, `500` when the revocation is rejected (for example a synthesis
+whose source metadata no longer points to it).
 
 ---
 

@@ -1117,6 +1117,7 @@ The `/openapi.json` endpoint and dashboard shell/assets are public; all `/api/v1
 | `POST` | `/api/v1/memories/recall` | Recall context (full CBA pipeline) |
 | `POST` | `/api/v1/memories/search` | Semantic vector search |
 | `POST` | `/api/v1/memories/consolidate` | Consolidate redundant memories |
+| `POST` | `/api/v1/memories/revoke-consolidation` | Revert a synthesis to its source memories |
 | `DELETE` | `/api/v1/memories` | Clear memories (global or scoped) |
 | `GET` | `/api/v1/timeline` | Chronological memory timeline |
 | `POST` | `/api/v1/archive` | Archive old memories |

@@ -707,6 +707,7 @@ func (a *Application) initRestAPI() {
 	)
 	h.SetMaxContentLength(a.config.MCP.MaxContentLength)
 	h.SetOperationLock(a.BeginOperation)
+	h.WithRevokeConsolidation(interactors.NewRevokeConsolidation(a.repository, a.vectorStore))
 	readTimeout := time.Duration(a.config.API.ReadTimeout) * time.Second
 	writeTimeout := time.Duration(a.config.API.WriteTimeout) * time.Second
 	a.restServer = restserver.NewServer(h, a.config.API.Address, a.restAuthToken, a.config.API.WingTokens, readTimeout, writeTimeout)

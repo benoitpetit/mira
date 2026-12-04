@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `mira update` installs the latest GitHub release with SHA-256 verification against the published SHA256SUMS file, replaces the running binary atomically on Unix (rename-aside on Windows), and restarts the project-local daemon when one is running (`--check`, `--version` and `--repo` flags).
-- `mira_revoke_consolidation` MCP tool revokes a synthesis, restores its sources in one conditional transaction, and stays idempotent on retry.
+- `mira_revoke_consolidation` MCP tool and the `POST /api/v1/memories/revoke-consolidation` REST route revoke a synthesis, restore its sources in one conditional transaction, and stay idempotent on retry.
 - After a consolidation commit the vector index is rebuilt from SQL under the graph lock; `mira reindex` is the documented recovery path when that rebuild fails.
 
 ### Changed
