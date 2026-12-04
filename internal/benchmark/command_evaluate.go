@@ -130,6 +130,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		dataset.Version = *revision
 	}
 	sourceQueryCount := len(dataset.Queries)
+	populationMemoryCount := len(dataset.Memories)
 	manifestSeed := int64(0)
 	manifestGenerator := "conversation-adapter-v1"
 	var datasetSample *DatasetSample
@@ -142,12 +143,13 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		manifestSeed = sampleSeed
 		manifestGenerator += "-sha256-query-sample-v1"
 		datasetSample = &DatasetSample{
-			Method:               "sha256-query-id-v1",
-			Seed:                 sampleSeed,
-			PopulationQueryCount: sourceQueryCount,
-			SelectedQueryCount:   len(dataset.Queries),
+			Method:                "sha256-query-id-v1",
+			Seed:                  sampleSeed,
+			PopulationQueryCount:  sourceQueryCount,
+			SelectedQueryCount:    len(dataset.Queries),
+			PopulationMemoryCount: populationMemoryCount,
 		}
-		fmt.Fprintf(stdout, "Smoke profile: selected %d of %d eligible queries; memories=%d; warmups=%d; repetitions=%d; use --profile full for the full corpus\n", len(dataset.Queries), sourceQueryCount, len(dataset.Memories), *warmups, *repetitions)
+		fmt.Fprintf(stdout, "Smoke profile: selected %d of %d eligible queries; memories=%d/population=%d; warmups=%d; repetitions=%d; use --profile full for the full corpus\n", len(dataset.Queries), sourceQueryCount, len(dataset.Memories), populationMemoryCount, *warmups, *repetitions)
 	} else if profileName == "mini" {
 		const sampleSeed int64 = 42
 		var sample DatasetSample

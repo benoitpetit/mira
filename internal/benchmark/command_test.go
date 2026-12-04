@@ -80,6 +80,58 @@ func TestSmokeProfileAcceptsAblation(t *testing.T) {
 	}
 }
 
+func TestSmokeProfileDisclosesPopulationCorpus(t *testing.T) {
+	modelDir := os.Getenv("MIRA_BENCH_MODEL_DIR")
+	if modelDir == "" {
+		t.Skip("set MIRA_BENCH_MODEL_DIR to the locked local model directory to check smoke corpus disclosure")
+	}
+	dataDir := filepath.Join("..", "..", "benchmarks", "data", "locomo")
+	outDir := t.TempDir()
+	var out, errOut bytes.Buffer
+	err := RunBenchmarkCommand(context.Background(), []string{
+		"evaluate", "--dataset", "locomo", "--data-dir", dataDir, "--out-dir", outDir,
+		"--model", "sentence-transformers/all-MiniLM-L6-v2", "--model-dir", modelDir,
+		"--revision", "3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376", "--license", "CC BY-NC 4.0",
+		"--profile", "smoke", "--sample-queries", "2", "--ablation", "full",
+	}, &out, &errOut)
+	if err != nil {
+		t.Fatalf("smoke evaluate: %v", err)
+	}
+	// The startup line must never read as if the sampled corpus were the whole one.
+	if !strings.Contains(out.String(), "population=5882") {
+		t.Fatalf("smoke startup line does not disclose the population corpus: %s", out.String())
+	}
+	reports, err := filepath.Glob(filepath.Join(outDir, "*.json"))
+	if err != nil || len(reports) != 1 {
+		t.Fatalf("expected one smoke report, got %v err=%v", reports, err)
+	}
+	reportBytes, err := os.ReadFile(reports[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Dataset struct {
+			MemoryCount int `json:"memory_count"`
+			Sample      *struct {
+				PopulationMemoryCount int `json:"population_memory_count"`
+				PopulationQueryCount  int `json:"population_query_count"`
+			} `json:"sample"`
+		} `json:"dataset"`
+	}
+	if err := json.Unmarshal(reportBytes, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Dataset.Sample == nil {
+		t.Fatal("smoke report has no dataset.sample disclosure")
+	}
+	if report.Dataset.Sample.PopulationMemoryCount <= report.Dataset.MemoryCount {
+		t.Fatalf("population_memory_count = %d, want greater than the sampled corpus %d", report.Dataset.Sample.PopulationMemoryCount, report.Dataset.MemoryCount)
+	}
+	if report.Dataset.Sample.PopulationQueryCount != 1976 {
+		t.Fatalf("population_query_count = %d, want 1976", report.Dataset.Sample.PopulationQueryCount)
+	}
+}
+
 func TestMiniProfileStillRejectsAblation(t *testing.T) {
 	var out, errOut bytes.Buffer
 	err := RunBenchmarkCommand(context.Background(), []string{
