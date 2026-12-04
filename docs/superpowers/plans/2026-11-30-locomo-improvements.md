@@ -72,11 +72,11 @@
 ### Task 4a: Increase candidate pool depth
 
 **Files:** modify `internal/usecases/interactors/recall_memory.go` (`DefaultRecallMemoryConfig`), `config.yaml`, `config.example.yaml`.
-- [ ] **Step 1:** test `TestRecallRequestsConfiguredCandidateDepth`: fake vector store records `limit`; assert default config asks for 200 dense candidates without changing lexical handling.
-- [ ] **Step 2:** run → FAIL (100).
-- [ ] **Step 3:** set `MaxCandidates` and `FTS5Limit` defaults to 200 in code and both config examples.
-- [ ] **Step 4:** test → PASS; full suite.
-- [ ] **Step 5:** commit `perf(recall): deepen candidate pool to 200`.
+- [x] **Step 1:** test `TestRecallRequestsConfiguredCandidateDepth`: fake vector store records `limit`; assert default config asks for 200 dense candidates without changing lexical handling.
+- [x] **Step 2:** run → FAIL (100).
+- [x] **Step 3:** set `MaxCandidates` and `FTS5Limit` defaults to 200 in code and both config examples. (Superseded on 2026-12-04: defaults raised to 500 alongside ef_search 300 — see docs/superpowers/specs/2026-12-04-recall-precision-analysis.md §5.)
+- [x] **Step 4:** test → PASS; full suite.
+- [x] **Step 5:** commit `perf(recall): deepen candidate pool to 200`.
 
 ### Task 4b: Preserve query intent in expansion
 

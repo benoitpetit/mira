@@ -1186,7 +1186,7 @@ func TestAdaptiveThreshold(t *testing.T) {
 	}
 }
 
-// TestPruneCandidates tests the early pruning logic
+// TestPruneCandidates tests the adaptive confidence pruning
 func TestPruneCandidates(t *testing.T) {
 	interactor := createTestInteractor(nil)
 
