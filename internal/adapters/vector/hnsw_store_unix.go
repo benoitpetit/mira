@@ -405,6 +405,17 @@ func (h *HNSWStore) BuildFromStore(ctx context.Context) error {
 
 	embeddings, err := h.store.GetAllEmbeddings(ctx)
 	if err != nil {
+		// A failed rebuild must never leave the previous graph marked ready:
+		// after a committed consolidation or revocation it would keep serving
+		// stale vectors until a manual reindex. Reset like the mismatch path
+		// below, so Search reports "HNSW index not ready" and the fallback
+		// vector store switches to SQL-backed search.
+		h.graph = h.newGraph()
+		h.idToUUID = make(map[string]uuid.UUID)
+		h.uuidToID = make(map[uuid.UUID]string)
+		h.nextID = 0
+		h.ready = false
+		log.Printf("[Vector] BuildFromStore failed: %v; index reset and marked not ready", err)
 		return fmt.Errorf("failed to query embeddings: %w", err)
 	}
 

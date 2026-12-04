@@ -157,6 +157,21 @@ func (s outOfOrderEmbeddingSource) GetCandidatesWithEmbeddings(ctx context.Conte
 	return shuffled, nil
 }
 
+// failingEmbeddingSource models an authoritative source whose GetAllEmbeddings
+// query fails (e.g. a rebuild racing a consolidation commit while the database
+// is briefly unavailable).
+type failingEmbeddingSource struct {
+	ports.EmbeddingSource
+	getAllEmbeddingsErr error
+}
+
+func (s failingEmbeddingSource) GetAllEmbeddings(ctx context.Context) ([]*entities.Embedding, error) {
+	if s.getAllEmbeddingsErr != nil {
+		return nil, s.getAllEmbeddingsErr
+	}
+	return s.EmbeddingSource.GetAllEmbeddings(ctx)
+}
+
 func TestHNSWStoreSearchHydrationAppliesFiltersAndSkipsMissingAndDuplicateRows(t *testing.T) {
 	const dim = 3
 	store, repo, cleanup := setupTestStoreT(t, dim)
@@ -895,6 +910,59 @@ func TestHNSWStoreBuildFromStoreKeepsIncompatibleEmbeddingsNotReady(t *testing.T
 	}
 	if len(results) != 2 {
 		t.Fatalf("fallback returned %d candidates, want both authoritative embeddings (including %v)", len(results), modelMismatch.ID())
+	}
+}
+
+func TestHNSWStoreBuildFromStoreFailureMarksIndexNotReady(t *testing.T) {
+	const dimension = 3
+	store, repo, cleanup := setupTestStoreT(t, dimension)
+	defer cleanup()
+	ctx := context.Background()
+
+	persisted := createAndPersistCandidate(t, repo, dimension, "wing", nil, 0.5)
+	if err := store.BuildFromStore(ctx); err != nil {
+		t.Fatalf("initial BuildFromStore: %v", err)
+	}
+	if !store.IsReady() {
+		t.Fatal("index should be ready after a successful build")
+	}
+	results, err := store.Search(ctx, persisted.Embedding, 5, nil, nil)
+	if err != nil || len(results) != 1 || results[0].Verbatim.ID != persisted.Verbatim.ID {
+		t.Fatalf("search on healthy source = %v, %v; want persisted candidate %s", results, err, persisted.Verbatim.ID)
+	}
+
+	// After a committed consolidation or revocation the graph lags behind the
+	// authoritative store; a rebuild whose GetAllEmbeddings fails must drop the
+	// stale graph instead of keeping it ready for vector searches.
+	store.store = failingEmbeddingSource{
+		EmbeddingSource:     repo,
+		getAllEmbeddingsErr: fmt.Errorf("database busy"),
+	}
+	buildErr := store.BuildFromStore(ctx)
+	if buildErr == nil {
+		t.Fatal("BuildFromStore succeeded despite a GetAllEmbeddings failure")
+	}
+	if store.IsReady() {
+		t.Fatal("failed rebuild left the stale index ready")
+	}
+	if got := store.Stats(); got != 0 {
+		t.Errorf("Stats() = %d after failed rebuild, want 0 (stale graph dropped)", got)
+	}
+	if _, err := store.Search(ctx, persisted.Embedding, 5, nil, nil); err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("search after failed rebuild = %v; want the HNSW index not ready error", err)
+	}
+
+	// The documented recovery path (mira reindex) reuses the same call.
+	store.store = repo
+	if err := store.BuildFromStore(ctx); err != nil {
+		t.Fatalf("recovery BuildFromStore: %v", err)
+	}
+	results, err = store.Search(ctx, persisted.Embedding, 5, nil, nil)
+	if err != nil {
+		t.Fatalf("search after recovery: %v", err)
+	}
+	if len(results) != 1 || results[0].Verbatim.ID != persisted.Verbatim.ID {
+		t.Fatalf("search after recovery = %v, want persisted candidate %s", results, persisted.Verbatim.ID)
 	}
 }
 
