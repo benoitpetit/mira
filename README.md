@@ -578,6 +578,11 @@ unzip mira-windows-amd64.exe.zip
 ./mira optimize --file history.json --budget 2000
 ./mira optimize --file history.json --stats-only
 
+# Update MIRA to the latest GitHub release (verifies SHA256SUMS, restarts the daemon)
+./mira update
+./mira update --check
+./mira update --version 0.9.2
+
 # Measure evidence coverage retained after compression (JSON array of strings)
 ./mira optimize --file history.json --assertions expected-evidence.json --stats-only
 

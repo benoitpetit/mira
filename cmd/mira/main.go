@@ -98,6 +98,7 @@ func main() {
 		newAgentCmd(),
 		newConfigCmd(),
 		newOptimizeCmd(),
+		newUpdateCmd(),
 	)
 
 	if err := root.Execute(); err != nil {
