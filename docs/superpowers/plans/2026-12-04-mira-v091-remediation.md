@@ -56,6 +56,10 @@ Enregistrement portant le même texte et des dates différentes ; mémoire inexi
 - [ ] Valider la révision ou les coordonnées autoritatives dans le passage qui lit déjà les embeddings. Préserver les index valides de la v0.9.1, le checksum, le chiffrement et la reconstruction des anciens formats.
 - [ ] Tester UUID identique/vecteur différent, index cohérent, index incomplet et chemin de secours.
 
+Un `BuildFromStore` en échec remet le graphe à zéro et marque l'index non-prêt : les recherches
+basculent alors sur SQL via le fallback jusqu'à un `mira reindex` ou un redémarrage réussi (pas de
+retry automatique). Un fichier d'index périmé sur disque est rejeté par la validation au chargement.
+
 ### Task 6: Contrats CLI et documentation (P2)
 
 **Fichiers :** `cmd/mira/main.go`, tests CLI, `README*.md`, `CHANGELOG.md`.
