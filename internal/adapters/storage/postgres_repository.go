@@ -143,7 +143,7 @@ func (r *PostgreSQLRepository) DeleteVerbatimByID(ctx context.Context, id uuid.U
 	}
 	defer tx.Rollback() //nolint:errcheck // intentional: no-op if commit succeeds
 
-	if err := r.DeleteVerbatimByIDTx(ctx, tx, id); err != nil {
+	if err := r.deleteVerbatimByIDTx(ctx, tx, id, true); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -151,6 +151,10 @@ func (r *PostgreSQLRepository) DeleteVerbatimByID(ctx context.Context, id uuid.U
 
 // DeleteVerbatimByIDTx implements VerbatimRepository
 func (r *PostgreSQLRepository) DeleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
+	return r.deleteVerbatimByIDTx(ctx, tx, id, false)
+}
+
+func (r *PostgreSQLRepository) deleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID, requireFound bool) error {
 	if err := syncBeliefSource(ctx, tx, id, nil, true); err != nil {
 		return fmt.Errorf("failed to remove belief support: %w", err)
 	}
@@ -175,9 +179,18 @@ func (r *PostgreSQLRepository) DeleteVerbatimByIDTx(ctx context.Context, tx *sql
 	_, _ = tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id = $1`, id)
 
 	// Delete verbatim
-	_, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = $1`, id)
+	result, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete verbatim: %w", err)
+	}
+	if requireFound {
+		count, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to check deleted verbatim: %w", err)
+		}
+		if count == 0 {
+			return &NotFoundError{Resource: "verbatim"}
+		}
 	}
 	return nil
 }
@@ -1559,3 +1572,29 @@ func (r *PostgreSQLRepository) ListPolicies(ctx context.Context) ([]*entities.Ac
 }
 
 var _ ports.Repository = (*PostgreSQLRepository)(nil)
+
+// FindDuplicate finds an active memory matching the effective stored identity.
+func (r *PostgreSQLRepository) FindDuplicate(ctx context.Context, v *entities.Verbatim, fp *entities.Fingerprint) (*entities.Candidate, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT f.id FROM verbatim v JOIN fingerprints f ON f.verbatim_id = v.id
+ WHERE v.content = $1 AND v.wing = $2 AND v.room IS NOT DISTINCT FROM $3 AND v.kind = $4 AND f.ftype = $5
+ AND v.valid_from IS NOT DISTINCT FROM $6 AND v.valid_until IS NOT DISTINCT FROM $7 AND COALESCE(v.lifecycle_state, 'active') = 'active'
+ ORDER BY v.created_at, v.id, f.id LIMIT 1`, v.Content, v.Wing, v.Room, v.Kind, fp.Type, unixTimeOrNil(v.ValidFrom), unixTimeOrNil(v.ValidUntil))
+	var id uuid.UUID
+	err := row.Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	existing, err := r.GetFingerprintByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	verbatim, err := r.GetVerbatimByID(ctx, existing.VerbatimID)
+	if err != nil {
+		return nil, err
+	}
+	return entities.NewCandidate(existing, verbatim, nil), nil
+}

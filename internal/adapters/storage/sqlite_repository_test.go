@@ -1119,8 +1119,9 @@ func TestDeleteVerbatimByID(t *testing.T) {
 		t.Error("expected error after deletion, got nil")
 	}
 
-	// Deleting non-existent id should not error
-	if err := repo.DeleteVerbatimByID(ctx, uuid.New()); err != nil {
+	// Deleting a non-existent ID reports not found.
+	var notFound *NotFoundError
+	if err := repo.DeleteVerbatimByID(ctx, uuid.New()); !errors.As(err, &notFound) {
 		t.Errorf("DeleteVerbatimByID on unknown id: %v", err)
 	}
 }
@@ -2693,5 +2694,77 @@ func TestSQLiteRepositoryProvenanceCompatibility(t *testing.T) {
 	provenance, ok := got.Metadata["provenance"].(entities.MemoryProvenance)
 	if !ok || provenance != want || got.Metadata["other"] != "retained" || got.Metrics["score"] != float64(3) {
 		t.Fatalf("typed round trip: metadata=%#v metrics=%#v", got.Metadata, got.Metrics)
+	}
+}
+
+func TestDeleteUnknownVerbatimReturnsNotFound(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	err := repo.DeleteVerbatimByID(context.Background(), uuid.New())
+	var notFound *NotFoundError
+	if !errors.As(err, &notFound) {
+		t.Fatalf("expected not found, got %v", err)
+	}
+}
+
+func TestFindDuplicateMatchesEffectiveMetadata(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	testFindDuplicateMatchesEffectiveMetadata(t, repo)
+}
+
+func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo interface {
+	StoreVerbatim(context.Context, *entities.Verbatim) error
+	StoreFingerprint(context.Context, *entities.Fingerprint) error
+	FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error)
+}) {
+	finder := repo
+	ctx := context.Background()
+	room := "facts"
+	v := entities.NewVerbatim("duplicate metadata", "dedup", &room)
+	v.Kind = valueobjects.KindKnowledge
+	model := entities.NewEmbeddingModel("dedup-test", 3)
+	if registry, ok := any(repo).(interface {
+		RegisterModel(context.Context, *entities.EmbeddingModel) error
+	}); ok {
+		if err := registry.RegisterModel(ctx, model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fp := entities.NewFingerprint(v.ID, valueobjects.TypeFact, model.ModelHash)
+	if err := repo.StoreVerbatim(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.StoreFingerprint(ctx, fp); err != nil {
+		t.Fatal(err)
+	}
+	got, err := finder.FindDuplicate(ctx, v, fp)
+	if err != nil || got == nil || got.Memory.ID != fp.ID {
+		t.Fatalf("exact match = %v, %v", got, err)
+	}
+	other := *v
+	other.Room = nil
+	got, err = finder.FindDuplicate(ctx, &other, fp)
+	if err != nil || got != nil {
+		t.Fatalf("null room matched: %v, %v", got, err)
+	}
+	other = *v
+	other.Kind = valueobjects.KindTask
+	got, err = finder.FindDuplicate(ctx, &other, fp)
+	if err != nil || got != nil {
+		t.Fatalf("different kind matched: %v, %v", got, err)
+	}
+	other = *v
+	until := time.Unix(100, 0)
+	other.ValidUntil = &until
+	got, err = finder.FindDuplicate(ctx, &other, fp)
+	if err != nil || got != nil {
+		t.Fatalf("different period matched: %v, %v", got, err)
+	}
+	otherFP := *fp
+	otherFP.Type = valueobjects.TypeDecision
+	got, err = finder.FindDuplicate(ctx, v, &otherFP)
+	if err != nil || got != nil {
+		t.Fatalf("different type matched: %v, %v", got, err)
 	}
 }

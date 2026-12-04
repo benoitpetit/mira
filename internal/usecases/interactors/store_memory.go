@@ -199,10 +199,14 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		return nil, fmt.Errorf("invalid metrics: %w", err)
 	}
 
-	// 0. Exact deduplication — if an identical verbatim already exists, return it
+	// 0. Preserve the legacy optional vector-store contract for repositories that
+	// do not provide deterministic duplicate lookup.
+	_, hasDuplicateLookup := uc.repository.(interface {
+		FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error)
+	})
 	if exactStore, ok := uc.vectorStore.(interface {
 		SearchExact(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error)
-	}); ok && input.Provenance == nil {
+	}); ok && !hasDuplicateLookup && input.Provenance == nil {
 		exact, err := exactStore.SearchExact(ctx, input.Content, 1, &input.Wing, input.Room)
 		if err == nil && len(exact) > 0 && exact[0].Memory != nil && exact[0].Verbatim != nil {
 			return &StoreMemoryOutput{
@@ -245,6 +249,17 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		verbatim.Kind = *input.Kind
 	} else {
 		verbatim.Kind = valueobjects.DefaultMemoryKindForType(fp.Type)
+	}
+	if finder, ok := uc.repository.(interface {
+		FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error)
+	}); ok && input.Provenance == nil {
+		candidate, err := finder.FindDuplicate(ctx, verbatim, fp)
+		if err != nil {
+			return nil, fmt.Errorf("failed to find duplicate: %w", err)
+		}
+		if candidate != nil && candidate.Memory != nil && candidate.Verbatim != nil {
+			return &StoreMemoryOutput{FingerprintID: candidate.Memory.ID.String(), VerbatimID: candidate.Verbatim.ID.String(), Type: string(candidate.Memory.Type), Kind: string(candidate.Verbatim.Kind), FactCount: candidate.Memory.FactCount, TokenCount: candidate.Verbatim.TokenCount, ModelHash: candidate.Memory.ModelHash}, nil
+		}
 	}
 	recentFingerprints, causalEdges := prepareCausalRelations(ctx, uc.repository, fp, verbatim, input.Content, uc.causalDetector, uc.logger)
 

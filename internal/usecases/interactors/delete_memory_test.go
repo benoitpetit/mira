@@ -148,3 +148,22 @@ func TestDeleteMemory_VectorReceivesCorrectID(t *testing.T) {
 // compile-time interface checks
 var _ ports.Repository = (*mockDeleteRepo)(nil)
 var _ ports.VectorStore = (*mockDeleteVectorStore)(nil)
+
+func TestDeleteMemory_ResolvesFingerprintID(t *testing.T) {
+	ctx := context.Background()
+	repo := &mockDeleteRepo{mockStoreRepository: newMockStoreRepository()}
+	vID, fpID := uuid.New(), uuid.New()
+	repo.verbatims[vID] = &entities.Verbatim{ID: vID}
+	repo.fingerprints[fpID] = &entities.Fingerprint{ID: fpID, VerbatimID: vID}
+	var deleted uuid.UUID
+	vs := &mockDeleteVectorStore{deleteFunc: func(_ context.Context, id uuid.UUID) error { deleted = id; return nil }}
+	if err := NewDeleteMemory(repo, vs).Execute(ctx, DeleteMemoryInput{ID: fpID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := repo.verbatims[vID]; ok {
+		t.Fatal("verbatim remains")
+	}
+	if deleted != vID {
+		t.Fatalf("index deleted %s, want %s", deleted, vID)
+	}
+}

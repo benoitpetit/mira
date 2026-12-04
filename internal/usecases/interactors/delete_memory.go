@@ -31,14 +31,18 @@ func NewDeleteMemory(repo ports.Repository, vectorStore ports.VectorStore) *Dele
 
 // Execute deletes a memory by ID from the repository and vector index.
 func (uc *DeleteMemory) Execute(ctx context.Context, input DeleteMemoryInput) error {
-	if err := uc.repo.DeleteVerbatimByID(ctx, input.ID); err != nil {
+	id := input.ID
+	if fp, err := uc.repo.GetFingerprintByID(ctx, id); err == nil && fp != nil {
+		id = fp.VerbatimID
+	}
+	if err := uc.repo.DeleteVerbatimByID(ctx, id); err != nil {
 		return fmt.Errorf("failed to delete verbatim: %w", err)
 	}
-	if err := uc.vectorStore.Delete(ctx, input.ID); err != nil {
+	if err := uc.vectorStore.Delete(ctx, id); err != nil {
 		// The repository is authoritative. Repair the derived index when possible;
 		// deletion remains non-fatal for stores without a mutable derived index.
 		repairErr := repairVectorStore(ctx, uc.vectorStore)
-		slog.Warn("failed to remove memory from vector store", "id", input.ID, "error", err, "repair_error", repairErr)
+		slog.Warn("failed to remove memory from vector store", "id", id, "error", err, "repair_error", repairErr)
 	}
 	return nil
 }

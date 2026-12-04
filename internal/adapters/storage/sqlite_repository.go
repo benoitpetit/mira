@@ -145,7 +145,7 @@ func (r *SQLiteRepository) DeleteVerbatimByID(ctx context.Context, id uuid.UUID)
 	}
 	defer tx.Rollback() //nolint:errcheck // intentional: no-op if commit succeeds
 
-	if err := r.DeleteVerbatimByIDTx(ctx, tx, id); err != nil {
+	if err := r.deleteVerbatimByIDTx(ctx, tx, id, true); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -156,6 +156,10 @@ func (r *SQLiteRepository) DeleteVerbatimByID(ctx context.Context, id uuid.UUID)
 // causal nodes/edges) within the caller-supplied transaction, so that the delete
 // can be made atomic with a subsequent re-insert of the same ID.
 func (r *SQLiteRepository) DeleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
+	return r.deleteVerbatimByIDTx(ctx, tx, id, false)
+}
+
+func (r *SQLiteRepository) deleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID, requireFound bool) error {
 	idBytes := id[:]
 	if err := syncBeliefSource(ctx, tx, id, nil, false); err != nil {
 		return fmt.Errorf("failed to remove belief support: %w", err)
@@ -188,9 +192,18 @@ func (r *SQLiteRepository) DeleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx,
 	}
 
 	// Delete verbatim
-	_, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = ?`, idBytes)
+	result, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = ?`, idBytes)
 	if err != nil {
 		return fmt.Errorf("failed to delete verbatim: %w", err)
+	}
+	if requireFound {
+		count, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to check deleted verbatim: %w", err)
+		}
+		if count == 0 {
+			return &NotFoundError{Resource: "verbatim"}
+		}
 	}
 	return nil
 }
@@ -2091,3 +2104,32 @@ func (r *SQLiteRepository) ListPolicies(ctx context.Context) ([]*entities.Access
 }
 
 var _ ports.CausalRelationBatchReader = (*SQLiteRepository)(nil)
+
+// FindDuplicate finds an active memory matching the effective stored identity.
+func (r *SQLiteRepository) FindDuplicate(ctx context.Context, v *entities.Verbatim, fp *entities.Fingerprint) (*entities.Candidate, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT f.id FROM verbatim v JOIN fingerprints f ON f.verbatim_id = v.id
+ WHERE v.content = ? AND v.wing = ? AND v.room IS ? AND v.kind = ? AND f.ftype = ?
+ AND v.valid_from IS ? AND v.valid_until IS ? AND COALESCE(v.lifecycle_state, 'active') = 'active'
+ ORDER BY v.created_at, v.id, f.id LIMIT 1`, v.Content, v.Wing, v.Room, v.Kind, fp.Type, unixTimeOrNil(v.ValidFrom), unixTimeOrNil(v.ValidUntil))
+	var rawID []byte
+	err := row.Scan(&rawID)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	id, err := uuid.FromBytes(rawID)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := r.GetFingerprintByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	verbatim, err := r.GetVerbatimByID(ctx, existing.VerbatimID)
+	if err != nil {
+		return nil, err
+	}
+	return entities.NewCandidate(existing, verbatim, nil), nil
+}
