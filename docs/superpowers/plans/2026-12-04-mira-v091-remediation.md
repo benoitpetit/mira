@@ -74,3 +74,14 @@ Enregistrement portant le même texte et des dates différentes ; mémoire inexi
 - [ ] Revoir les diffs et exécuter `CC=clang MIRA_REQUIRE_SQLITE=1 MIRA_REQUIRE_POSTGRES=1 MIRA_POSTGRES_URL=<base jetable> go test -p 1 -tags fts5 -race -count=1 ./...`, `go vet -tags fts5 ./...`, `node --test tests/*.test.mjs` et un build CLI.
 - [ ] Relancer le test MiniLM réel et `mira-targeted` avec le verrou de modèle ; vérifier CLI JSON, MCP stdio, REST et migration depuis une base de test 0.8.6. Documenter chaque étape bloquée plutôt que déclarer réussie une vérification non exécutée.
 - [ ] Après les invariants, prévoir une évaluation des réponses agent avec/sans MIRA, à budget égal, score et latences p50/p95. Vérifier la provenance du benchmark ; un run LoCoMo complet est une validation élargie, pas un substitut à la suite métier.
+
+Pour reproduire la vérification MiniLM avec des fichiers correspondant à
+`benchmarks/models/all-MiniLM-L6-v2.lock.json` :
+
+```sh
+export MIRA_BENCH_MODEL_DIR=/path/to/all-MiniLM-L6-v2
+CC=clang go test -tags fts5 -race -count=1 ./internal/adapters/extraction \
+  -run '^TestMiniLM(ConcurrentInference|RealLongTextChunks)$'
+CC=clang go test -tags fts5 -race -count=1 ./internal/benchmark \
+  -run '^(TestRunPerformanceTrackPinnedModel|TestRunQualityTrack)$'
+```
