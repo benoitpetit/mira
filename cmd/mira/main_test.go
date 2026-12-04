@@ -694,3 +694,11 @@ func TestImportUsesSharedRedactionBoundary(t *testing.T) {
 		t.Fatalf("provenance: %#v", provenance)
 	}
 }
+
+func TestImportMemoryInputRejectsInvalidTypeAndKind(t *testing.T) {
+	for _, rec := range []importRecord{{Content: "x", Type: "bogus"}, {Content: "x", Kind: "bogus"}} {
+		if _, err := importMemoryInput(rec, ""); err == nil {
+			t.Errorf("expected invalid type/kind error for %+v", rec)
+		}
+	}
+}

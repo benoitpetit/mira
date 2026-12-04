@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Import dry-runs validate record types and kinds without writing; real imports report partial failures with a non-zero exit status.
+- Clarify content-transfer exports versus full SQL-aware backups, and align retrieval documentation with top-200 candidates and up to two cluster representatives.
+
 ## [0.9.1] - 2026-12-01
 
 ### Changed
@@ -23,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Production configuration defaults now match the experimental candidate depth.
 
 ### Benchmarks
-- Full LoCoMo retrieval-only run: recall@5 0.205, recall@10 0.302, MRR 0.150, nDCG@10 0.173 on 1,976 queries (baseline v0.9.0: 0.033 / 0.063 / 0.035 / 0.029).
+- Full LoCoMo retrieval-only run: recall@5 0.205, recall@10 0.299, MRR 0.150, nDCG@10 0.172 on 1,976 queries (baseline v0.9.0: 0.033 / 0.063 / 0.035 / 0.029).
 - Eleven-variant ablation on a 30-question subset; only relevance, density and belief calibration have bootstrap 95% intervals excluding zero for MRR.
 - Reports are text-free and validated; latency from the concurrent run is explicitly not published as a performance figure.
 

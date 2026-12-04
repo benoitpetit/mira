@@ -126,7 +126,7 @@ Both are derived atomically and stored alongside the original verbatim (T0).
 ### Recall
 
 ```
-Query  →  Embed  →  HNSW top-100 (+ SQL lexical)  →  RRF fusion  →  CBA scoring  →  Greedy selection
+Query  →  Embed  →  HNSW top-200 (+ SQL lexical)  →  RRF fusion  →  CBA scoring  →  Greedy selection
 ```
 
 The CBA selector greedily chooses the candidate with the best current score per estimated budget cost, then uses its richest representation that fits the remaining budget. Costs use a local estimate, not a model-specific tokenizer, and this heuristic does not guarantee a globally optimal selection.
@@ -281,7 +281,7 @@ MIRA generates query variants (cleaned text, stopword-filtered text, and key ter
 
 ### 3. Search-Time Clustering
 
-Candidates are grouped by cosine similarity ≥ 0.88. Near-duplicates collapse to their best representative, preventing budget waste on redundant memories.
+Candidates are grouped by cosine similarity ≥ 0.88. Clusters retain up to two representatives, preventing redundant memories from dominating the budget while preserving useful alternatives.
 
 ### 4. Tag-Based Retrieval
 
@@ -600,7 +600,7 @@ cursor-agent --output-format stream-json "Summarize the database decision" | \
 
 ### 4. Export & Import
 
-MIRA supports full data portability. Your memories belong to you.
+JSON, Markdown and Mem0 export/import transfer memory content and selected metadata; they are not full database backups. For complete restoration—including SQL state, vectors and models—use the consistent SQL-aware backup and restore scripts below.
 
 #### Export
 

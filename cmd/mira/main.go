@@ -1911,9 +1911,10 @@ func importMemoryInput(rec importRecord, overrideWing string) (interactors.Store
 	input := interactors.StoreMemoryInput{Provenance: &entities.MemoryProvenance{Source: "import", Role: "unknown", Client: "cli", SessionID: "unknown"}, Content: rec.Content, Wing: wing, Room: rec.Room, ValidFrom: rec.ValidFrom, ValidUntil: rec.ValidUntil}
 	if rec.Type != "" {
 		mt := valueobjects.MemoryType(rec.Type)
-		if mt.IsValid() {
-			input.Type = &mt
+		if !mt.IsValid() {
+			return input, fmt.Errorf("invalid memory type %q", rec.Type)
 		}
+		input.Type = &mt
 	}
 	if rec.Kind != "" {
 		kind := valueobjects.MemoryKind(rec.Kind)
@@ -1960,6 +1961,7 @@ Examples:
 			}
 
 			if dryRun {
+				var invalid int
 				fmt.Printf("Dry-run: %d records in %s — no data written.\n", len(records), file)
 				for i, rec := range records {
 					w := rec.Wing
@@ -1969,8 +1971,16 @@ Examples:
 					if w == "" {
 						w = "imported"
 					}
+					if _, validationErr := importMemoryInput(rec, wing); validationErr != nil {
+						invalid++
+						fmt.Printf("  [%d] invalid: %v\n", i+1, validationErr)
+						continue
+					}
 					fmt.Printf("  [%d] wing=%-20s type=%-12s len=%d\n",
 						i+1, w, rec.Type, len(rec.Content))
+				}
+				if invalid > 0 {
+					return fmt.Errorf("import dry-run: %d invalid record(s)", invalid)
 				}
 				return nil
 			}
@@ -2019,6 +2029,9 @@ Examples:
 
 			fmt.Printf("Import complete: %d stored, %d failed (total: %d)\n",
 				imported, failed, len(records))
+			if failed > 0 {
+				return fmt.Errorf("import: %d record(s) failed", failed)
+			}
 			return nil
 		},
 	}

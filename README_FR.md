@@ -132,7 +132,7 @@ Les deux sont dérivés atomiquement et stockés aux côtés du verbatim origina
 ### Recall
 
 ```
-Requête  →  Embed  →  HNSW top-100 + plein texte du backend  →  Fusion RRF  →  Scoring CBA  →  Sélection gloutonne
+Requête  →  Embed  →  HNSW top-200 + plein texte du backend  →  Fusion RRF  →  Scoring CBA  →  Sélection gloutonne
 ```
 
 Le sélecteur CBA choisit gloutonnement le candidat ayant le meilleur score courant par coût estimé, puis utilise sa représentation la plus riche qui tient dans le budget restant. Le coût repose sur une estimation locale, pas sur le tokenizer d'un modèle précis, et cette heuristique ne garantit pas une sélection optimale globale.
@@ -597,6 +597,8 @@ cursor-agent --output-format stream-json "Résume la décision de base de donné
 ```
 
 ### 4. Export & Import
+
+L'export/import JSON, Markdown et Mem0 transfère le contenu des mémoires et certaines métadonnées ; ce n'est pas une sauvegarde complète de la base. Pour une restauration intégrale (état SQL, vecteurs et modèles), utilisez les scripts cohérents de sauvegarde et restauration ci-dessous.
 
 MIRA supporte la portabilité complète des données. Vos mémoires vous appartiennent.
 
