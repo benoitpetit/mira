@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `mira_revoke_consolidation` MCP tool revokes a synthesis, restores its sources in one conditional transaction, and stays idempotent on retry.
+- After a consolidation commit the vector index is rebuilt from SQL under the graph lock; `mira reindex` is the documented recovery path when that rebuild fails.
+
+### Changed
+- Structured diagnostics go to stderr so MCP stdio, `mira query --json` and daemon transports keep machine-readable outputs.
+- Consolidation only accepts sources valid at the same reference time; future-dated and expired notes are never eligible as synthesis support.
+- Webhook delivery status is documented as having no application producer yet; the local GCC 16 CGO build workaround is recorded for affected toolchains.
+
 ### Fixed
 - Import dry-runs validate record types and kinds without writing; real imports report partial failures with a non-zero exit status.
 - Clarify content-transfer exports versus full SQL-aware backups, and align retrieval documentation with top-200 candidates and up to two cluster representatives.
+- Deleting a memory by verbatim UUID or fingerprint propagates SQL errors, reports unknown IDs as not found, and keeps the vector index synchronized.
+- Deduplication is metadata-aware and deterministic: identical text with different validity, type, kind or room creates a new memory, while an exact retry keeps the existing ID.
+- MiniLM/BERT encoders no longer race on released inference tensors under concurrent use; full-vector and real-chunk regressions are covered by tests.
+- Persisted HNSW indexes with stale vectors are rejected at load, and a failed rebuild marks the index not-ready so recall falls back to SQL instead of serving an outdated graph.
 
 ## [0.9.1] - 2026-12-01
 
