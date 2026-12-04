@@ -14,6 +14,7 @@ import (
 
 	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/testsupport"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/pelletier/go-toml/v2"
@@ -842,5 +843,45 @@ func TestPortabilityDocumentationAndFormats(t *testing.T) {
 		if !strings.Contains(text, "two representatives") && !strings.Contains(text, "deux représentants") && !strings.Contains(text, "jusqu'à deux représentants") {
 			t.Errorf("%s omits representative count", path)
 		}
+	}
+}
+
+func TestImportValidationUsesRedactedContentLength(t *testing.T) {
+	longSecret := `api_key="` + strings.Repeat("x", 100) + `"`
+	shortSecret := `api_key="x"`
+	maskedLong, _ := security.RedactSecrets(longSecret)
+	maskedShort, _ := security.RedactSecrets(shortSecret)
+	limit := len([]rune(maskedLong))
+	if len([]rune(maskedLong)) != len([]rune(maskedShort)) {
+		t.Fatalf("masked lengths differ: %d != %d", len([]rune(maskedLong)), len([]rune(maskedShort)))
+	}
+	for _, content := range []string{longSecret, shortSecret} {
+		input, err := importMemoryInput(importRecord{Content: content, Wing: "w"}, "", limit)
+		if err != nil {
+			t.Fatalf("redacted input rejected at limit %d: %v", limit, err)
+		}
+		if input.Content != maskedLong || strings.Contains(input.Content, "xxxx") || strings.Contains(input.Content, `api_key="x"`) {
+			t.Fatalf("input content was not safely redacted: %q", input.Content)
+		}
+	}
+
+	cfgPath := importCLIConfig(t, limit)
+	file := filepath.Join(t.TempDir(), "secrets.json")
+	data, err := json.Marshal([]importRecord{
+		{Content: longSecret, Wing: "w"},
+		{Content: shortSecret, Wing: "w"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runImportCLI(t, cfgPath, filepath.Join(t.TempDir(), "no-storage"), file, true)
+	if err != nil {
+		t.Fatalf("dry-run rejected secrets after redaction: %v", err)
+	}
+	if strings.Contains(output, strings.Repeat("x", 10)) || strings.Contains(output, `api_key="x"`) {
+		t.Fatalf("dry-run output leaked secret input: %q", output)
 	}
 }

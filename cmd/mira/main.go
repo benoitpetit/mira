@@ -20,6 +20,7 @@ import (
 	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
+	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
@@ -1923,6 +1924,7 @@ func importMemoryInput(rec importRecord, overrideWing string, maxContentLength i
 		}
 		input.Kind = &kind
 	}
+	input.Content, _ = security.RedactSecrets(input.Content)
 	if err := input.ValidateWithMaxContentLength(maxContentLength); err != nil {
 		return input, err
 	}
