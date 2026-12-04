@@ -448,6 +448,51 @@ func TestRunUpdatePinnedSameVersionDoesNothing(t *testing.T) {
 	}
 }
 
+func TestRunUpdatePinAcceptsVTagPrefix(t *testing.T) {
+	payload := []byte("pinned-binary")
+	archive := buildTarGz(t, [][2]string{{"mira", string(payload)}})
+	sums := fmt.Sprintf("%s  mira-linux-amd64.tar.gz\n", sha256Hex(archive))
+	source := &fakeReleaseSource{latest: "0.9.1", archives: map[string][]byte{"mira-linux-amd64.tar.gz": archive}, sums: map[string]string{"0.9.2": sums}}
+	controller := &fakeDaemonController{}
+	opts := updateTestOptions(t, source, controller)
+	opts.pinVersion = "v0.9.2"
+
+	if err := runUpdate(context.Background(), opts); err != nil {
+		t.Fatalf("runUpdate(v-prefixed pin): %v", err)
+	}
+	data, _ := os.ReadFile(opts.executablePath)
+	if string(data) != "pinned-binary" {
+		t.Fatalf("v-prefixed pin content = %q", data)
+	}
+}
+
+// --- installBinary windows branch (exercised on unix through the goos param) ---
+
+func TestInstallBinaryWindowsBranchKeepsPreviousBinary(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "mira.exe")
+	if err := os.WriteFile(target, []byte("old-windows-binary"), 0o755); err != nil {
+		t.Fatalf("seed executable: %v", err)
+	}
+	if err := installBinary(target, []byte("new-windows-binary"), "windows"); err != nil {
+		t.Fatalf("installBinary(windows branch): %v", err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("read replaced binary: %v", err)
+	}
+	if string(data) != "new-windows-binary" {
+		t.Fatalf("replaced binary content = %q", data)
+	}
+	previous, err := os.ReadFile(target + ".old")
+	if err != nil {
+		t.Fatalf("read .old backup: %v", err)
+	}
+	if string(previous) != "old-windows-binary" {
+		t.Fatalf(".old backup content = %q, want old-windows-binary", previous)
+	}
+}
+
 func TestRunUpdateLeavesDaemonDownReportWhenStartFails(t *testing.T) {
 	payload := []byte("new-unix-binary")
 	archive := buildTarGz(t, [][2]string{{"mira", string(payload)}})

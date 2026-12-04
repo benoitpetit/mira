@@ -424,6 +424,9 @@ func runUpdate(ctx context.Context, opts updateOptions) error {
 	}
 	target := opts.pinVersion
 	explicit := opts.pinVersion != ""
+	if explicit {
+		target = strings.TrimPrefix(strings.TrimSpace(target), "v")
+	}
 	if !explicit {
 		latest, err := opts.source.Latest(ctx, opts.repo)
 		if err != nil {
