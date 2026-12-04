@@ -74,7 +74,7 @@
 **Files:** modify `internal/usecases/interactors/recall_memory.go` (`DefaultRecallMemoryConfig`), `config.yaml`, `config.example.yaml`.
 - [x] **Step 1:** test `TestRecallRequestsConfiguredCandidateDepth`: fake vector store records `limit`; assert default config asks for 200 dense candidates without changing lexical handling.
 - [x] **Step 2:** run → FAIL (100).
-- [x] **Step 3:** set `MaxCandidates` and `FTS5Limit` defaults to 200 in code and both config examples. (Superseded on 2026-12-04: defaults raised to 500 alongside ef_search 300 — see docs/superpowers/specs/2026-12-04-recall-precision-analysis.md §5.)
+- [x] **Step 3:** set `MaxCandidates` and `FTS5Limit` defaults to 200 in code and both config examples. (Une tentative du 5 décembre pour passer à 500/500 avec ef_search 300 a été **annulée** : sur 500 questions LoCoMo appariées, recall@5 est tombé de 0,209 à 0,172. Voir docs/superpowers/specs/2026-12-04-recall-precision-analysis.md §7.)
 - [x] **Step 4:** test → PASS; full suite.
 - [x] **Step 5:** commit `perf(recall): deepen candidate pool to 200`.
 

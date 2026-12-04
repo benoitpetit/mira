@@ -89,8 +89,8 @@ Kill-zones principales :
   par requête (4 sans évidence, 3 tokens non mappés, 2 malformés, 1 duplicata).
 
 **Phase 1 — paramètres et corrections ciblées (fort impact, faible risque)**
-1. hnsw.ef_search 100 → 300-400 et pools max_candidates 200 → 500, fts5_limit aligné (K3 ;
-   deux lignes de config, coût trivial — attention au greedy O(sel²), l'overlap memo existe).
+1. hnsw.ef_search 100 → 300-400 et pools max_candidates 200 → 500, fts5_limit aligné (K3).
+   **Mesuré puis annulé** — voir §7 : l'élargissement dégrade le recall@5 et double la latence.
 2. Recalibrer le scoring : corriger l'inversion FactCount=0 → Density=1.0 ; passer density et
    extraction_confidence du produit à des poids sommables ou des bornes plus douces (K1) ;
    lever ou adoucir l'élagage IQR sur les corpus conversationnels (K2).
@@ -121,3 +121,27 @@ Kill-zones principales :
 - mira-benchmark compare entre deux runs full à protocole identique.
 - Re-calcul offline des rangs par strate (jugements reconstructibles depuis locomo10.json).
 - Swap e5-small (--model multilingual-e5-small --model-dir … --model-lock …).
+
+## 7. Validation expérimentale du 5 décembre (important)
+
+Deux lots ont été implémentés, revus et mesurés sur un sous-ensemble LoCoMo apparié de
+**500 questions** (même seed, même corpus, même modèle) :
+
+| Variante | Recall@5 | Recall@10 | MRR | Verdict |
+|---|---|---|---|---|
+| base (avant lots) | 0,2093 | 0,2763 | 0,1559 | référence |
+| Lot A : pools 500/500 + ef_search 300 | 0,1718 | 0,2685 | 0,1210 | **rejeté, −0,0375** |
+| Lot B : densité neutre + confidence bornée + garde IQR | **0,2231** | **0,3118** | **0,1593** | **conservé, +0,0138** |
+| A+B | 0,1718 | 0,2717 | 0,1212 | A domine |
+
+Un run complet (1 976 questions) avec A+B avait aussi confirmé une régression significative :
+recall@5 0,2146 → 0,1786 (Δ −0,0359, bootstrap apparié 2 000 échantillons, IC95
+[−0,0488 ; −0,0227]), latence p50 ~310 → ~570 ms. Le **Lot A a été annulé** (commit de revert),
+le **Lot B est conservé**. Interprétation : élargir le pool dense/lexical de 200 à 500 introduit
+plus de candidats bruités dans la fusion RRF et le clustering, et l'élargissement du beam ANN
+rend les rangs profonds plus bruités — la profondeur du pool n'était donc pas le goulot principal
+(la cause est davantage la sélection et le scoring, §2.1-2).
+
+Le gain du Lot B sur 500 questions reste dans le bruit (SE ≈ 0,018) ; un run complet après
+revert est nécessaire pour le confirmer à n=1 976. Piste suivante : instrumenter le pool pour
+localiser les 52,7 % de requêtes sans hit, plutôt que d'élargir aveuglément le pool.
