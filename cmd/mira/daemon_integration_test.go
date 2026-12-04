@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -103,17 +106,12 @@ func TestDaemonMCPClientsShareCommittedMemoriesAndHookRecall(t *testing.T) {
 }
 
 func TestProcessQueryJSONAndMCPStdioKeepDiagnosticsOffStdout(t *testing.T) {
-	if os.Getenv("MIRA_POSTGRES_URL") != "" {
-		t.Skip("uses isolated SQLite config")
+	binName := "mira"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
 	}
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(t.TempDir(), "mira")
+	bin := filepath.Join(t.TempDir(), binName)
 	build := exec.Command("go", "build", "-tags", "fts5", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CC=clang")
-	build.Dir = root
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, output)
 	}
@@ -121,12 +119,21 @@ func TestProcessQueryJSONAndMCPStdioKeepDiagnosticsOffStdout(t *testing.T) {
 	cfg := config.Default()
 	cfg.Storage.Path = filepath.Join(t.TempDir(), "data")
 	cfg.Embeddings.UseSimpleEmbedder = true
+	cfg.Metrics.Enabled = false
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := cfg.Save(configPath); err != nil {
 		t.Fatal(err)
 	}
+	childEnv := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "MIRA_POSTGRES_URL=") || strings.HasPrefix(entry, "MIRA_REQUIRE_POSTGRES=") {
+			continue
+		}
+		childEnv = append(childEnv, entry)
+	}
 
 	query := exec.Command(bin, "--config", configPath, "query", "-q", "process JSON protocol diagnostic test", "--json")
+	query.Env = childEnv
 	var diagnostics bytes.Buffer
 	query.Stderr = &diagnostics
 	queryOut, err := query.Output()
@@ -144,22 +151,66 @@ func TestProcessQueryJSONAndMCPStdioKeepDiagnosticsOffStdout(t *testing.T) {
 		t.Fatalf("recall diagnostics should remain observable on stderr: %s", diagnostics.String())
 	}
 
-	client, err := mcpclient.NewStdioMCPClient(bin, "--config", configPath, "server", "--standalone")
+	mcp := exec.Command(bin, "--config", configPath, "server", "--standalone")
+	mcp.Env = childEnv
+	var mcpDiagnostics bytes.Buffer
+	mcp.Stderr = &mcpDiagnostics
+	stdin, err := mcp.StdinPipe()
 	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := mcp.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mcp.Start(); err != nil {
 		t.Fatalf("start MCP stdio process: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := client.Initialize(ctx, mcptypes.ClientCapabilities{}, mcptypes.Implementation{Name: "process-test", Version: "1"}, "2024-11-05"); err != nil {
-		_ = client.Close()
-		t.Fatalf("MCP initialize must receive only JSON-RPC on stdout: %v", err)
+	reader := bufio.NewReader(stdout)
+	readRPC := func(wantID int) map[string]any {
+		t.Helper()
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read JSON-RPC response %d: %v", wantID, err)
+		}
+		var message map[string]any
+		if err := json.Unmarshal([]byte(line), &message); err != nil {
+			t.Fatalf("stdout line must be JSON-RPC, got %q: %v", line, err)
+		}
+		if message["jsonrpc"] != "2.0" {
+			t.Fatalf("stdout line is not JSON-RPC 2.0: %s", line)
+		}
+		if message["id"] != float64(wantID) {
+			t.Fatalf("JSON-RPC response id = %v, want %d: %s", message["id"], wantID, line)
+		}
+		return message
 	}
-	if _, err := client.CallTool(ctx, "mira_recall", map[string]interface{}{"query": "process protocol diagnostic test", "wing": "process-test"}); err != nil {
-		_ = client.Close()
-		t.Fatalf("mira_recall must receive only JSON-RPC on stdout: %v", err)
+	writeRPC := func(message string) {
+		t.Helper()
+		if _, err := io.WriteString(stdin, message+"\n"); err != nil {
+			t.Fatalf("write MCP request: %v", err)
+		}
 	}
-	if err := client.Close(); err != nil {
+	writeRPC(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"process-test","version":"1"}}}`)
+	readRPC(1)
+	writeRPC(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	writeRPC(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mira_recall","arguments":{"query":"process protocol diagnostic test","wing":"process-test"}}}`)
+	readRPC(2)
+	if err := stdin.Close(); err != nil {
 		t.Fatal(err)
+	}
+	trailing, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read remaining MCP stdout: %v", err)
+	}
+	if len(bytes.TrimSpace(trailing)) != 0 {
+		t.Fatalf("unexpected extra MCP stdout lines after the two responses: %q", trailing)
+	}
+	if err := mcp.Wait(); err != nil {
+		t.Fatalf("MCP stdio process: %v; stderr: %s", err, mcpDiagnostics.String())
+	}
+	if !strings.Contains(mcpDiagnostics.String(), `"msg":"Recall completed"`) {
+		t.Fatalf("mira_recall diagnostic should remain observable on stderr: %s", mcpDiagnostics.String())
 	}
 }
 
