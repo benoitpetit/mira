@@ -20,7 +20,11 @@ func TestSimpleLoggerWritesStructuredDiagnosticsToStderr(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Stdout, os.Stderr = stdout, stderr
-	t.Cleanup(func() { os.Stdout, os.Stderr = oldOut, oldErr })
+	t.Cleanup(func() {
+		os.Stdout, os.Stderr = oldOut, oldErr
+		_ = stdout.Close()
+		_ = stderr.Close()
+	})
 
 	l := NewSimpleLoggerWithPrefix("test-component", false)
 	if l == nil {
@@ -80,7 +84,11 @@ func TestSimpleLoggerWithoutPrefixWritesToStderr(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Stdout, os.Stderr = stdout, stderr
-	t.Cleanup(func() { os.Stdout, os.Stderr = oldOut, oldErr })
+	t.Cleanup(func() {
+		os.Stdout, os.Stderr = oldOut, oldErr
+		_ = stdout.Close()
+		_ = stderr.Close()
+	})
 
 	NewSimpleLogger(false).Info("plain logger diagnostic")
 	if err := stdout.Sync(); err != nil {
