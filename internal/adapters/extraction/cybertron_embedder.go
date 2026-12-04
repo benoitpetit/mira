@@ -17,7 +17,9 @@ import (
 	"unicode"
 
 	"github.com/benoitpetit/mira/internal/usecases/ports"
-	"github.com/dgraph-io/badger/v3"
+	"github.com/nlpodyssey/cybertron/pkg/converter"
+	"github.com/nlpodyssey/cybertron/pkg/downloader"
+	"github.com/nlpodyssey/cybertron/pkg/models"
 	"github.com/nlpodyssey/cybertron/pkg/models/bert"
 	"github.com/nlpodyssey/cybertron/pkg/tasks"
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
@@ -140,14 +142,22 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		if runtime.GOOS == "windows" && hasConvertedBertModel(modelPath) {
 			return loadBertTextEncoding(modelPath)
 		}
-		loaded, err := tasks.Load[textencoding.Interface](&tasks.Config{ModelsDir: opts.ModelsDir, ModelName: opts.ModelName})
-		if err == nil || runtime.GOOS != "windows" || !errors.Is(err, badger.ErrWindowsNotSupported) {
-			return loaded, err
+		// Match tasks.Load's default download and conversion policies without
+		// using its asynchronous graph-releasing BERT encoder.
+		if err := downloader.Download(opts.ModelsDir, opts.ModelName, false, ""); err != nil {
+			return nil, err
 		}
-		// Cybertron's read-only Badger stores cannot open on Windows. Its load
-		// path has already downloaded/converted missing models before that error.
+		if err := converter.Convert[float32](modelPath, false); err != nil {
+			return nil, fmt.Errorf("failed to convert model: %w", err)
+		}
+		cfg, err := models.ReadCommonModelConfig(modelPath, "")
+		if err != nil {
+			return nil, err
+		}
+		if cfg.ModelType != "bert" {
+			return nil, fmt.Errorf("model type %q doesn't support the text encoding task", cfg.ModelType)
+		}
 		modelDownloaded = !modelExists
-		modelExists = validModelConfig(filepath.Join(modelPath, "config.json"))
 		return loadBertTextEncoding(modelPath)
 	}
 
