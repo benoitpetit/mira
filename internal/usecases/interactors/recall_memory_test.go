@@ -148,6 +148,42 @@ func TestPruneCandidatesDoesNotUseRelevanceForZeroScore(t *testing.T) {
 	}
 }
 
+// TestPruneCandidatesCompressedIQRDistributionIsNotPruned pins the
+// non-discriminative guard on the adaptive IQR threshold (recall precision
+// analysis §3 K2/§5.2): the IQR method cuts the first quartile, so ~25% of
+// the pool is ejected by construction even when the extraction-confidence
+// distribution is so compressed (IQR width below 0.10) that the signal
+// cannot discriminate anything. A wide distribution keeps the existing
+// quartile-cut behaviour.
+func TestPruneCandidatesCompressedIQRDistributionIsNotPruned(t *testing.T) {
+	uc := &RecallMemory{thresholdMethod: "iqr", thresholdFloor: 0.15, thresholdCeiling: 0.75}
+
+	t.Run("compressed distribution keeps every candidate", func(t *testing.T) {
+		var candidates []*entities.Candidate
+		for i := 0; i < 20; i++ {
+			c := createTestCandidateWithScore("compressed", time.Now(), 0.9, 50)
+			c.ExtractionConfidence = 0.60 + 0.001*float64(i) // IQR width ≈ 0.014 < 0.10
+			candidates = append(candidates, c)
+		}
+		if got := uc.pruneCandidates(candidates); len(got) != len(candidates) {
+			t.Fatalf("compressed IQR distribution pruned %d of %d candidates, want none", len(candidates)-len(got), len(candidates))
+		}
+	})
+
+	t.Run("wide distribution still prunes the bottom quartile", func(t *testing.T) {
+		var candidates []*entities.Candidate
+		for i := 0; i < 20; i++ {
+			c := createTestCandidateWithScore("wide", time.Now(), 0.9, 50)
+			c.ExtractionConfidence = 0.10 + 0.0447368421*float64(i) // IQR width ≈ 0.45 ≥ 0.10
+			candidates = append(candidates, c)
+		}
+		// Q1 of this spread is 0.3125: the five lowest confidences fall below it.
+		if got := uc.pruneCandidates(candidates); len(got) != 15 {
+			t.Fatalf("wide IQR distribution kept %d of 20 candidates, want the 15 above Q1", len(got))
+		}
+	})
+}
+
 func TestSelectGreedyDoesNotPruneCausalBoostFromLazyScoring(t *testing.T) {
 	config := DefaultRecallMemoryConfig()
 	config.ThresholdFloor = 0.75
@@ -591,6 +627,41 @@ func TestScoreCandidatesDetailed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestScoreCandidatesFactFreeMemoryGetsNeutralDensity pins the neutral
+// density for memories with no usable extraction counts (recall precision
+// analysis §4.6/K1): FactCount=0 used to receive Density=1.0 — better than
+// nearly every real density (with the default sigmoid K=2, μ=0.3, real
+// conversational densities stay below ~0.73) — inverting the "neutral"
+// intent. The neutral value of the model is the sigmoid evaluated at its
+// midpoint μ, i.e. 0.5, computed through the same formula as a real density.
+func TestScoreCandidatesFactFreeMemoryGetsNeutralDensity(t *testing.T) {
+	uc := createTestInteractor(nil)
+	neutral := 1.0 / (1.0 + math.Exp(-uc.densitySigmoidK*(uc.densitySigmoidMu-uc.densitySigmoidMu)))
+
+	t.Run("known zero fact count", func(t *testing.T) {
+		candidate := createTestCandidateWithScore("fact-free", time.Now(), 0.5, 100)
+		candidate.Memory.FactCount = 0
+		scored := uc.scoreCandidates([]*entities.Candidate{candidate}, createQueryVector(0.5), nil)
+		if len(scored) != 1 {
+			t.Fatalf("expected 1 scored candidate, got %d", len(scored))
+		}
+		if scored[0].Density != neutral {
+			t.Errorf("FactCount=0 density = %v, want neutral sigmoid value %v", scored[0].Density, neutral)
+		}
+	})
+
+	t.Run("unknown token count cannot compute a density", func(t *testing.T) {
+		candidate := createTestCandidateWithScore("token-free", time.Now(), 0.5, 0)
+		scored := uc.scoreCandidates([]*entities.Candidate{candidate}, createQueryVector(0.5), nil)
+		if len(scored) != 1 {
+			t.Fatalf("expected 1 scored candidate, got %d", len(scored))
+		}
+		if scored[0].Density != neutral {
+			t.Errorf("TokenCount=0 density = %v, want neutral sigmoid value %v", scored[0].Density, neutral)
+		}
+	})
 }
 
 // TestSelectGreedy tests the greedy selection algorithm

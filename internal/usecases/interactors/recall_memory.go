@@ -969,13 +969,18 @@ func (uc *RecallMemory) scoreCandidates(candidates []*entities.Candidate, queryV
 			}
 		}
 
-		// δ_sig: density with sigmoid. Missing extraction counts are unknown,
-		// not evidence that a relevant memory should be discarded, so use the
-		// neutral multiplicative value until at least one fact was extracted.
-		c.Density = 1
+		// δ_sig: density with sigmoid. A known FactCount of zero and an
+		// unknown or indeterminable density (no extracted facts, or no token
+		// count to normalise the ratio by) are treated the same: neither is
+		// evidence that the memory is denser or sparser than average, so both
+		// get the model's neutral value — the sigmoid evaluated at its
+		// midpoint μ, i.e. 0.5 — instead of 1.0, which ranked fact-free
+		// memories above nearly every real density (with the default K=2,
+		// μ=0.3, real conversational densities stay below ~0.73).
+		c.Density = uc.densityAt(uc.densitySigmoidMu)
 		if c.Verbatim.TokenCount > 0 && c.Memory.FactCount > 0 {
 			rawDensity := float64(c.Memory.FactCount) / math.Sqrt(float64(c.Verbatim.TokenCount))
-			c.Density = 1.0 / (1.0 + math.Exp(-uc.densitySigmoidK*(rawDensity-uc.densitySigmoidMu)))
+			c.Density = uc.densityAt(rawDensity)
 		}
 
 		// η: recency
@@ -995,6 +1000,12 @@ func (uc *RecallMemory) scoreCandidates(candidates []*entities.Candidate, queryV
 	}
 
 	return candidates
+}
+
+// densityAt evaluates the density sigmoid at a facts-per-√tokens ratio.
+// The neutral input of the model is the sigmoid midpoint μ: Density(μ) = 0.5.
+func (uc *RecallMemory) densityAt(rawDensity float64) float64 {
+	return 1.0 / (1.0 + math.Exp(-uc.densitySigmoidK*(rawDensity-uc.densitySigmoidMu)))
 }
 
 func causalRelationFactor(relation valueobjects.RelationType, alpha float64) float64 {
@@ -1024,6 +1035,15 @@ func recallCandidateBaseScore(candidate *entities.Candidate, ablation string) fl
 		extractionConfidence = 1
 		validationFreshness = 1
 	}
+	// Soft-bound the heuristic extraction confidence (recall precision
+	// analysis §3 K1/§5.2): the heuristic ∈ [0.35, 0.95] used to multiply
+	// the score raw, so an entity-poor proof turn (0.35) was penalised
+	// ~×2.7 against a rich one (0.95) on this factor alone — enough to
+	// eject a relevant proof from the top-5 on a weak extraction alone.
+	// Remapping to 0.5+0.5·confidence keeps the ordering signal but caps
+	// the spread at ×2; a "quality" ablation still neutralises the factor
+	// (0.5+0.5·1 = 1). The other multiplicative factors are untouched.
+	extractionConfidence = 0.5 + 0.5*extractionConfidence
 	beliefCalibration := ablatedFactor(candidate.BeliefCalibration, "belief", ablation)
 	return clampRecallScore(relevance * density * recency * extractionConfidence * validationFreshness * candidate.LifecycleFactor * beliefCalibration)
 }
@@ -1123,6 +1143,24 @@ func adaptiveThresholdIQR(scores []float64) float64 {
 	return q1
 }
 
+// iqrMinWidth is the minimum IQR width (Q3−Q1) for an extraction-confidence
+// distribution to count as discriminative (recall precision analysis §3
+// K2/§5.2): below it the quartile cut ejects ~25% of the pool by
+// construction while the signal ranks nothing.
+const iqrMinWidth = 0.10
+
+// iqrSpread returns the interquartile range Q3−Q1 of the scores and whether
+// the sample is large enough for a quartile-based cut to be meaningful.
+func iqrSpread(scores []float64) (float64, bool) {
+	if len(scores) < 3 {
+		return 0, false // IQR undefined; the fixed 0.3 fallback still applies
+	}
+	sorted := make([]float64, len(scores))
+	copy(sorted, scores)
+	sort.Float64s(sorted)
+	return percentile(sorted, 75) - percentile(sorted, 25), true
+}
+
 func adaptiveThresholdElbow(scores []float64) float64 {
 	if len(scores) < 3 {
 		return 0.3
@@ -1193,6 +1231,15 @@ func (uc *RecallMemory) pruneCandidatesWithOptions(candidates []*entities.Candid
 		}
 	}
 	threshold := uc.adaptiveThreshold(confidenceScores)
+	// A compressed extraction-confidence distribution carries no ranking
+	// signal: cutting its first quartile would only discard candidates
+	// indiscriminately, so leave the pool untouched in that case. The
+	// override bypasses the floor/ceiling clamps, like includeLowConfidence.
+	if uc.thresholdMethod == "iqr" {
+		if width, ok := iqrSpread(confidenceScores); ok && width < iqrMinWidth {
+			threshold = 0
+		}
+	}
 	if includeLowConfidence {
 		threshold = 0
 	}
