@@ -100,7 +100,7 @@ Each memory is stored in three forms — full text (T0), structured facts (T1), 
 
 **MIRA provides:**
 
-- **Context Budget Allocation (CBA)** — combines eight base scoring signals with four selection adjustments (overlap, causal, session, diversity)
+- **Context Budget Allocation (CBA)** — combines eight core scoring signals and a bounded diversity modifier
 - **Triple representation (T0/T1/T2)** — adaptive rendering from full text down to a compact summary with a T0 reference
 - **Hybrid search** — approximate HNSW vector search + backend-native lexical search, fused with Reciprocal Rank Fusion
 - **Causal graph** — automatic detection of cause-effect relationships between memories
@@ -126,7 +126,7 @@ Both are derived atomically and stored alongside the original verbatim (T0).
 ### Recall
 
 ```
-Query  →  Embed  →  HNSW top-N (N = allocator.max_candidates) + SQL lexical  →  RRF fusion  →  CBA scoring  →  Greedy selection
+Query  →  Embed  →  HNSW top-200 (+ SQL lexical)  →  RRF fusion  →  CBA scoring  →  Greedy selection
 ```
 
 The CBA selector greedily chooses the candidate with the best current score per estimated budget cost, then uses its richest representation that fits the remaining budget. Costs use a local estimate, not a model-specific tokenizer, and this heuristic does not guarantee a globally optimal selection.
@@ -147,11 +147,8 @@ The CBA selector greedily chooses the candidate with the best current score per 
 | χ | Causal relation factor | preserves and weights reliable causal neighbours |
 | υ | Diversity modifier | optional boost for newly covered subjects |
 
-The score combines eight base signals — semantic relevance ρ, the query-tag
-alignment boost, information density δ, temporal weight η, extraction
-confidence, validation freshness, lifecycle state, and belief calibration β —
-with four selection adjustments: overlap σ, causal χ, session boost τ, and the
-bounded diversity modifier υ. Relevance contributes once as a score signal. The adaptive
+The eight core signals are ρ, δ, η, q, β, σ, τ and χ. `υ` is an optional
+diversity modifier. Relevance contributes once as a score signal. The adaptive
 eligibility filter is based on extraction confidence, not a second cosine
 threshold. Marginal scores are recomputed against already selected memories,
 and non-active lifecycle rows are excluded. The heuristic does not guarantee
@@ -220,10 +217,7 @@ OUTPUT: List of memories with render mode
    e_q ← Embed(q)  — with LRU cache (1000 entries)
 
 2. VECTOR SEARCH
-   N ← allocator.max_candidates (500)
-   C ← HNSW_Search(e_q, ef_search=300, w, r)  // ANN beam = hnsw.ef_search
-   //   first pass k = 2×N ids; widened ×4 per pass while a wing/room filter
-   //   yields fewer than N candidates, until the index is exhausted
+   C ← HNSW_Search(e_q, N=100, w, r)          // approximate nearest-neighbor candidates
    If HNSW not ready: C ← BruteForce_SQL(... )  // Portable fallback
 
 3. CONFIDENCE FILTER
@@ -272,7 +266,7 @@ configured quality threshold.
 ## Enhanced Recall Pipeline
 
 ```
-Query → Expansion → Dense (HNSW) + Lexical (SQL) → RRF Fusion → CBA Scoring (incl. Tag Boost) → Clustering → Adaptive Threshold → CBA Greedy Selection
+Query → Expansion → Dense (HNSW) + Lexical (SQL) → RRF Fusion → Clustering → Tag Boost → Adaptive Threshold → CBA Greedy Selection
 ```
 
 ### 1. Query Expansion
@@ -291,7 +285,7 @@ Candidates are grouped by cosine similarity ≥ 0.88. Clusters retain up to two 
 
 ### 4. Tag-Based Retrieval
 
-The `memory_tags` table indexes extracted entities, subjects, and keywords. Candidates matching query tags receive a small additive relevance boost. The boost is computed during CBA scoring, before search-time clustering.
+The `memory_tags` table indexes extracted entities, subjects, and keywords. Candidates matching query tags receive a small additive relevance boost.
 
 ### 5. Adaptive Extraction-Confidence Threshold
 
@@ -801,12 +795,13 @@ hnsw:
   Ml: 0.25
   seed: 42
   ef_construction: 0   # inactive — not supported by underlying library
-  ef_search: 300
+  ef_search: 100
   encryption_key: ""  # Optional; otherwise vectors.bin is not encrypted
 
 allocator:
   default_budget: 4000
-  max_candidates: 500
+  max_candidates: 100
+  early_pruning_threshold: 0.6 # Deprecated compatibility field; recall uses extraction confidence
   session_window_seconds: 7200
   session_boost_beta: 0.2
   session_boost_max: 1.2
@@ -840,7 +835,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 500
+  fts5_limit: 100
   rrf_k: 60
   query_expansion:
     enabled: true

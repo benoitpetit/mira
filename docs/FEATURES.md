@@ -67,7 +67,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 |---------|-------------|
 | Context Budget Allocation (CBA) | Greedy budget heuristic with quality, belief, causal and diversity modifiers; it has no global-optimum guarantee |
 | Budget Cost Estimate | `ceil(max(1.3 × whitespace words, Unicode characters / 3.5))` per rendered body; not a model tokenizer count |
-| Eight-Base-Signal Scoring | Relevance × Density × Recency × Extraction Confidence × Validation Freshness × Lifecycle × Belief × Tag Alignment, combined with four selection adjustments (Overlap, Causal, Session, Diversity) |
+| Eight-Signal Scoring | Relevance × Density × Recency × Quality × Belief × (1-Overlap) × Session × Causal |
 | Greedy Selection | Chooses highest current score per estimated cost; no global-optimum guarantee |
 | Diversity Modifier | Optional bounded boost for newly covered subjects during greedy selection |
 | Session Boost | Configurable time-window boost; defaults to +20% within two hours |
@@ -98,7 +98,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 
 | Feature | Description |
 |---------|-------------|
-| HNSW Approximate NN | Approximate vector search with M=32, efSearch=300; measured latency depends on the index, data, and host |
+| HNSW Approximate NN | Approximate vector search with M=32, efSearch=100; measured latency depends on the index, data, and host |
 | HNSW Validation | Runtime dimension + model-hash consistency check; auto-rebuild on mismatch |
 | HNSW Persistence | Saves/loads `vectors.bin` across restarts |
 | HNSW Seed | Configurable RNG seed (default 42); repeatability still depends on ordered input and graph traversal ties |

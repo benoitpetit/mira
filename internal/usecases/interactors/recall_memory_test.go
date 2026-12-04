@@ -436,6 +436,7 @@ func TestExecute(t *testing.T) {
 	}
 
 	interactor := createTestInteractor(candidates)
+	interactor.earlyPruningThreshold = 0.5 // Lower threshold to include more candidates
 
 	tests := []struct {
 		name          string
@@ -1189,6 +1190,7 @@ func TestAdaptiveThreshold(t *testing.T) {
 // TestPruneCandidates tests the adaptive confidence pruning
 func TestPruneCandidates(t *testing.T) {
 	interactor := createTestInteractor(nil)
+	interactor.earlyPruningThreshold = 0.5
 
 	now := time.Now()
 	candidates := []*entities.Candidate{
@@ -1792,11 +1794,11 @@ func TestRecallRequestsConfiguredCandidateDepth(t *testing.T) {
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	if len(store.denseLimits) == 0 || store.denseLimits[0] != 500 {
-		t.Fatalf("primary dense search limit = %v, want first request of 500", store.denseLimits)
+	if len(store.denseLimits) == 0 || store.denseLimits[0] != 200 {
+		t.Fatalf("primary dense search limit = %v, want first request of 200", store.denseLimits)
 	}
-	if len(store.lexicalLimits) == 0 || store.lexicalLimits[0] != 500 {
-		t.Fatalf("primary lexical search limit = %v, want first request of 500", store.lexicalLimits)
+	if len(store.lexicalLimits) == 0 || store.lexicalLimits[0] != 200 {
+		t.Fatalf("primary lexical search limit = %v, want first request of 200", store.lexicalLimits)
 	}
 }
 

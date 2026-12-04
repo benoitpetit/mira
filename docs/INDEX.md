@@ -47,12 +47,12 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Exact Deduplication**: Content-hash exact-match prevents storing identical verbatims twice
 
 ### Memory Retrieval
-- **Context Budget Allocation (CBA)**: Greedy selector over eight base scoring signals combined with four selection adjustments (overlap, causal, session, diversity), with estimated token costs
+- **Context Budget Allocation (CBA)**: Greedy selector with eight core signals, quality/belief calibration, optional diversity, and estimated token costs
 - **HNSW Vector Search**: approximate nearest-neighbor retrieval; measured latency depends on index, data, and host
 - **Hybrid Search**: Dense + FTS5 lexical fusion via Reciprocal Rank Fusion (RRF)
 - **Query Expansion**: Embedding averages for cleaned and keyword-focused query variants; cross-language matching depends on the configured model
 - **Search-Time Clustering**: Real-time deduplication of near-duplicate results
-- **Heuristic Reranker**: Lightweight lexical reranking for precision boost; disabled by default (`recall.reranker.enabled: false`)
+- **Heuristic Reranker**: Lightweight lexical reranking for precision boost
 - **Dynamic Budget Adjustment**: Queries with fewer than five whitespace-delimited words use 80% of the configured budget
 - **Multi-Turn Session Injection**: `session_id` boost recalls memories selected in previous turns
 

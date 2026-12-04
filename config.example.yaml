@@ -32,12 +32,13 @@ hnsw:
   Ml: 0.25                 # Level generation factor (0.25 = 1/ln(M))
   seed: 42                 # Stable HNSW level generation; results still depend on insertion order and graph traversal ties
   ef_construction: 0       # INACTIVE — not supported by underlying hnsw library (coder/hnsw v0.4.0)
-  ef_search: 300           # Size of the dynamic candidate list (beam) for ANN search
+  ef_search: 100           # Size of dynamic candidate list for search (tuned, see v0.4.2)
   encryption_key: ""       # Optional AES-256-GCM key; without it vectors.bin is not encrypted
 
 allocator:
   default_budget: 4000
-  max_candidates: 500
+  max_candidates: 200
+  early_pruning_threshold: 0.6 # Deprecated compatibility field; recall uses extraction confidence
   session_window_seconds: 7200
   session_boost_beta: 0.2
   session_boost_max: 1.2
@@ -82,7 +83,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 500
+  fts5_limit: 200
   rrf_k: 60
   query_expansion:
     enabled: true
