@@ -272,7 +272,7 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 		reindexMemoryDerivedData(ctx, uc.repository, fp, verbatim, syntheticContent, uc.extractor, nil)
 
 		if err := repairVectorStore(ctx, uc.vectorStore); err != nil {
-			return nil, fmt.Errorf("consolidation committed but vector index repair failed: %w", err)
+			return nil, fmt.Errorf("consolidation committed but vector index repair failed; run mira reindex with the same configuration to rebuild the index: %w", err)
 		}
 		output.ConsolidatedCount++
 

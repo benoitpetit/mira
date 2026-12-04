@@ -647,11 +647,17 @@ bash scripts/backup-mira.sh .mira .mira.backup.$(date +%Y%m%d-%H%M%S)
 bash scripts/restore-mira.sh .mira.backup.20260901 .mira --force
 
 # Rebuild the derived HNSW index from the authoritative SQL embeddings
+# (use the same configuration as the server/daemon)
 mira reindex
 
 # Migrate every embedding atomically to the configured model (backup first)
 mira reembed --yes
 ```
+
+If consolidation reports that SQL committed but index rebuilding failed, the
+synthesis and superseded sources remain committed. Run `mira reindex` with the
+same configuration to repair search; rerunning consolidation alone may do
+nothing and does not guarantee index repair.
 
 If a local daemon is running, it must have loaded the same configured model,
 hash, and dimension as the CLI. Restart it after changing the embedding

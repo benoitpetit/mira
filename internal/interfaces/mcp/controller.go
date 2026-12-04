@@ -621,7 +621,9 @@ Examples:
 Scans session notes, clusters highly similar items (default threshold: 0.92),
 creates a synthetic fact for each cluster and supersedes the originals while
 retaining them for provenance and possible revocation. The synthesis retains the
-intersection of source validity intervals.
+intersection of source validity intervals. If index rebuilding fails after the
+SQL commit, run mira reindex with the same configuration; rerunning
+consolidation alone does not repair the index.
 
 Parameters:
   - wing:                  Target wing (required)
