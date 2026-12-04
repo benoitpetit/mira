@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,6 +99,67 @@ func TestDaemonMCPClientsShareCommittedMemoriesAndHookRecall(t *testing.T) {
 				t.Fatalf("hook did not recall memory committed by MCP: %#v", hookResult)
 			}
 		})
+	}
+}
+
+func TestProcessQueryJSONAndMCPStdioKeepDiagnosticsOffStdout(t *testing.T) {
+	if os.Getenv("MIRA_POSTGRES_URL") != "" {
+		t.Skip("uses isolated SQLite config")
+	}
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "mira")
+	build := exec.Command("go", "build", "-tags", "fts5", "-o", bin, ".")
+	build.Env = append(os.Environ(), "CC=clang")
+	build.Dir = root
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, output)
+	}
+
+	cfg := config.Default()
+	cfg.Storage.Path = filepath.Join(t.TempDir(), "data")
+	cfg.Embeddings.UseSimpleEmbedder = true
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := cfg.Save(configPath); err != nil {
+		t.Fatal(err)
+	}
+
+	query := exec.Command(bin, "--config", configPath, "query", "-q", "process JSON protocol diagnostic test", "--json")
+	var diagnostics bytes.Buffer
+	query.Stderr = &diagnostics
+	queryOut, err := query.Output()
+	if err != nil {
+		t.Fatalf("query process: %v", err)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(queryOut, &object); err != nil {
+		t.Fatalf("query stdout must be exactly one JSON object: %v\n%s", err, queryOut)
+	}
+	if len(object) == 0 {
+		t.Fatalf("query returned empty JSON object: %s", queryOut)
+	}
+	if !strings.Contains(diagnostics.String(), "RecallMemory") {
+		t.Fatalf("recall diagnostics should remain observable on stderr: %s", diagnostics.String())
+	}
+
+	client, err := mcpclient.NewStdioMCPClient(bin, "--config", configPath, "server", "--standalone")
+	if err != nil {
+		t.Fatalf("start MCP stdio process: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := client.Initialize(ctx, mcptypes.ClientCapabilities{}, mcptypes.Implementation{Name: "process-test", Version: "1"}, "2024-11-05"); err != nil {
+		_ = client.Close()
+		t.Fatalf("MCP initialize must receive only JSON-RPC on stdout: %v", err)
+	}
+	if _, err := client.CallTool(ctx, "mira_recall", map[string]interface{}{"query": "process protocol diagnostic test", "wing": "process-test"}); err != nil {
+		_ = client.Close()
+		t.Fatalf("mira_recall must receive only JSON-RPC on stdout: %v", err)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

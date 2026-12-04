@@ -1,19 +1,72 @@
 package logging
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 )
 
-func TestNewSimpleLogger(t *testing.T) {
-	l := NewSimpleLogger(false)
+func TestSimpleLoggerWritesStructuredDiagnosticsToStderr(t *testing.T) {
+	oldOut, oldErr := os.Stdout, os.Stderr
+	stdout, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout, os.Stderr = stdout, stderr
+	t.Cleanup(func() { os.Stdout, os.Stderr = oldOut, oldErr })
+
+	l := NewSimpleLoggerWithPrefix("test-component", false)
 	if l == nil {
 		t.Fatal("NewSimpleLogger returned nil")
 	}
-	// Smoke-test all log methods (output goes to stdout, no assertion needed)
 	l.Info("info message", "key", "value")
 	l.Warn("warn message")
 	l.Error("error message", errors.New("test error"))
+	if err := stdout.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stdout.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, err := out.ReadFrom(stdout); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("logger polluted stdout: %s", out.String())
+	}
+	if _, err := stderr.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	scanner := bufio.NewScanner(stderr)
+	for i, wantLevel := range []string{"INFO", "WARN", "ERROR"} {
+		if !scanner.Scan() {
+			t.Fatalf("missing %s diagnostic", wantLevel)
+		}
+		var record map[string]any
+		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+			t.Fatalf("diagnostic is not JSON: %v", err)
+		}
+		if record["level"] != wantLevel {
+			t.Fatalf("record %d level = %v, want %s", i, record["level"], wantLevel)
+		}
+		if record["msg"] == nil {
+			t.Fatalf("record %d has no message", i)
+		}
+		if record["component"] != "test-component" {
+			t.Fatalf("record %d component = %v, want test-component", i, record["component"])
+		}
+	}
+	if scanner.Scan() {
+		t.Fatalf("unexpected extra diagnostic: %s", scanner.Text())
+	}
 }
 
 func TestNewSimpleLoggerDebug(t *testing.T) {
