@@ -28,3 +28,10 @@ CC=clang go build -tags fts5 ./cmd/mira
 The targeted tests exercise identity compaction, encrypted database creation and
 reopening, and FTS5 searches. This is not a validation of GCC or an upstream
 SQLCipher replacement; verify the appropriate complete suite for your platform.
+
+## Identity history retention
+
+Increasing `MaxHistoryVersions` does not restore previously compacted snapshots
+to public history. They remain stored and their parent links remain resolvable;
+the increased limit applies to snapshots that have not already been compacted.
+This was also the behavior before the compaction query was optimized.

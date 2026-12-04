@@ -62,7 +62,7 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Built-in identity tools**: 8 `soul_*` tools; `mcp.tool_profile: full` advertises all 22 tools by default, while `minimal` advertises the 14 `mira_*` tools
 - **REST HTTP API**: Optional HTTP server on `:8080` — 13 `/api/v1` endpoints plus public `GET /openapi.json`, with optional Bearer token auth and graceful shutdown
 - **Prometheus Metrics**: `/metrics`, `/health`, `/health/live`, `/health/ready` — counters for store/recall/search/embed/errors, gauges for memory/vector counts
-- **Webhook Notifications**: HMAC-signed HTTP callbacks with circuit breaker resilience and DLQ retry
+- **Webhook delivery infrastructure**: HMAC, circuit breaker and DLQ support exist, but no application events are emitted; see [status](WEBHOOKS_AND_BUILD_STATUS.md)
 - **Zero-Config Startup**: Runs without `config.yaml` using embedded defaults
 - **Network MCP transports**: Server-Sent Events (`transport: sse`) and
   stateless JSON-RPC at `POST /mcp` (`transport: http`) are available in

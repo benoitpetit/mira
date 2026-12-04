@@ -180,7 +180,7 @@ the server.
 | Health Endpoints | `/health`, `/health/live`, `/health/ready` |
 | Health Check Tool | `mira_health` MCP tool for quick liveness probes |
 | Structured Metrics Output | Latency percentiles (p50/p90/p95/p99) in `mira_status` |
-| Webhook Notifications | `store.completed`, `embedding.completed`, `causal.detected`, etc. |
+| Webhook Notifications | Delivery infrastructure exists, but no application events are emitted; see [status](WEBHOOKS_AND_BUILD_STATUS.md) |
 | Circuit Breaker | Resilience pattern for webhook HTTP calls |
 | Retry Logic | DLQ retry loop every 60s + exponential backoff |
 | Structured Logging | `SimpleLogger` with prefix support integrated into StoreMemory and RecallMemory |
