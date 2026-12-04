@@ -515,7 +515,7 @@ func (r *Runtime) History(ctx context.Context, agentID string, limit int) ([]*Sn
 // CompactHistory marks intermediate immutable versions as compacted instead of
 // deleting them. Parents remain resolvable for audit and rollback.
 func (r *Runtime) CompactHistory(ctx context.Context, agentID string) (int, error) {
-	rows, err := r.db.QueryContext(ctx, bindPlaceholders(`SELECT id, version, snapshot_json FROM agent_memory_identities WHERE agent_id=? ORDER BY version DESC`, r.dialect), agentID)
+	rows, err := r.db.QueryContext(ctx, bindPlaceholders(`SELECT id, version, snapshot_json FROM agent_memory_identities WHERE agent_id=? AND COALESCE(retention_class, 'current') <> 'compacted' ORDER BY version DESC`, r.dialect), agentID)
 	if err != nil {
 		return 0, err
 	}

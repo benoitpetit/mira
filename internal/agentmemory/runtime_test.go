@@ -553,3 +553,38 @@ func TestControllerUsesSoulNamesAndRejectsBareNames(t *testing.T) {
 		t.Fatalf("bare tool name was accepted: %v", err)
 	}
 }
+
+func TestCompactHistorySkipsAlreadyCompactedSnapshots(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxHistoryVersions = 2
+	cfg.MaxMilestoneVersions = 1
+	r, err := NewRuntime(testDB(t), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for i := 0; i < 6; i++ {
+		if _, err := r.Capture(ctx, CaptureRequest{AgentID: "skip", AgentResponses: []string{"I explain carefully."}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var id string
+	if err := r.db.QueryRow(`SELECT id FROM agent_memory_identities WHERE agent_id=? AND retention_class='compacted' LIMIT 1`, "skip").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec(`UPDATE agent_memory_identities SET snapshot_json='not json' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := r.Capture(ctx, CaptureRequest{AgentID: "skip", AgentResponses: []string{"I explain carefully."}}); err != nil {
+			t.Fatalf("capture re-read compacted snapshot: %v", err)
+		}
+		var retained int
+		if err := r.db.QueryRow(`SELECT COUNT(*) FROM agent_memory_identities WHERE agent_id=? AND COALESCE(retention_class, 'current') <> 'compacted'`, "skip").Scan(&retained); err != nil {
+			t.Fatal(err)
+		}
+		if retained > cfg.MaxHistoryVersions+cfg.MaxMilestoneVersions+1 {
+			t.Fatalf("unbounded compaction input: %d", retained)
+		}
+	}
+}
