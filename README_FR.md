@@ -288,7 +288,7 @@ MIRA génère des variantes de requête (texte nettoyé, texte sans mots vides e
 
 ### 3. Clustering à la recherche
 
-Les candidats sont regroupés par cosine similarity ≥ 0.88. Les quasi-doublons sont fusionnés vers leur meilleur représentant, évitant de gaspiller le budget sur des mémoires redondantes.
+Les candidats sont regroupés par cosine similarity ≥ 0.88. Chaque groupe conserve jusqu'à deux représentants pour limiter les doublons tout en préservant les alternatives utiles.
 
 ### 4. Récupération par tags
 
@@ -598,9 +598,7 @@ cursor-agent --output-format stream-json "Résume la décision de base de donné
 
 ### 4. Export & Import
 
-L'export/import JSON, Markdown et Mem0 transfère le contenu des mémoires et certaines métadonnées ; ce n'est pas une sauvegarde complète de la base. Pour une restauration intégrale (état SQL, vecteurs et modèles), utilisez les scripts cohérents de sauvegarde et restauration ci-dessous.
-
-MIRA supporte la portabilité complète des données. Vos mémoires vous appartiennent.
+JSON, Markdown et Mem0 transfèrent le contenu des mémoires et certaines métadonnées ; ils ne constituent pas une sauvegarde complète de la base. Pour une restauration intégrale (état SQL, vecteurs et modèles), utilisez les scripts de sauvegarde cohérente et de restauration ci-dessous.
 
 #### Export
 

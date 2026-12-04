@@ -1900,7 +1900,7 @@ type importRecord struct {
 	ValidUntil *time.Time `json:"valid_until,omitempty"`
 }
 
-func importMemoryInput(rec importRecord, overrideWing string) (interactors.StoreMemoryInput, error) {
+func importMemoryInput(rec importRecord, overrideWing string, maxContentLength int) (interactors.StoreMemoryInput, error) {
 	wing := rec.Wing
 	if overrideWing != "" {
 		wing = overrideWing
@@ -1922,6 +1922,9 @@ func importMemoryInput(rec importRecord, overrideWing string) (interactors.Store
 			return input, fmt.Errorf("invalid memory kind %q", rec.Kind)
 		}
 		input.Kind = &kind
+	}
+	if err := input.ValidateWithMaxContentLength(maxContentLength); err != nil {
+		return input, err
 	}
 	return input, nil
 }
@@ -1960,8 +1963,25 @@ Examples:
 				return fmt.Errorf("import: %w", err)
 			}
 
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			applyStoragePath(cfg)
+
+			// Build and validate every input before any storage application is
+			// opened. Dry-run follows the same validation path as real imports.
+			inputs := make([]interactors.StoreMemoryInput, len(records))
+			inputErrors := make([]error, len(records))
+			var failed int
+			for i, rec := range records {
+				inputs[i], inputErrors[i] = importMemoryInput(rec, wing, cfg.MCP.MaxContentLength)
+				if inputErrors[i] != nil {
+					failed++
+				}
+			}
+
 			if dryRun {
-				var invalid int
 				fmt.Printf("Dry-run: %d records in %s — no data written.\n", len(records), file)
 				for i, rec := range records {
 					w := rec.Wing
@@ -1971,25 +1991,19 @@ Examples:
 					if w == "" {
 						w = "imported"
 					}
-					if _, validationErr := importMemoryInput(rec, wing); validationErr != nil {
-						invalid++
-						fmt.Printf("  [%d] invalid: %v\n", i+1, validationErr)
+					if inputErrors[i] != nil {
+						fmt.Printf("  [%d] invalid: %v\n", i+1, inputErrors[i])
 						continue
 					}
 					fmt.Printf("  [%d] wing=%-20s type=%-12s len=%d\n",
 						i+1, w, rec.Type, len(rec.Content))
 				}
-				if invalid > 0 {
-					return fmt.Errorf("import dry-run: %d invalid record(s)", invalid)
+				if failed > 0 {
+					return fmt.Errorf("import dry-run: %d invalid record(s)", failed)
 				}
 				return nil
 			}
 
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			applyStoragePath(cfg)
 			client, daemonRunning, err := activeDaemonClient(cmd.Context(), cfg)
 			if err != nil {
 				return fmt.Errorf("import: %w", err)
@@ -2002,13 +2016,11 @@ Examples:
 				}
 				defer application.Close()
 			}
-			var imported, failed int
+			var imported int
 
-			for _, rec := range records {
-				input, inputErr := importMemoryInput(rec, wing)
-				if inputErr != nil {
-					log.Printf("import: %v", inputErr)
-					failed++
+			for i, input := range inputs {
+				if inputErrors[i] != nil {
+					log.Printf("import: %v", inputErrors[i])
 					continue
 				}
 

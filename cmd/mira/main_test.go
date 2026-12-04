@@ -636,6 +636,22 @@ func TestParseMarkdownImportRoundTrip(t *testing.T) {
 	}
 }
 
+func TestParseJSONImportRoundTrip(t *testing.T) {
+	record := exportRecord{Content: "Remember the JSON format.", Wing: "backend", Type: "fact", Kind: "project"}
+	data, err := json.Marshal([]exportRecord{record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := parseImportRecords(data, "json")
+	if err != nil || len(records) != 1 {
+		t.Fatalf("JSON import = %d records, %v", len(records), err)
+	}
+	got := records[0]
+	if got.Content != record.Content || got.Wing != record.Wing || got.Type != record.Type || got.Kind != record.Kind {
+		t.Errorf("JSON round trip = %#v, want %#v", got, record)
+	}
+}
+
 func TestParseMem0ImportRoundTrip(t *testing.T) {
 	room := "decisions"
 	from := time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC)
@@ -676,7 +692,7 @@ func TestImportUsesSharedRedactionBoundary(t *testing.T) {
 	if err != nil || len(records) != 1 {
 		t.Fatalf("parse import: %v", err)
 	}
-	input, err := importMemoryInput(records[0], "")
+	input, err := importMemoryInput(records[0], "", 100000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,8 +713,134 @@ func TestImportUsesSharedRedactionBoundary(t *testing.T) {
 
 func TestImportMemoryInputRejectsInvalidTypeAndKind(t *testing.T) {
 	for _, rec := range []importRecord{{Content: "x", Type: "bogus"}, {Content: "x", Kind: "bogus"}} {
-		if _, err := importMemoryInput(rec, ""); err == nil {
+		if _, err := importMemoryInput(rec, "", 100000); err == nil {
 			t.Errorf("expected invalid type/kind error for %+v", rec)
+		}
+	}
+}
+
+func runImportCLI(t *testing.T, cfgPath, storagePath, file string, dryRun bool) (string, error) {
+	t.Helper()
+	oldConfig, oldStorage := globalFlags.configPath, globalFlags.storagePath
+	globalFlags.configPath, globalFlags.storagePath = cfgPath, storagePath
+	t.Cleanup(func() { globalFlags.configPath, globalFlags.storagePath = oldConfig, oldStorage })
+	args := []string{"--file", file}
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
+	cmd := newImportCmd()
+	cmd.SetArgs(args)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStdout := os.Stdout
+	os.Stdout = writer
+	runErr := cmd.Execute()
+	_ = writer.Close()
+	os.Stdout = oldStdout
+	output, _ := io.ReadAll(reader)
+	_ = reader.Close()
+	return string(output), runErr
+}
+
+func importCLIConfig(t *testing.T, contentLimit int) string {
+	t.Helper()
+	cfg := config.Default()
+	cfg.MCP.MaxContentLength = contentLimit
+	cfg.Embeddings.UseSimpleEmbedder = true
+	cfg.Metrics.Enabled = false
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestImportDryRunUsesStoreValidationWithoutCreatingStorage(t *testing.T) {
+	cfgPath := importCLIConfig(t, 4)
+	cases := []struct {
+		name   string
+		record importRecord
+	}{
+		{"empty content", importRecord{Content: "", Wing: "w"}},
+		{"invalid wing", importRecord{Content: "ok", Wing: "bad wing"}},
+		{"invalid room", importRecord{Content: "ok", Wing: "w", Room: ptrString("bad room")}},
+		{"too long", importRecord{Content: "12345", Wing: "w"}},
+		{"invalid dates", importRecord{Content: "ok", Wing: "w", ValidFrom: ptrTime(time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)), ValidUntil: ptrTime(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))}},
+		{"invalid kind", importRecord{Content: "ok", Wing: "w", Kind: "bogus"}},
+		{"invalid type", importRecord{Content: "ok", Wing: "w", Type: "bogus"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			storage := filepath.Join(t.TempDir(), "must-not-exist")
+			data, err := json.Marshal([]importRecord{tc.record})
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(t.TempDir(), "input.json")
+			if err = os.WriteFile(file, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			output, runErr := runImportCLI(t, cfgPath, storage, file, true)
+			if runErr == nil || !strings.Contains(output, "invalid") {
+				t.Fatalf("dry-run error/output = %v / %q", runErr, output)
+			}
+			if _, err = os.Stat(storage); !os.IsNotExist(err) {
+				t.Fatalf("dry-run created storage: %v", err)
+			}
+		})
+	}
+	t.Run("valid input", func(t *testing.T) {
+		storage := filepath.Join(t.TempDir(), "must-not-exist")
+		file := filepath.Join(t.TempDir(), "input.json")
+		if err := os.WriteFile(file, []byte(`[{"content":"ok","wing":"w","room":"room-1","kind":"project"}]`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		output, err := runImportCLI(t, cfgPath, storage, file, true)
+		if err != nil || !strings.Contains(output, "1 records") {
+			t.Fatalf("valid dry-run = %v, output %q", err, output)
+		}
+		if _, err := os.Stat(storage); !os.IsNotExist(err) {
+			t.Fatalf("valid dry-run created storage: %v", err)
+		}
+	})
+}
+
+func TestImportPartialFailureReportsAndReturnsError(t *testing.T) {
+	cfgPath := importCLIConfig(t, 100)
+	storage := filepath.Join(t.TempDir(), "store")
+	data := []byte(`[{"content":"valid memory","wing":"w"},{"content":"bad","wing":"bad wing"}]`)
+	file := filepath.Join(t.TempDir(), "input.json")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runImportCLI(t, cfgPath, storage, file, false)
+	if err == nil || !strings.Contains(output, "Import complete: 1 stored, 1 failed (total: 2)") {
+		t.Fatalf("partial import = %v, output %q", err, output)
+	}
+}
+
+func ptrString(s string) *string     { return &s }
+func ptrTime(v time.Time) *time.Time { return &v }
+
+func TestPortabilityDocumentationAndFormats(t *testing.T) {
+	for _, path := range []string{"README.md", "README_FR.md"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		if !strings.Contains(text, "Mem0") || !strings.Contains(text, "SQL") || !strings.Contains(text, "Markdown") {
+			t.Errorf("%s omits transfer/backup format distinction", path)
+		}
+		for _, example := range []string{"--format markdown", "--format mem0", "--dry-run"} {
+			if !strings.Contains(text, example) {
+				t.Errorf("%s omits documented format example %q", path, example)
+			}
+		}
+		if !strings.Contains(text, "two representatives") && !strings.Contains(text, "deux représentants") && !strings.Contains(text, "jusqu'à deux représentants") {
+			t.Errorf("%s omits representative count", path)
 		}
 	}
 }
