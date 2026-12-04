@@ -132,7 +132,9 @@ func TestProcessQueryJSONAndMCPStdioKeepDiagnosticsOffStdout(t *testing.T) {
 	t.Setenv("MIRA_SQLITE_KEY", "test-key-placeholder")
 	childEnv := processEnvWithoutStorageOverrides(os.Environ())
 
-	query := exec.Command(bin, "--config", configPath, "query", "-q", "process JSON protocol diagnostic test", "--json")
+	queryCtx, cancelQuery := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelQuery()
+	query := exec.CommandContext(queryCtx, bin, "--config", configPath, "query", "-q", "process JSON protocol diagnostic test", "--json")
 	query.Env = childEnv
 	var diagnostics bytes.Buffer
 	query.Stderr = &diagnostics
@@ -236,23 +238,20 @@ func TestProcessQueryJSONAndMCPStdioKeepDiagnosticsOffStdout(t *testing.T) {
 }
 
 func processEnvWithoutStorageOverrides(env []string) []string {
-	const (
-		dataPath        = "MIRA_DATA_PATH="
-		storageType     = "MIRA_STORAGE_TYPE="
-		postgresURL     = "MIRA_POSTGRES_URL="
-		requirePostgres = "MIRA_REQUIRE_POSTGRES="
-		sqliteKey       = "MIRA_SQLITE_KEY="
-	)
+	storageOverrides := map[string]struct{}{
+		strings.ToLower("MIRA_DATA_PATH"):        {},
+		strings.ToLower("MIRA_STORAGE_TYPE"):     {},
+		strings.ToLower("MIRA_POSTGRES_URL"):     {},
+		strings.ToLower("MIRA_REQUIRE_POSTGRES"): {},
+		strings.ToLower("MIRA_SQLITE_KEY"):       {},
+	}
 	filtered := make([]string, 0, len(env))
 	for _, entry := range env {
-		switch {
-		case strings.HasPrefix(entry, dataPath), strings.HasPrefix(entry, storageType),
-			strings.HasPrefix(entry, postgresURL), strings.HasPrefix(entry, requirePostgres),
-			strings.HasPrefix(entry, sqliteKey):
+		name, _, _ := strings.Cut(entry, "=")
+		if _, overridden := storageOverrides[strings.ToLower(name)]; overridden {
 			continue
-		default:
-			filtered = append(filtered, entry)
 		}
+		filtered = append(filtered, entry)
 	}
 	return filtered
 }
@@ -284,6 +283,20 @@ func TestProcessEnvWithoutStorageOverrides(t *testing.T) {
 	}
 	if !foundSQLiteRequirement {
 		t.Fatal("MIRA_REQUIRE_SQLITE should be preserved for SQLite test requirements")
+	}
+}
+
+func TestProcessEnvWithoutStorageOverridesIgnoresVariableNameCase(t *testing.T) {
+	filtered := processEnvWithoutStorageOverrides([]string{
+		"mira_data_path=/user/data",
+		"mira_storage_type=postgres",
+		"mira_postgres_url=postgres://example@localhost/mira",
+		"mira_require_postgres=1",
+		"mira_sqlite_key=test-key-placeholder",
+		"MIRA_REQUIRE_SQLITE=1",
+	})
+	if len(filtered) != 1 || filtered[0] != "MIRA_REQUIRE_SQLITE=1" {
+		t.Fatalf("filtered environment = %#v, want only preserved MIRA_REQUIRE_SQLITE", filtered)
 	}
 }
 
