@@ -352,6 +352,15 @@ func TestStoreMemoryExecute(t *testing.T) {
 	}
 }
 
+type duplicateStoreRepo struct {
+	*mockStoreRepository
+	candidate *entities.Candidate
+}
+
+func (r *duplicateStoreRepo) FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error) {
+	return r.candidate, nil
+}
+
 func TestStoreMemoryExactDedupReturnsVerbatimID(t *testing.T) {
 	repo := newMockStoreRepository()
 	verbatim := entities.NewVerbatim("already stored benchmark fixture", "test-wing", nil)
@@ -361,7 +370,7 @@ func TestStoreMemoryExactDedupReturnsVerbatimID(t *testing.T) {
 			entities.NewCandidate(fingerprint, verbatim, make([]float32, 384)),
 		}},
 	}
-	interactor := NewStoreMemory(repo, &mockStoreExtractor{}, &mockStoreExtractor{}, vectorStore, nil, &mockLogger{})
+	interactor := NewStoreMemory(&duplicateStoreRepo{mockStoreRepository: repo, candidate: vectorStore.candidates[0]}, &mockStoreExtractor{}, &mockStoreExtractor{}, vectorStore, nil, &mockLogger{})
 
 	output, err := interactor.Execute(context.Background(), StoreMemoryInput{Content: verbatim.Content, Wing: verbatim.Wing})
 	if err != nil {
@@ -551,3 +560,17 @@ func (m *mockStoreRepository) UpdateVerbatimSummary(_ context.Context, _ uuid.UU
 var _ ports.Repository = (*mockStoreRepository)(nil)
 var _ ports.Extractor = (*mockStoreExtractor)(nil) //nolint:staticcheck // test double covers the legacy composite interface
 var _ ports.VectorStore = (*mockStoreVectorStore)(nil)
+
+func TestStoreMemoryDoesNotDeduplicateUsingLegacyVectorSearch(t *testing.T) {
+	repo := newMockStoreRepository()
+	old := entities.NewVerbatim("same content", "w", nil)
+	fp := entities.NewFingerprint(old.ID, valueobjects.TypeFact, "model")
+	vs := &exactMatchStoreVectorStore{mockStoreVectorStore: mockStoreVectorStore{candidates: []*entities.Candidate{entities.NewCandidate(fp, old, nil)}}}
+	out, err := NewStoreMemory(repo, &mockStoreExtractor{}, nil, vs, nil, nil).Execute(context.Background(), StoreMemoryInput{Content: old.Content, Wing: old.Wing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.VerbatimID == old.ID.String() || vs.exactSearchCalls != 0 {
+		t.Fatalf("legacy search used: output=%+v calls=%d", out, vs.exactSearchCalls)
+	}
+}

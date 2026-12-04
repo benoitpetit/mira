@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -107,6 +108,9 @@ type StoreMemoryOutput struct {
 
 // StoreMemory implements the store memory use case
 type StoreMemory struct {
+	// Serializes duplicate lookup and insertion within this interactor instance.
+	// Separate instances or processes require database-level coordination.
+	duplicateMu         sync.Mutex
 	repository          ports.Repository
 	extractor           ports.FingerprintExtractor
 	causalDetector      ports.CausalRelationDetector
@@ -199,28 +203,6 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		return nil, fmt.Errorf("invalid metrics: %w", err)
 	}
 
-	// 0. Preserve the legacy optional vector-store contract for repositories that
-	// do not provide deterministic duplicate lookup.
-	_, hasDuplicateLookup := uc.repository.(interface {
-		FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error)
-	})
-	if exactStore, ok := uc.vectorStore.(interface {
-		SearchExact(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error)
-	}); ok && !hasDuplicateLookup && input.Provenance == nil {
-		exact, err := exactStore.SearchExact(ctx, input.Content, 1, &input.Wing, input.Room)
-		if err == nil && len(exact) > 0 && exact[0].Memory != nil && exact[0].Verbatim != nil {
-			return &StoreMemoryOutput{
-				FingerprintID: exact[0].Memory.ID.String(),
-				VerbatimID:    exact[0].Verbatim.ID.String(),
-				Type:          string(exact[0].Memory.Type),
-				Kind:          string(exact[0].Verbatim.Kind),
-				FactCount:     exact[0].Memory.FactCount,
-				TokenCount:    exact[0].Verbatim.TokenCount,
-				ModelHash:     exact[0].Memory.ModelHash,
-			}, nil
-		}
-	}
-
 	// 1. Create verbatim
 	verbatim := entities.NewVerbatim(input.Content, input.Wing, input.Room)
 	if input.Provenance != nil {
@@ -249,6 +231,13 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		verbatim.Kind = *input.Kind
 	} else {
 		verbatim.Kind = valueobjects.DefaultMemoryKindForType(fp.Type)
+	}
+	if input.Provenance == nil {
+		uc.duplicateMu.Lock()
+		defer uc.duplicateMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if finder, ok := uc.repository.(interface {
 		FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error)

@@ -167,3 +167,32 @@ func TestDeleteMemory_ResolvesFingerprintID(t *testing.T) {
 		t.Fatalf("index deleted %s, want %s", deleted, vID)
 	}
 }
+
+type deleteFingerprintErrorRepo struct {
+	*mockDeleteRepo
+	err error
+}
+
+func (r *deleteFingerprintErrorRepo) GetFingerprintByID(context.Context, uuid.UUID) (*entities.Fingerprint, error) {
+	return nil, r.err
+}
+
+func TestDeleteMemory_FingerprintLookupFailureDoesNotDelete(t *testing.T) {
+	want := errors.New("fingerprint database unavailable")
+	repo := &deleteFingerprintErrorRepo{mockDeleteRepo: &mockDeleteRepo{mockStoreRepository: newMockStoreRepository()}, err: want}
+	called := false
+	repo.deleteFunc = func(context.Context, uuid.UUID) error { called = true; return nil }
+	err := NewDeleteMemory(repo, &mockDeleteVectorStore{}).Execute(context.Background(), DeleteMemoryInput{ID: uuid.New()})
+	if !errors.Is(err, want) || called {
+		t.Fatalf("error=%v deleted=%v", err, called)
+	}
+}
+
+func TestDeleteMemory_VerbatimIDDoesNotRequireFingerprintLookup(t *testing.T) {
+	repo := &deleteFingerprintErrorRepo{mockDeleteRepo: &mockDeleteRepo{mockStoreRepository: newMockStoreRepository()}, err: errors.New("lookup failed")}
+	id := uuid.New()
+	repo.verbatims[id] = &entities.Verbatim{ID: id}
+	if err := NewDeleteMemory(repo, &mockDeleteVectorStore{}).Execute(context.Background(), DeleteMemoryInput{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+}

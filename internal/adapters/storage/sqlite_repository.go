@@ -166,24 +166,32 @@ func (r *SQLiteRepository) deleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx,
 	}
 
 	// Delete causal relations for fingerprints associated with this verbatim
-	_, _ = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM causal_edges WHERE from_id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = ?
 		) OR to_id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = ?
-		)`, idBytes, idBytes)
+		)`, idBytes, idBytes); err != nil {
+		return fmt.Errorf("failed to delete causal edges: %w", err)
+	}
 
 	// Delete causal nodes
-	_, _ = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM causal_nodes WHERE id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = ?
-		)`, idBytes)
+		)`, idBytes); err != nil {
+		return fmt.Errorf("failed to delete causal nodes: %w", err)
+	}
 
 	// Delete embeddings
-	_, _ = tx.ExecContext(ctx, `DELETE FROM embeddings WHERE id = ?`, idBytes)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM embeddings WHERE id = ?`, idBytes); err != nil {
+		return fmt.Errorf("failed to delete embeddings: %w", err)
+	}
 
 	// Delete fingerprints
-	_, _ = tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id = ?`, idBytes)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id = ?`, idBytes); err != nil {
+		return fmt.Errorf("failed to delete fingerprints: %w", err)
+	}
 
 	// SQLite foreign keys are not enabled on existing repository connections.
 	// Remove dependent tags explicitly so deleted memories cannot retain boosts.

@@ -388,7 +388,7 @@ func TestStoreMemory_ExactDedup(t *testing.T) {
 	candidate := entities.NewCandidate(existingFp, existingVerbatim, make([]float32, 4))
 
 	vs := &exactSearchStore{mockStoreVectorStore: &mockStoreVectorStore{}, result: candidate}
-	uc := NewStoreMemory(newMockStoreRepository(), &mockStoreExtractor{}, nil, vs, nil, nil)
+	uc := NewStoreMemory(&duplicateStoreRepo{mockStoreRepository: newMockStoreRepository(), candidate: candidate}, &mockStoreExtractor{}, nil, vs, nil, nil)
 	out, err := uc.Execute(context.Background(), StoreMemoryInput{Content: "duplicate content", Wing: "w"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

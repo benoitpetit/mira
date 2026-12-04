@@ -3,6 +3,7 @@ package interactors
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -32,8 +33,18 @@ func NewDeleteMemory(repo ports.Repository, vectorStore ports.VectorStore) *Dele
 // Execute deletes a memory by ID from the repository and vector index.
 func (uc *DeleteMemory) Execute(ctx context.Context, input DeleteMemoryInput) error {
 	id := input.ID
-	if fp, err := uc.repo.GetFingerprintByID(ctx, id); err == nil && fp != nil {
-		id = fp.VerbatimID
+	verbatim, err := uc.repo.GetVerbatimByID(ctx, id)
+	if err != nil && !deleteNotFound(err) {
+		return fmt.Errorf("failed to resolve verbatim: %w", err)
+	}
+	if verbatim == nil {
+		fp, fpErr := uc.repo.GetFingerprintByID(ctx, id)
+		if fpErr != nil && !deleteNotFound(fpErr) {
+			return fmt.Errorf("failed to resolve fingerprint: %w", fpErr)
+		}
+		if fp != nil {
+			id = fp.VerbatimID
+		}
 	}
 	if err := uc.repo.DeleteVerbatimByID(ctx, id); err != nil {
 		return fmt.Errorf("failed to delete verbatim: %w", err)
@@ -45,4 +56,9 @@ func (uc *DeleteMemory) Execute(ctx context.Context, input DeleteMemoryInput) er
 		slog.Warn("failed to remove memory from vector store", "id", id, "error", err, "repair_error", repairErr)
 	}
 	return nil
+}
+
+func deleteNotFound(err error) bool {
+	var classified interface{ IsNotFound() bool }
+	return errors.As(err, &classified) && classified.IsNotFound()
 }

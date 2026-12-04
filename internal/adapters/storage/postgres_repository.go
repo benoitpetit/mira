@@ -159,24 +159,32 @@ func (r *PostgreSQLRepository) deleteVerbatimByIDTx(ctx context.Context, tx *sql
 		return fmt.Errorf("failed to remove belief support: %w", err)
 	}
 	// Delete causal relations for fingerprints associated with this verbatim
-	_, _ = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM causal_edges WHERE from_id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = $1
 		) OR to_id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = $2
-		)`, id, id)
+		)`, id, id); err != nil {
+		return fmt.Errorf("failed to delete causal edges: %w", err)
+	}
 
 	// Delete causal nodes
-	_, _ = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM causal_nodes WHERE id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = $1
-		)`, id)
+		)`, id); err != nil {
+		return fmt.Errorf("failed to delete causal nodes: %w", err)
+	}
 
 	// Delete embeddings
-	_, _ = tx.ExecContext(ctx, `DELETE FROM embeddings WHERE id = $1`, id)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM embeddings WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("failed to delete embeddings: %w", err)
+	}
 
 	// Delete fingerprints
-	_, _ = tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id = $1`, id)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id = $1`, id); err != nil {
+		return fmt.Errorf("failed to delete fingerprints: %w", err)
+	}
 
 	// Delete verbatim
 	result, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = $1`, id)

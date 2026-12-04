@@ -2768,3 +2768,26 @@ func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo interface {
 		t.Fatalf("different type matched: %v, %v", got, err)
 	}
 }
+
+func TestDeleteVerbatimRollsBackOnDependentFailure(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	v := entities.NewVerbatim("delete rollback", "w", nil)
+	if err := repo.StoreVerbatim(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.Exec(`CREATE TRIGGER reject_embedding_delete BEFORE DELETE ON embeddings BEGIN SELECT RAISE(FAIL, 'reject delete'); END`); err != nil {
+		t.Fatal(err)
+	}
+	// A trigger only fires when a row exists.
+	if err := repo.StoreEmbedding(ctx, entities.NewEmbedding(v.ID, "test", []float32{1})); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteVerbatimByID(ctx, v.ID); err == nil {
+		t.Fatal("dependent delete error ignored")
+	}
+	if _, err := repo.GetVerbatimByID(ctx, v.ID); err != nil {
+		t.Fatalf("verbatim not rolled back: %v", err)
+	}
+}
