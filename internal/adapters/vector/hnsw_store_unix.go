@@ -804,7 +804,7 @@ func (h *HNSWStore) validateLoadedIndex(data hnswIndexData) error {
 		return fmt.Errorf("index node count mismatch: nodes=%d, mappings=%d", len(data.Nodes), len(data.UUIDToID))
 	}
 
-	expected := make(map[uuid.UUID]struct{}, len(embeddings))
+	expected := make(map[uuid.UUID][]float32, len(embeddings))
 	for _, embedding := range embeddings {
 		if embedding == nil {
 			return fmt.Errorf("authoritative embedding mismatch: nil embedding")
@@ -815,7 +815,7 @@ func (h *HNSWStore) validateLoadedIndex(data hnswIndexData) error {
 		if len(embedding.Vector) != h.dimension {
 			return fmt.Errorf("authoritative embedding dimension mismatch: embedding=%s, got=%d, expected=%d", embedding.ID, len(embedding.Vector), h.dimension)
 		}
-		expected[embedding.ID] = struct{}{}
+		expected[embedding.ID] = embedding.Vector
 	}
 
 	indexed := make(map[uuid.UUID]string, len(data.UUIDToID))
@@ -841,6 +841,18 @@ func (h *HNSWStore) validateLoadedIndex(data hnswIndexData) error {
 		nodeIDs[nodeData.ID] = id
 		if mappedID, ok := indexed[id]; !ok || mappedID != nodeData.ID {
 			return fmt.Errorf("index mapping mismatch for embedding %s", id)
+		}
+		authoritative, ok := expected[id]
+		if !ok {
+			return fmt.Errorf("authoritative embedding count mismatch: index contains stale %s", id)
+		}
+		if len(nodeData.Embedding) != len(authoritative) {
+			return fmt.Errorf("authoritative embedding vector mismatch: embedding=%s, indexed dimension=%d, authoritative dimension=%d", id, len(nodeData.Embedding), len(authoritative))
+		}
+		for i, value := range authoritative {
+			if nodeData.Embedding[i] != value {
+				return fmt.Errorf("authoritative embedding vector mismatch: embedding=%s, coordinate=%d", id, i)
+			}
 		}
 	}
 

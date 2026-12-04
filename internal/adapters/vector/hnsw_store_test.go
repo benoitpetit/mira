@@ -947,6 +947,44 @@ func TestHNSWStoreLoadRejectsPersistedPartialIndex(t *testing.T) {
 	}
 }
 
+func TestHNSWStoreLoadRejectsChangedAuthoritativeVector(t *testing.T) {
+	const dimension = 3
+	store, repo, cleanup := setupTestStoreT(t, dimension)
+	defer cleanup()
+	ctx := context.Background()
+	original := createTestCandidate([]float32{1, 0, 0})
+	persistCandidate(t, repo, original)
+	if err := store.Rebuild(ctx); err != nil {
+		t.Fatalf("persist initial index: %v", err)
+	}
+	if err := repo.DeleteVerbatimByID(ctx, original.Verbatim.ID); err != nil {
+		t.Fatalf("replace authoritative candidate: %v", err)
+	}
+	updated := entities.NewCandidate(original.Memory, original.Verbatim, []float32{0, 1, 0})
+	persistCandidate(t, repo, updated)
+
+	loaded, err := NewHNSWStore(repo, dimension, store.indexPath, DefaultHNSWOptions())
+	if err != nil {
+		t.Fatalf("create reload store: %v", err)
+	}
+	loadErr := loaded.Load()
+	if loadErr == nil || loaded.IsReady() {
+		t.Fatalf("Load accepted stale vector graph (ready=%v, error=%v)", loaded.IsReady(), loadErr)
+	}
+
+	fallback := NewFallbackVectorStore(loaded, NewBruteForceVectorStore(repo))
+	results, err := fallback.Search(ctx, []float32{0, 1, 0}, 1, nil, nil)
+	if err != nil {
+		t.Fatalf("fallback search: %v", err)
+	}
+	if len(results) != 1 || results[0].Verbatim.ID != original.Verbatim.ID {
+		t.Fatalf("fallback returned %d results; want updated candidate %s", len(results), original.Verbatim.ID)
+	}
+	if got := results[0].Embedding; got[0] != 0 || got[1] != 1 {
+		t.Fatalf("fallback returned stale vector %v", got)
+	}
+}
+
 func TestHNSWStoreClearAddSearchAndRestart(t *testing.T) {
 	const dimension = 3
 	store, repo, cleanup := setupTestStoreT(t, dimension)
