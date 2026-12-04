@@ -8,6 +8,7 @@ import (
 	"github.com/benoitpetit/mira/internal/adapters/vector"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2285,5 +2286,185 @@ func TestConcurrentConsolidationLeavesNoGhost(t *testing.T) {
 	}
 	if total != 3 || active != 1 || superseded != 2 {
 		t.Fatalf("unexpected lifecycle rows total=%d active=%d superseded=%d; errors %v / %v", total, active, superseded, err1, err2)
+	}
+}
+
+func TestRevocationRetryDoesNotTouchMovedSource(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	v := entities.NewVerbatim("source", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{v.ID.String()}
+	for _, item := range []*entities.Verbatim{v, synth} {
+		if err = repo.StoreVerbatim(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreFingerprint(ctx, entities.NewFingerprint(item.ID, valueobjects.TypeFact, "test")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, v.ID, entities.LifecycleSuperseded, &synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	uc := interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo))
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	other := uuid.New()
+	if err = repo.SetVerbatimLifecycle(ctx, v.ID, entities.LifecycleSuperseded, &other); err != nil {
+		t.Fatal(err)
+	}
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatalf("retry should only repair the index: %v", err)
+	}
+	got, err := repo.GetVerbatimByID(ctx, v.ID)
+	if err != nil || got.SupersededBy == nil || *got.SupersededBy != other {
+		t.Fatalf("moved source changed: %+v %v", got, err)
+	}
+}
+
+func TestRevocationRejectsUnrelatedContestedSynthesis(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	v := entities.NewVerbatim("source", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{v.ID.String()}
+	for _, item := range []*entities.Verbatim{v, synth} {
+		if err = repo.StoreVerbatim(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreFingerprint(ctx, entities.NewFingerprint(item.ID, valueobjects.TypeFact, "test")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, v.ID, entities.LifecycleSuperseded, &synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, synth.ID, entities.LifecycleContested, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo)).Execute(ctx, synth.ID); err == nil {
+		t.Fatal("unrelated contested synthesis accepted")
+	}
+	got, err := repo.GetVerbatimByID(ctx, v.ID)
+	if err != nil || got.SupersededBy == nil || *got.SupersededBy != synth.ID {
+		t.Fatalf("source changed: %+v %v", got, err)
+	}
+}
+
+type gatedRebuildStore struct {
+	*vector.HNSWStore
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (g *gatedRebuildStore) Rebuild(ctx context.Context) error {
+	if g.calls.Add(1) == 1 {
+		close(g.entered)
+		<-g.release
+	}
+	return g.HNSWStore.Rebuild(ctx)
+}
+
+func TestConcurrentConsolidationRevocationRebuildsAuthoritativeIndex(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	var ids []uuid.UUID
+	for _, content := range []string{"one", "two"} {
+		v := entities.NewVerbatim(content, "wing", nil)
+		if err = repo.StoreVerbatim(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreFingerprint(ctx, entities.NewFingerprint(v.ID, valueobjects.TypeSessionNote, "test")); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreEmbedding(ctx, entities.NewEmbedding(v.ID, "test", []float32{1, 0})); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, v.ID)
+	}
+	h, err := vector.NewHNSWStore(repo, 2, "", vector.DefaultHNSWOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.BuildFromStore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gated := &gatedRebuildStore{HNSWStore: h, entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, e := interactors.NewConsolidateMemories(repo, gated, nil, roundTripExtractor{}).Execute(ctx, interactors.ConsolidateMemoriesInput{Wing: "wing"})
+		done <- e
+	}()
+	<-gated.entered
+	source, err := repo.GetVerbatimByID(ctx, ids[0])
+	if err != nil || source.SupersededBy == nil {
+		close(gated.release)
+		t.Fatalf("missing synthesis: %+v %v", source, err)
+	}
+	synthesisID := *source.SupersededBy
+	err = interactors.NewRevokeConsolidation(repo, gated).Execute(ctx, synthesisID)
+	close(gated.release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	results, err := h.Search(ctx, []float32{1, 0}, 10, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[uuid.UUID]bool{}
+	for _, c := range results {
+		got[c.Verbatim.ID] = true
+	}
+	for _, id := range ids {
+		if !got[id] {
+			t.Errorf("restored source missing: %s", id)
+		}
+	}
+	if got[synthesisID] {
+		t.Fatal("revoked synthesis present")
+	}
+	if h.Stats() != 2 {
+		t.Fatalf("HNSW graph has %d nodes, expected two sources", h.Stats())
+	}
+}
+
+func TestRevocationRejectsAlreadyActiveSourceBeforeFirstRevocation(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	v := entities.NewVerbatim("source", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{v.ID.String()}
+	for _, item := range []*entities.Verbatim{v, synth} {
+		if err = repo.StoreVerbatim(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo)).Execute(ctx, synth.ID); err == nil {
+		t.Fatal("source not owned by synthesis was accepted")
+	}
+	got, err := repo.GetVerbatimByID(ctx, synth.ID)
+	if err != nil || got.LifecycleState != entities.LifecycleActive {
+		t.Fatalf("synthesis changed despite failed revocation: %+v %v", got, err)
 	}
 }

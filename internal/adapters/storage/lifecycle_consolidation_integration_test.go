@@ -33,6 +33,7 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 	ctx := context.Background()
 	source := entities.NewVerbatim("source", "test", nil)
 	synth := entities.NewVerbatim("synthesis", "test", nil)
+	synth.Metadata["consolidated_from"] = []string{source.ID.String()}
 	for _, v := range []*entities.Verbatim{source, synth} {
 		if err := repo.StoreVerbatim(ctx, v); err != nil {
 			t.Fatal(err)
@@ -83,14 +84,62 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 		t.Fatal("wrong synthesis restored source")
 	}
 	tx.Rollback()
+	snapshot, err := repo.GetVerbatimByID(ctx, synth.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tx, err = repo.Begin()
 	if err != nil {
 		t.Fatal(err)
+	}
+	already, err := repo.ClaimConsolidationRevocationTx(ctx, tx, snapshot)
+	if err != nil || already {
+		t.Fatalf("claim: already=%t error=%v", already, err)
 	}
 	if err = repo.RestoreConsolidationSourceTx(ctx, tx, source.ID, synth.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
+	}
+	snapshot, err = repo.GetVerbatimByID(ctx, synth.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err = repo.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	already, err = repo.ClaimConsolidationRevocationTx(ctx, tx, snapshot)
+	if err != nil || !already {
+		t.Fatalf("retry: already=%t error=%v", already, err)
+	}
+	tx.Rollback()
+}
+
+func TestSQLiteRevocationClaimRejectsChangedProvenance(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{uuid.NewString()}
+	if err := repo.StoreVerbatim(ctx, synth); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := repo.GetVerbatimByID(ctx, synth.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := `{"consolidated_from":["` + uuid.NewString() + `"]}`
+	if _, err = repo.DB().ExecContext(ctx, "UPDATE verbatim SET metadata=? WHERE id=?", changed, synth.ID[:]); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := repo.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = repo.ClaimConsolidationRevocationTx(ctx, tx, snapshot); err == nil {
+		t.Fatal("changed provenance accepted")
 	}
 }

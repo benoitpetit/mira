@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -167,6 +168,11 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 	}
 
 	output := &ConsolidateMemoriesOutput{}
+	if len(clusters) > 0 {
+		if _, ok := uc.vectorStore.(ports.VectorStoreRepairer); !ok {
+			return nil, fmt.Errorf("vector store does not support rebuild required for consolidation")
+		}
+	}
 
 	// For each cluster, create a synthetic fact
 	for _, cluster := range clusters {
@@ -241,6 +247,7 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 		for _, n := range cluster {
 			idsToSupersede = append(idsToSupersede, n.verbatim.ID)
 		}
+		sort.Slice(cluster, func(i, j int) bool { return cluster[i].verbatim.ID.String() < cluster[j].verbatim.ID.String() })
 		claimer, ok := uc.repository.(consolidationSourceClaimer)
 		if !ok {
 			_ = tx.Rollback()
@@ -264,27 +271,11 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 
 		reindexMemoryDerivedData(ctx, uc.repository, fp, verbatim, syntheticContent, uc.extractor, nil)
 
-		candidate := entities.NewCandidate(fp, verbatim, emb.Vector)
-		if err := uc.vectorStore.AddCandidate(ctx, candidate); err != nil {
-			// The SQL transaction is already coherent. Repair the derived index before
-			// reporting failure, but never delete the committed synthesis as a
-			// compensation: deletion would strand superseded source lineage.
-			if repairErr := repairVectorStore(ctx, uc.vectorStore); repairErr != nil {
-				return nil, fmt.Errorf("failed to index consolidated memory: %w (repair failed: %v)", err, repairErr)
-			}
+		if err := repairVectorStore(ctx, uc.vectorStore); err != nil {
+			return nil, fmt.Errorf("consolidation committed but vector index repair failed: %w", err)
 		}
-
 		output.ConsolidatedCount++
 
-		// Keep original notes for provenance and rollback. Normal recall filters
-		// superseded rows, while the authoritative SQL lineage remains intact.
-		for _, id := range idsToSupersede {
-			if err := uc.vectorStore.Delete(ctx, id); err != nil {
-				if repairErr := repairVectorStore(ctx, uc.vectorStore); repairErr != nil {
-					return nil, fmt.Errorf("source memory superseded but vector index repair failed: %w", repairErr)
-				}
-			}
-		}
 		output.RemovedCount += len(idsToSupersede)
 	}
 

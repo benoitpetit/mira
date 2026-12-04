@@ -4,12 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
+
+type consolidationRevocationClaimer interface {
+	ClaimConsolidationRevocationTx(context.Context, *sql.Tx, *entities.Verbatim) (bool, error)
+}
 
 type consolidationSourceRestorer interface {
 	RestoreConsolidationSourceTx(context.Context, *sql.Tx, uuid.UUID, uuid.UUID) error
@@ -37,10 +42,11 @@ func (uc *RevokeConsolidation) Execute(ctx context.Context, synthesizedID uuid.U
 	if _, ok := uc.vectorStore.(ports.VectorStoreRepairer); !ok {
 		return fmt.Errorf("vector store does not support rebuild required for consolidation revocation")
 	}
-	writer, ok := uc.repository.(transactionalLifecycleWriter)
+	claimer, ok := uc.repository.(consolidationRevocationClaimer)
 	if !ok {
-		return fmt.Errorf("repository does not support reversible consolidation")
+		return fmt.Errorf("repository does not support conditional synthesis revocation")
 	}
+
 	restorer, ok := uc.repository.(consolidationSourceRestorer)
 	if !ok {
 		return fmt.Errorf("repository does not support conditional consolidation revocation")
@@ -64,39 +70,30 @@ func (uc *RevokeConsolidation) Execute(ctx context.Context, synthesizedID uuid.U
 	if len(ids) == 0 {
 		return fmt.Errorf("consolidation source metadata is empty")
 	}
-	sourceBeliefs := make(map[uuid.UUID]*entities.Belief)
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
 	for _, sourceID := range ids {
 		if sourceID == synthesizedID {
 			return fmt.Errorf("synthesis cannot reference itself as a source")
 		}
-		verbatim, err := uc.repository.GetVerbatimByID(ctx, sourceID)
-		if err != nil {
-			return fmt.Errorf("load consolidation source %s: %w", sourceID, err)
-		}
-		fingerprint, err := uc.repository.GetFingerprintByVerbatimID(ctx, sourceID)
-		if err != nil {
-			return fmt.Errorf("load consolidation source fingerprint %s: %w", sourceID, err)
-		}
-		sourceBeliefs[sourceID] = deriveBeliefFromFingerprint(fingerprint, verbatim)
 	}
+
 	tx, err := uc.repository.Begin()
 	if err != nil {
 		return fmt.Errorf("begin consolidation revocation: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // intentional: no-op after commit
-	for _, raw := range ids {
-		if err := restorer.RestoreConsolidationSourceTx(ctx, tx, raw, synthesizedID); err != nil {
-			return err
-		}
-		if beliefRepo, ok := uc.repository.(ports.BeliefSourceRepository); ok {
-			if err := beliefRepo.SyncBeliefSourceTx(ctx, tx, raw, sourceBeliefs[raw]); err != nil {
-				return fmt.Errorf("restore belief support for source %s: %w", raw, err)
+	alreadyRevoked, err := claimer.ClaimConsolidationRevocationTx(ctx, tx, synthesis)
+	if err != nil {
+		return fmt.Errorf("claim consolidation revocation: %w", err)
+	}
+	if !alreadyRevoked {
+		for _, raw := range ids {
+			if err := restorer.RestoreConsolidationSourceTx(ctx, tx, raw, synthesizedID); err != nil {
+				return err
 			}
 		}
 	}
-	if err := writer.SetVerbatimLifecycleTx(ctx, tx, synthesizedID, entities.LifecycleContested, nil); err != nil {
-		return err
-	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit consolidation revocation: %w", err)
 	}
