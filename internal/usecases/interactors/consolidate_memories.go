@@ -44,6 +44,10 @@ type transactionalLifecycleWriter interface {
 	SetVerbatimLifecycleTx(ctx context.Context, tx *sql.Tx, id uuid.UUID, state string, supersededBy *uuid.UUID) error
 }
 
+type consolidationSourceClaimer interface {
+	SupersedeConsolidationSourceTx(context.Context, *sql.Tx, *entities.Verbatim, uuid.UUID, uuid.UUID, time.Time) error
+}
+
 type activeConsolidationCandidateReader interface {
 	ListActiveConsolidationCandidates(ctx context.Context, wing string, limit int, after *valueobjects.ConsolidationCandidateCursor) (valueobjects.ConsolidationCandidatePage, error)
 }
@@ -237,31 +241,27 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 		for _, n := range cluster {
 			idsToSupersede = append(idsToSupersede, n.verbatim.ID)
 		}
-		writer, hasWriter := uc.repository.(lifecycleWriter)
-		txWriter, hasTxWriter := uc.repository.(transactionalLifecycleWriter)
-		if !hasWriter {
+		claimer, ok := uc.repository.(consolidationSourceClaimer)
+		if !ok {
 			_ = tx.Rollback()
-			return nil, fmt.Errorf("repository does not support reversible consolidation")
+			return nil, fmt.Errorf("repository does not support atomic consolidation source claims")
 		}
-		if hasTxWriter {
-			for _, id := range idsToSupersede {
-				if err := txWriter.SetVerbatimLifecycleTx(ctx, tx, id, entities.LifecycleSuperseded, &verbatim.ID); err != nil {
-					_ = tx.Rollback()
-					return nil, fmt.Errorf("failed to supersede consolidated source memory: %w", err)
-				}
+		for _, n := range cluster {
+			fingerprintID, err := uuid.Parse(n.item.CursorID)
+			if err != nil {
+				_ = tx.Rollback()
+				return nil, fmt.Errorf("invalid source fingerprint ID: %w", err)
+			}
+			if err := claimer.SupersedeConsolidationSourceTx(ctx, tx, n.verbatim, fingerprintID, verbatim.ID, referenceTime); err != nil {
+				_ = tx.Rollback()
+				return nil, fmt.Errorf("failed to supersede consolidated source memory: %w", err)
 			}
 		}
 		if err := tx.Commit(); err != nil {
 			_ = tx.Rollback()
 			return nil, fmt.Errorf("failed to commit consolidation transaction: %w", err)
 		}
-		if !hasTxWriter {
-			for _, id := range idsToSupersede {
-				if err := writer.SetVerbatimLifecycle(ctx, id, entities.LifecycleSuperseded, &verbatim.ID); err != nil {
-					return nil, fmt.Errorf("failed to supersede consolidated source memory: %w", err)
-				}
-			}
-		}
+
 		reindexMemoryDerivedData(ctx, uc.repository, fp, verbatim, syntheticContent, uc.extractor, nil)
 
 		candidate := entities.NewCandidate(fp, verbatim, emb.Vector)

@@ -184,8 +184,8 @@ func TestApplicationMCPServerPreservesAllToolDefinitions(t *testing.T) {
 		t.Fatalf("tools/list result type = %T", got)
 	}
 	want := append(controller.ToolDefinitions(), soul.ToolDefinitions()...)
-	if len(want) != 22 {
-		t.Fatalf("baseline tool definition count = %d, want 22", len(want))
+	if len(want) != 23 {
+		t.Fatalf("baseline tool definition count = %d, want 23", len(want))
 	}
 	if !reflect.DeepEqual(result.Tools, want) {
 		t.Fatalf("proxy MCP server changed registered tool definitions")
@@ -208,7 +208,7 @@ func TestMinimalMCPProfileHidesOnlySoulToolDefinitions(t *testing.T) {
 		t.Fatalf("tools/list result type = %T", got)
 	}
 	want := controller.ToolDefinitions()
-	if len(want) != 14 || len(result.Tools) != len(want) {
+	if len(want) != 15 || len(result.Tools) != len(want) {
 		t.Fatalf("minimal profile tools = %d, want %d MIRA tools", len(result.Tools), len(want))
 	}
 	if !reflect.DeepEqual(result.Tools, want) {

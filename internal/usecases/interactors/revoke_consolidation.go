@@ -2,6 +2,7 @@ package interactors
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,10 @@ import (
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
+
+type consolidationSourceRestorer interface {
+	RestoreConsolidationSourceTx(context.Context, *sql.Tx, uuid.UUID, uuid.UUID) error
+}
 
 // RevokeConsolidation reactivates the source memories of a synthesis, marks the
 // synthesis contested, then rebuilds the derived vector index. It never deletes evidence.
@@ -36,9 +41,21 @@ func (uc *RevokeConsolidation) Execute(ctx context.Context, synthesizedID uuid.U
 	if !ok {
 		return fmt.Errorf("repository does not support reversible consolidation")
 	}
+	restorer, ok := uc.repository.(consolidationSourceRestorer)
+	if !ok {
+		return fmt.Errorf("repository does not support conditional consolidation revocation")
+	}
 	synthesis, err := uc.repository.GetVerbatimByID(ctx, synthesizedID)
 	if err != nil {
-		return err
+		fingerprint, fpErr := uc.repository.GetFingerprintByID(ctx, synthesizedID)
+		if fpErr != nil || fingerprint == nil {
+			return fmt.Errorf("load synthesis: %w", err)
+		}
+		synthesizedID = fingerprint.VerbatimID
+		synthesis, err = uc.repository.GetVerbatimByID(ctx, synthesizedID)
+		if err != nil {
+			return fmt.Errorf("load synthesis: %w", err)
+		}
 	}
 	ids, err := parseConsolidationSourceIDs(synthesis.Metadata["consolidated_from"])
 	if err != nil {
@@ -68,7 +85,7 @@ func (uc *RevokeConsolidation) Execute(ctx context.Context, synthesizedID uuid.U
 	}
 	defer tx.Rollback() //nolint:errcheck // intentional: no-op after commit
 	for _, raw := range ids {
-		if err := writer.SetVerbatimLifecycleTx(ctx, tx, raw, entities.LifecycleActive, nil); err != nil {
+		if err := restorer.RestoreConsolidationSourceTx(ctx, tx, raw, synthesizedID); err != nil {
 			return err
 		}
 		if beliefRepo, ok := uc.repository.(ports.BeliefSourceRepository); ok {

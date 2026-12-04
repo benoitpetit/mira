@@ -166,6 +166,10 @@ type (
 )
 
 // Controller handles MCP tool calls
+type RevokeConsolidationExecutor interface {
+	Execute(context.Context, uuid.UUID) error
+}
+
 type Controller struct {
 	storeMemory         StoreMemoryExecutor
 	recallMemory        RecallMemoryExecutor
@@ -179,6 +183,7 @@ type Controller struct {
 	updateMemory        UpdateMemoryExecutor
 	searchSemantic      SearchSemanticExecutor
 	consolidateMemories ConsolidateMemoriesExecutor
+	revokeConsolidation RevokeConsolidationExecutor
 	fingerprintRepo     FingerprintLookup
 	limits              ValidationLimits
 }
@@ -240,6 +245,12 @@ func NewControllerWithLimits(
 		compressMemories, updateMemory, searchSemantic, consolidateMemories,
 	)
 	c.limits = limits
+	return c
+}
+
+// WithRevokeConsolidation enables reversible consolidation without changing existing constructors.
+func (c *Controller) WithRevokeConsolidation(revoke RevokeConsolidationExecutor) *Controller {
+	c.revokeConsolidation = revoke
 	return c
 }
 
@@ -608,8 +619,9 @@ Examples:
 			Description: `Merge redundant session notes within a wing into synthesized facts.
 
 Scans session notes, clusters highly similar items (default threshold: 0.92),
-creates a synthetic fact for each cluster, and removes the originals. Useful
-for compressing accumulated session noise into concise, permanent knowledge.
+creates a synthetic fact for each cluster and supersedes the originals while
+retaining them for provenance and possible revocation. The synthesis retains the
+intersection of source validity intervals.
 
 Parameters:
   - wing:                  Target wing (required)
@@ -625,6 +637,11 @@ Examples:
 					"similarity_threshold": map[string]string{"type": "number", "description": "Min similarity to merge (0.0–1.0, default: 0.92)"},
 				},
 			},
+		},
+		{
+			Name:        "mira_revoke_consolidation",
+			Description: "Revoke a synthesis by verbatim or fingerprint UUID, restore its sources and rebuild the vector index. If rebuilding fails after commit, retry this operation.",
+			InputSchema: mcptypes.ToolInputSchema{Type: "object", Properties: map[string]interface{}{"id": map[string]string{"type": "string", "description": "Synthesis verbatim or fingerprint UUID"}}},
 		},
 	}
 }
@@ -661,6 +678,8 @@ func (c *Controller) Call(ctx context.Context, name string, arguments map[string
 		return c.handleSearch(ctx, arguments)
 	case "mira_consolidate":
 		return c.handleConsolidate(ctx, arguments)
+	case "mira_revoke_consolidation":
+		return c.handleRevokeConsolidation(ctx, arguments)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -1552,4 +1571,22 @@ func (c *Controller) handleClearMemory(ctx context.Context, args map[string]inte
 	return &mcptypes.CallToolResult{
 		Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: result}},
 	}, nil
+}
+
+func (c *Controller) handleRevokeConsolidation(ctx context.Context, args map[string]interface{}) (*mcptypes.CallToolResult, error) {
+	raw, ok := args["id"].(string)
+	if !ok {
+		return nil, fmt.Errorf("id must be a UUID")
+	}
+	id, err := uuid.Parse(normalizeLoadID(raw))
+	if err != nil {
+		return nil, fmt.Errorf("id must be a UUID: %w", err)
+	}
+	if c.revokeConsolidation == nil {
+		return nil, fmt.Errorf("consolidation revocation is unavailable")
+	}
+	if err := c.revokeConsolidation.Execute(ctx, id); err != nil {
+		return nil, fmt.Errorf("consolidation revocation failed: %w", err)
+	}
+	return &mcptypes.CallToolResult{Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: "Consolidation revoked; source memories restored."}}}, nil
 }

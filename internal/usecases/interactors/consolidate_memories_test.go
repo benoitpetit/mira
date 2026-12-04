@@ -90,6 +90,25 @@ func (m *mockConsolidateRepository) SetVerbatimLifecycleTx(_ context.Context, _ 
 	return nil
 }
 
+func (m *mockConsolidateRepository) SupersedeConsolidationSourceTx(ctx context.Context, tx *sql.Tx, source *entities.Verbatim, _ uuid.UUID, id uuid.UUID, _ time.Time) error {
+	return m.SetVerbatimLifecycleTx(ctx, tx, source.ID, entities.LifecycleSuperseded, &id)
+}
+
+func (m *mockConsolidateRepository) RestoreConsolidationSourceTx(ctx context.Context, tx *sql.Tx, id, synthesisID uuid.UUID) error {
+	v, err := m.GetVerbatimByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	synthesis, err := m.GetVerbatimByID(ctx, synthesisID)
+	if err != nil {
+		return err
+	}
+	if !(v.LifecycleState == entities.LifecycleSuperseded && v.SupersededBy != nil && *v.SupersededBy == synthesisID) && !(v.LifecycleState == entities.LifecycleActive && synthesis.LifecycleState == entities.LifecycleContested) {
+		return errors.New("source no longer belongs to synthesis")
+	}
+	return m.SetVerbatimLifecycleTx(ctx, tx, id, entities.LifecycleActive, nil)
+}
+
 func (m *mockConsolidateRepository) SyncBeliefSourceTx(context.Context, *sql.Tx, uuid.UUID, *entities.Belief) error {
 	return nil
 }
@@ -164,9 +183,10 @@ func buildConsolidateNote(id uuid.UUID, content string, emb []float32) (
 	item *valueobjects.TimelineItem, verbatim *entities.Verbatim, embedding *entities.Embedding,
 ) {
 	item = &valueobjects.TimelineItem{
-		ID:      id.String(),
-		Summary: "summary of " + content,
-		Type:    valueobjects.TypeSessionNote,
+		ID:       id.String(),
+		CursorID: uuid.NewString(),
+		Summary:  "summary of " + content,
+		Type:     valueobjects.TypeSessionNote,
 	}
 	verbatim = &entities.Verbatim{
 		ID:      id,
@@ -529,7 +549,7 @@ func TestRevokeConsolidationUsesAtomicLifecycleTransaction(t *testing.T) {
 	ctx := context.Background()
 	sourceID := uuid.New()
 	synthesisID := uuid.New()
-	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded}
+	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded, SupersededBy: &synthesisID}
 	synthesis := &entities.Verbatim{
 		ID:             synthesisID,
 		LifecycleState: entities.LifecycleActive,
@@ -606,7 +626,7 @@ func TestRevokeConsolidationReportsCommittedRepairFailure(t *testing.T) {
 	ctx := context.Background()
 	sourceID := uuid.New()
 	synthesisID := uuid.New()
-	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded}
+	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded, SupersededBy: &synthesisID}
 	synthesis := &entities.Verbatim{ID: synthesisID, LifecycleState: entities.LifecycleActive, Metadata: map[string]any{"consolidated_from": []string{sourceID.String()}}}
 	repo := &mockConsolidateRepository{
 		mockStoreRepository: newMockStoreRepository(),

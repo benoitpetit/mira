@@ -672,7 +672,7 @@ func (a *Application) initUseCases() {
 			MaxRoomLength:    cfg.MCP.MaxRoomLength,
 			MaxQueryLength:   cfg.MCP.MaxQueryLength,
 		},
-	)
+	).WithRevokeConsolidation(interactors.NewRevokeConsolidation(repo, a.vectorStore))
 }
 
 // initRestAPI builds the optional REST HTTP server if enabled in config.
