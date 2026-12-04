@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
@@ -226,6 +227,11 @@ func TestConsolidate_SimilarNotesAreMerged(t *testing.T) {
 	sameVec := []float32{1, 0, 0, 0}
 	item1, v1, e1 := buildConsolidateNote(id1, "first similar note", sameVec)
 	item2, v2, e2 := buildConsolidateNote(id2, "second similar note", sameVec)
+	now := time.Now()
+	early, late := now.Add(-2*time.Hour), now.Add(-time.Hour)
+	soon, later := now.Add(time.Hour), now.Add(2*time.Hour)
+	v1.ValidFrom, v1.ValidUntil = &early, &soon
+	v2.ValidFrom, v2.ValidUntil = &late, &later
 
 	verbatims := map[uuid.UUID]*entities.Verbatim{id1: v1, id2: v2}
 	embeddings := map[uuid.UUID]*entities.Embedding{id1: e1, id2: e2}
@@ -283,6 +289,11 @@ func TestConsolidate_SimilarNotesAreMerged(t *testing.T) {
 	}
 	if out.RemovedCount != 2 {
 		t.Errorf("RemovedCount: want 2, got %d", out.RemovedCount)
+	}
+	for _, synthesis := range repo.mockStoreRepository.verbatims {
+		if synthesis.ValidFrom == nil || !synthesis.ValidFrom.Equal(late) || synthesis.ValidUntil == nil || !synthesis.ValidUntil.Equal(soon) {
+			t.Errorf("synthesis validity = %v to %v, want %v to %v", synthesis.ValidFrom, synthesis.ValidUntil, late, soon)
+		}
 	}
 	if !addCandidateCalled {
 		t.Error("AddCandidate should have been called on vector store")
@@ -621,5 +632,39 @@ func TestRevokeConsolidationReportsCommittedRepairFailure(t *testing.T) {
 	vectorStore.rebuildFunc = nil
 	if err := NewRevokeConsolidation(repo, vectorStore).Execute(ctx, synthesisID); err != nil {
 		t.Fatalf("retry after repair failure failed: %v", err)
+	}
+}
+
+func TestConsolidateExcludesTemporallyInvalidSources(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name        string
+		from, until *time.Time
+	}{
+		{name: "future", from: func() *time.Time { v := now.Add(time.Hour); return &v }()},
+		{name: "expired", until: func() *time.Time { v := now.Add(-time.Hour); return &v }()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id1, id2 := uuid.New(), uuid.New()
+			item1, v1, e1 := buildConsolidateNote(id1, "current", []float32{1, 0})
+			item2, v2, e2 := buildConsolidateNote(id2, "invalid", []float32{1, 0})
+			v2.ValidFrom, v2.ValidUntil = tc.from, tc.until
+			vs := map[uuid.UUID]*entities.Verbatim{id1: v1, id2: v2}
+			es := map[uuid.UUID]*entities.Embedding{id1: e1, id2: e2}
+			repo := &mockConsolidateRepository{mockStoreRepository: newMockStoreRepository(),
+				getTimelineFunc: func(context.Context, string, *string, *valueobjects.MemoryType, *string, *string, int, *string) ([]*valueobjects.TimelineItem, error) {
+					return []*valueobjects.TimelineItem{item1, item2}, nil
+				},
+				getVerbatimFunc:  func(_ context.Context, id uuid.UUID) (*entities.Verbatim, error) { return vs[id], nil },
+				getEmbeddingFunc: func(_ context.Context, id uuid.UUID) (*entities.Embedding, error) { return es[id], nil },
+			}
+			out, err := NewConsolidateMemories(repo, &mockConsolidateVectorStore{}, nil, &mockConsolidateFingerprintExtractor{}).Execute(context.Background(), ConsolidateMemoriesInput{Wing: "test-wing"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.ConsolidatedCount != 0 {
+				t.Fatalf("invalid source consolidated: %+v", out)
+			}
+		})
 	}
 }

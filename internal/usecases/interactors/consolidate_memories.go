@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
@@ -67,6 +68,7 @@ func NewConsolidateMemories(
 // Execute scans session notes in the given wing, clusters highly similar items,
 // and creates a synthetic fact for each cluster.
 func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMemoriesInput) (*ConsolidateMemoriesOutput, error) {
+	referenceTime := time.Now()
 	threshold := input.SimilarityThreshold
 	if threshold <= 0 || threshold > 1 {
 		threshold = 0.92
@@ -115,7 +117,7 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 			continue
 		}
 		v, err := uc.repository.GetVerbatimByID(ctx, uid)
-		if err != nil {
+		if err != nil || v == nil || !v.IsValidAt(referenceTime) || (v.LifecycleState != "" && v.LifecycleState != entities.LifecycleActive) {
 			continue
 		}
 		emb, err := uc.repository.GetEmbeddingByID(ctx, uid)
@@ -194,6 +196,12 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 		sourceIDs := make([]string, 0, len(cluster))
 		for _, n := range cluster {
 			sourceIDs = append(sourceIDs, n.verbatim.ID.String())
+			if n.verbatim.ValidFrom != nil && (verbatim.ValidFrom == nil || n.verbatim.ValidFrom.After(*verbatim.ValidFrom)) {
+				verbatim.ValidFrom = n.verbatim.ValidFrom
+			}
+			if n.verbatim.ValidUntil != nil && (verbatim.ValidUntil == nil || n.verbatim.ValidUntil.Before(*verbatim.ValidUntil)) {
+				verbatim.ValidUntil = n.verbatim.ValidUntil
+			}
 		}
 		verbatim.Metadata["consolidated_from"] = sourceIDs
 		verbatim.Metadata["consolidation_similarity_threshold"] = threshold
