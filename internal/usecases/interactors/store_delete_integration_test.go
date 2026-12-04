@@ -116,7 +116,6 @@ func testStoreDeleteIntegration(t *testing.T, repo integrationMemoryRepo) {
 	}
 	cfg := DefaultRecallMemoryConfig()
 	cfg.SearchTimeClusteringEnabled = false
-	cfg.EarlyPruningThreshold = 0
 	recall := NewRecallMemory(vectors, nil, nil, extract, &mockRecallRenderer{}, cfg, nil, nil)
 	before, err := recall.Execute(ctx, RecallMemoryInput{Query: input.Content, Wing: &wing, Budget: 2000})
 	if err != nil {

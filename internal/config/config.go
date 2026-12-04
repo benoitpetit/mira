@@ -244,11 +244,8 @@ func (c EmbeddingsConfig) modelIdentity() string {
 }
 
 type AllocatorConfig struct {
-	DefaultBudget int `yaml:"default_budget"`
-	MaxCandidates int `yaml:"max_candidates"`
-	// EarlyPruningThreshold is retained for configuration compatibility; current
-	// recall eligibility is based on adaptive extraction confidence instead.
-	EarlyPruningThreshold  float64              `yaml:"early_pruning_threshold"`
+	DefaultBudget          int                  `yaml:"default_budget"`
+	MaxCandidates          int                  `yaml:"max_candidates"`
 	SessionWindowSeconds   int                  `yaml:"session_window_seconds"`
 	SessionBoostBeta       float64              `yaml:"session_boost_beta"`
 	SessionBoostMax        float64              `yaml:"session_boost_max"`
@@ -368,8 +365,7 @@ func Default() *Config {
 		},
 		Allocator: AllocatorConfig{
 			DefaultBudget:          4000,
-			MaxCandidates:          200,
-			EarlyPruningThreshold:  0.6,
+			MaxCandidates:          500,
 			SessionWindowSeconds:   7200,
 			SessionBoostBeta:       0.2,
 			SessionBoostMax:        1.2,
@@ -429,7 +425,7 @@ func Default() *Config {
 			M:              32,
 			Ml:             0.25,
 			EfConstruction: 0,
-			EfSearch:       100,
+			EfSearch:       300,
 			Seed:           42,
 		},
 		// Metrics configuration - monitoring
@@ -457,7 +453,7 @@ func Default() *Config {
 			AdaptiveThresholdFloor:   0.15,
 			AdaptiveThresholdCeiling: 0.75,
 			EnableFTS5:               true,
-			FTS5Limit:                200,
+			FTS5Limit:                500,
 			RRFK:                     60,
 			QueryExpansion: QueryExpansionConfig{
 				Enabled:     true,
@@ -656,10 +652,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("allocator default budget exceeds maximum of %d", valueobjects.MaxRecallBudget)
 	}
 	if c.Allocator.MaxCandidates <= 0 {
-		c.Allocator.MaxCandidates = 200
-	}
-	if c.Allocator.EarlyPruningThreshold < 0 || c.Allocator.EarlyPruningThreshold > 1 {
-		c.Allocator.EarlyPruningThreshold = 0.6
+		c.Allocator.MaxCandidates = 500
 	}
 	if c.Allocator.SessionWindowSeconds <= 0 {
 		c.Allocator.SessionWindowSeconds = 7200
@@ -801,7 +794,7 @@ func (c *Config) Validate() error {
 		c.Recall.AdaptiveThresholdCeiling = 0.75
 	}
 	if c.Recall.FTS5Limit <= 0 {
-		c.Recall.FTS5Limit = 200
+		c.Recall.FTS5Limit = 500
 	}
 	if c.Recall.RRFK <= 0 {
 		c.Recall.RRFK = 60

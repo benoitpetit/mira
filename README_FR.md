@@ -106,7 +106,7 @@ Chaque mémoire est stockée sous trois formes — texte complet (T0), faits str
 
 **MIRA apporte :**
 
-- **Allocation de Budget Contextuel (CBA)** — combine huit signaux de scoring et un modificateur de diversité borné
+- **Allocation de Budget Contextuel (CBA)** — combine huit signaux de base avec quatre ajustements de sélection (recouvrement, causal, session, diversité)
 - **Triple représentation (T0/T1/T2)** — rendu adaptatif du texte complet jusqu'à un résumé compact avec référence T0
 - **Recherche hybride** — recherche vectorielle approximative HNSW + recherche lexicale native au backend, fusionnées avec Reciprocal Rank Fusion
 - **Graphe causal** — détection automatique des relations cause-effet entre les mémoires
@@ -132,7 +132,7 @@ Les deux sont dérivés atomiquement et stockés aux côtés du verbatim origina
 ### Recall
 
 ```
-Requête  →  Embed  →  HNSW top-200 + plein texte du backend  →  Fusion RRF  →  Scoring CBA  →  Sélection gloutonne
+Requête  →  Embed  →  HNSW top-N (N = allocator.max_candidates) + plein texte du backend  →  Fusion RRF  →  Scoring CBA  →  Sélection gloutonne
 ```
 
 Le sélecteur CBA choisit gloutonnement le candidat ayant le meilleur score courant par coût estimé, puis utilise sa représentation la plus riche qui tient dans le budget restant. Le coût repose sur une estimation locale, pas sur le tokenizer d'un modèle précis, et cette heuristique ne garantit pas une sélection optimale globale.
@@ -153,8 +153,11 @@ Le sélecteur CBA choisit gloutonnement le candidat ayant le meilleur score cour
 | χ | Facteur causal | conserve et pondère les voisins causaux fiables |
 | υ | Modificateur de diversité | boost optionnel pour les nouveaux sujets couverts |
 
-Les huit signaux centraux sont ρ, δ, η, q, β, σ, τ et χ. `υ` est un
-modificateur optionnel. La pertinence contribue une fois au score. Le filtre
+Le score combine huit signaux de base — pertinence sémantique ρ, boost
+d'alignement par tags, densité δ, poids temporel η, confiance d'extraction,
+fraîcheur de validation, état de cycle de vie et calibration de croyance β —
+avec quatre ajustements de sélection : recouvrement σ, causal χ, boost
+session τ et le modificateur de diversité borné υ. La pertinence contribue une fois au score. Le filtre
 d'éligibilité adaptatif porte sur la confiance d'extraction, sans second seuil
 cosinus. Les scores marginaux sont recalculés selon les mémoires déjà
 sélectionnées et les lignes dont le cycle de vie n'est pas actif sont exclues.
@@ -224,7 +227,10 @@ SORTIE :  Liste de mémoires avec mode de rendu
    e_q ← Embed(q)  — avec cache LRU (1000 entrées)
 
 2. RECHERCHE VECTORIELLE
-   C ← HNSW_Search(e_q, N=100, w, r)           // candidats approximatifs des plus proches voisins
+   N ← allocator.max_candidates (500)
+   C ← HNSW_Search(e_q, ef_search=300, w, r)   // beam ANN = hnsw.ef_search
+   //   première passe k = 2×N ids ; élargie ×4 par passe tant qu'un filtre
+   //   wing/room renvoie moins de N candidats, jusqu'à épuisement de l'index
    Si HNSW non prêt : C ← SQLite_Search(...)    // Fallback
 
 3. FILTRE DE CONFIANCE
@@ -273,7 +279,7 @@ aucun candidat n'atteint le seuil de qualité configuré.
 ## Pipeline de recall amélioré
 
 ```
-Requête → Expansion → Dense (HNSW) + Lexical (plein texte du backend) → Fusion RRF → Clustering → Boost Tags → Seuil Adaptatif → Sélection Gloutonne CBA
+Requête → Expansion → Dense (HNSW) + Lexical (plein texte du backend) → Fusion RRF → Scoring CBA (incl. Boost Tags) → Clustering → Seuil Adaptatif → Sélection Gloutonne CBA
 ```
 
 ### 1. Expansion de requête
@@ -292,7 +298,7 @@ Les candidats sont regroupés par cosine similarity ≥ 0.88. Chaque groupe cons
 
 ### 4. Récupération par tags
 
-La table `memory_tags` indexe les entités, sujets et mots-clés extraits. Les candidats correspondant aux tags de la requête reçoivent un petit boost de pertinence additif.
+La table `memory_tags` indexe les entités, sujets et mots-clés extraits. Les candidats correspondant aux tags de la requête reçoivent un petit boost de pertinence additif. Le boost est calculé pendant le scoring CBA, avant le clustering à la recherche.
 
 ### 5. Seuil adaptatif de confiance d'extraction
 
@@ -788,13 +794,12 @@ hnsw:
   Ml: 0.25
   seed: 42
   ef_construction: 0   # inactif — non supporté par la librairie sous-jacente
-  ef_search: 100
+  ef_search: 300
   encryption_key: ""  # Facultatif ; sans clé, vectors.bin n'est pas chiffré
 
 allocator:
   default_budget: 4000
-  max_candidates: 100
-  early_pruning_threshold: 0.6 # Champ de compatibilité obsolète ; le recall utilise la confiance d'extraction
+  max_candidates: 500
   session_window_seconds: 7200
   session_boost_beta: 0.2
   session_boost_max: 1.2
@@ -828,7 +833,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 100
+  fts5_limit: 500
   rrf_k: 60
   query_expansion:
     enabled: true

@@ -248,7 +248,6 @@ func TestRecallMemory_FallbackWings(t *testing.T) {
 	}
 
 	config := DefaultRecallMemoryConfig()
-	config.EarlyPruningThreshold = 0.0
 	config.ThresholdFloor = 0.0
 	interactor := NewRecallMemory(vs, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
 		&mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
@@ -270,7 +269,6 @@ func TestRecallMemory_FallbackWings(t *testing.T) {
 
 func TestRecallMemory_LexicalFailureWithoutLoggerDoesNotPanic(t *testing.T) {
 	config := DefaultRecallMemoryConfig()
-	config.EarlyPruningThreshold = 0
 	config.ThresholdFloor = 0
 	vs := &mockRecallVectorStore{lexicalErr: errors.New("lexical unavailable")}
 	interactor := NewRecallMemory(vs, &mockRecallOverlapCache{}, &mockRecallCausalGraph{}, &mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
@@ -300,7 +298,6 @@ func TestRecallMemory_SessionIDCacheUpdated(t *testing.T) {
 	}
 
 	interactor := createTestInteractor([]*entities.Candidate{candidate})
-	interactor.earlyPruningThreshold = 0.0
 	interactor.thresholdFloor = 0.0
 
 	sessionID := "test-session-123"
@@ -338,7 +335,6 @@ func TestRecallMemory_RerankerEnabledNilReranker(t *testing.T) {
 	config := DefaultRecallMemoryConfig()
 	config.RerankerEnabled = true
 	config.Reranker = nil // nil → NewHeuristicReranker() should be called automatically
-	config.EarlyPruningThreshold = 0.0
 	config.ThresholdFloor = 0.0
 	interactor := NewRecallMemory(vs, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
 		&mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
@@ -362,7 +358,6 @@ func TestRecallMemory_MetricsRecorded(t *testing.T) {
 	vs := &mockRecallVectorStore{candidates: []*entities.Candidate{candidate}}
 
 	config := DefaultRecallMemoryConfig()
-	config.EarlyPruningThreshold = 0.0
 	config.ThresholdFloor = 0.0
 	interactor := NewRecallMemory(vs, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
 		&mockRecallEmbedder{}, &mockRecallRenderer{}, config, mc, nil)

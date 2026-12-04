@@ -140,7 +140,6 @@ type RecallMemory struct {
 	// Configuration
 	defaultBudget                 int
 	maxCandidates                 int
-	earlyPruningThreshold         float64
 	sessionWindowSeconds          int
 	sessionBoostBeta              float64
 	sessionBoostMax               float64
@@ -182,7 +181,6 @@ type sessionCacheEntry struct {
 type RecallMemoryConfig struct {
 	DefaultBudget                 int
 	MaxCandidates                 int
-	EarlyPruningThreshold         float64
 	SessionWindowSeconds          int
 	SessionBoostBeta              float64
 	SessionBoostMax               float64
@@ -217,8 +215,7 @@ type RecallMemoryConfig struct {
 func DefaultRecallMemoryConfig() RecallMemoryConfig {
 	return RecallMemoryConfig{
 		DefaultBudget:                 4000,
-		MaxCandidates:                 200,
-		EarlyPruningThreshold:         0.6,
+		MaxCandidates:                 500,
 		SessionWindowSeconds:          7200,
 		SessionBoostBeta:              0.2,
 		SessionBoostMax:               1.2,
@@ -231,7 +228,7 @@ func DefaultRecallMemoryConfig() RecallMemoryConfig {
 		ThresholdFloor:                0.15,
 		ThresholdCeiling:              0.75,
 		EnableFTS5:                    true,
-		FTS5Limit:                     200,
+		FTS5Limit:                     500,
 		RRFK:                          60,
 		QueryExpansionEnabled:         true,
 		QueryExpansionNumVariants:     3,
@@ -293,7 +290,6 @@ func NewRecallMemory(
 		logger:                        logger,
 		defaultBudget:                 config.DefaultBudget,
 		maxCandidates:                 config.MaxCandidates,
-		earlyPruningThreshold:         config.EarlyPruningThreshold,
 		sessionWindowSeconds:          config.SessionWindowSeconds,
 		sessionBoostBeta:              config.SessionBoostBeta,
 		sessionBoostMax:               config.SessionBoostMax,

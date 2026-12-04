@@ -1382,7 +1382,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 100
+  fts5_limit: 500
   rrf_k: 60
   query_expansion:
     enabled: true

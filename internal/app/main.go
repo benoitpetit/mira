@@ -592,7 +592,6 @@ func (a *Application) initUseCases() {
 		interactors.RecallMemoryConfig{
 			DefaultBudget:                 cfg.Allocator.DefaultBudget,
 			MaxCandidates:                 cfg.Allocator.MaxCandidates,
-			EarlyPruningThreshold:         cfg.Allocator.EarlyPruningThreshold,
 			SessionWindowSeconds:          cfg.Allocator.SessionWindowSeconds,
 			SessionBoostBeta:              cfg.Allocator.SessionBoostBeta,
 			SessionBoostMax:               cfg.Allocator.SessionBoostMax,

@@ -194,8 +194,11 @@ where:
   υ = Diversity Modifier     1 + α × (new_subjects / total_subjects), optional
 ```
 
-The eight core signals are ρ, δ, η, q, β, σ, τ and χ. `υ` is an optional
-selection modifier. Semantic relevance ρ contributes once to the score; the
+The score combines eight base signals — semantic relevance ρ, the query-tag
+alignment boost, information density δ, temporal weight η, extraction
+confidence, validation freshness, lifecycle state, and belief calibration β —
+with four selection adjustments: overlap σ, causal χ, session boost τ, and the
+optional diversity modifier υ. Semantic relevance ρ contributes once to the score; the
 adaptive eligibility filter uses extraction confidence. The implementation
 applies quality and belief calibration before greedy re-normalisation and
 skips non-active lifecycle rows.
@@ -210,22 +213,24 @@ skips non-active lifecycle rows.
       e_q ← average(embed(variants))
 
 2. VECTOR SEARCH
-   dense ← HNSW_Search(e_q, N=100, wing, room)        # approximate nearest-neighbor search
-   lexical ← SQL lexical search(q, N=100, wing, room) # FTS5 or PostgreSQL GIN
+   dense ← HNSW_Search(e_q, ef_search=300, wing, room)   # ANN beam = hnsw.ef_search
+   #   first pass k = 2 × allocator.max_candidates (500); widened ×4 per pass
+   #   while a wing/room filter yields fewer candidates
+   lexical ← SQL lexical search(q, fts5_limit=500, wing, room)  # FTS5 or PostgreSQL GIN
    candidates ← RRF_Fusion(dense, lexical, k=60)
 
-3. SEARCH-TIME CLUSTERING (optional)
-   clusters ← clusterCandidates(candidates, threshold=0.88)
-   candidates ← selectClusterRepresentatives(clusters)
-
-4. SCORING & CONFIDENCE FILTER
+3. SCORING (tag boost applied inside relevance)
    scored ← scoreCandidates(candidates, e_q, tagBoosts)
+
+4. SEARCH-TIME CLUSTERING (optional) & CONFIDENCE FILTER
+   clusters ← clusterCandidates(scored, threshold=0.88)
+   scored ← selectClusterRepresentatives(clusters)
    pruned ← pruneCandidates(scored)  # adaptive extraction-confidence threshold
 
 5. BROAD FALLBACK (if sparse results)
    If |pruned| < 3:
-      broad ← Search(e_q, N=300)
-      broad ← score and apply the same confidence filter
+      broad ← Search(e_q, k = 3 × allocator.max_candidates)
+      broad ← score, cluster and apply the same confidence filter
       pruned ← merge distinct IDs from pruned and broad
 
 6. RERANKING (optional)
@@ -463,7 +468,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 100
+  fts5_limit: 500
   rrf_k: 60
   query_expansion:
     enabled: true

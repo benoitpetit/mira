@@ -35,6 +35,15 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.BenchmarkAblation != "" {
 		t.Errorf("default benchmark ablation = %q, want production full profile", cfg.BenchmarkAblation)
 	}
+	if cfg.Allocator.MaxCandidates != 500 {
+		t.Errorf("Allocator.MaxCandidates = %d, want 500", cfg.Allocator.MaxCandidates)
+	}
+	if cfg.Recall.FTS5Limit != 500 {
+		t.Errorf("Recall.FTS5Limit = %d, want 500", cfg.Recall.FTS5Limit)
+	}
+	if cfg.HNSW.EfSearch != 300 {
+		t.Errorf("HNSW.EfSearch = %d, want 300", cfg.HNSW.EfSearch)
+	}
 }
 
 func TestMCPToolProfileValidation(t *testing.T) {
@@ -183,11 +192,11 @@ func TestValidateAppliesDefaults(t *testing.T) {
 	if cfg.Allocator.DefaultBudget != 4000 {
 		t.Errorf("Allocator.DefaultBudget = %d, want 4000", cfg.Allocator.DefaultBudget)
 	}
-	if cfg.Allocator.MaxCandidates != 200 {
-		t.Errorf("Allocator.MaxCandidates = %d, want 200", cfg.Allocator.MaxCandidates)
+	if cfg.Allocator.MaxCandidates != 500 {
+		t.Errorf("Allocator.MaxCandidates = %d, want 500", cfg.Allocator.MaxCandidates)
 	}
-	if cfg.Recall.FTS5Limit != 200 {
-		t.Errorf("Recall.FTS5Limit = %d, want 200", cfg.Recall.FTS5Limit)
+	if cfg.Recall.FTS5Limit != 500 {
+		t.Errorf("Recall.FTS5Limit = %d, want 500", cfg.Recall.FTS5Limit)
 	}
 }
 

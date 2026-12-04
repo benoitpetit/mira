@@ -18,7 +18,7 @@ const [readme, readmeFr, features, architecture, index, api, benchmarkGuide, not
   read(".gitignore"),
 ]);
 
-test("public documentation uses the implemented eight-signal CBA model", () => {
+test("public documentation uses the implemented CBA model (eight base signals, four selection adjustments)", () => {
   const publicDocs = [readme, readmeFr, features, architecture, index];
   for (const doc of publicDocs) {
     assert.doesNotMatch(doc, /6(?:-Dimensional| dimensions? de scoring| scoring dimensions)/i);
@@ -27,7 +27,12 @@ test("public documentation uses the implemented eight-signal CBA model", () => {
   assert.match(readme, /S\(m \| S\) = ρ × δ × η × q × β × \(1−σ\(S\)\) × τ\(S\) × χ\(S\) × υ\(S\)/);
   assert.match(readmeFr, /S\(m \| S\) = ρ × δ × η × q × β × \(1−σ\(S\)\) × τ\(S\) × χ\(S\) × υ\(S\)/);
   assert.match(architecture, /S\(m\) = ρ × δ × η × q × β × \(1-σ\) × τ × χ × υ/);
-  assert.match(features, /Eight-Signal Scoring/);
+  assert.match(features, /Eight-Base-Signal Scoring/);
+  assert.match(features, /Overlap, Causal, Session, Diversity/);
+  assert.doesNotMatch(readme, /eight core signals/);
+  assert.doesNotMatch(readmeFr, /huit signaux centraux/);
+  assert.doesNotMatch(architecture, /eight core signals/);
+  assert.doesNotMatch(index, /eight core signals/);
   for (const doc of [readme, readmeFr, features, architecture, api]) {
     assert.doesNotMatch(doc, /O\(n\s*log\s*n\)|O\(n²\)|O\(n\^2\)|approximation guarantees|approximation déterministe|deterministic approximation/i);
   }

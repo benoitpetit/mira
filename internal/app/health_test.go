@@ -36,12 +36,11 @@ func createTestApp(t *testing.T) (*Application, func()) {
 			UseSimpleEmbedder: true, // Use SimpleEmbedder to avoid race conditions in tests
 		},
 		Allocator: config.AllocatorConfig{
-			DefaultBudget:         4000,
-			MaxCandidates:         100,
-			EarlyPruningThreshold: 0.6,
-			SessionWindowSeconds:  7200,
-			SessionBoostBeta:      0.2,
-			CausalPenaltyAlpha:    0.15,
+			DefaultBudget:        4000,
+			MaxCandidates:        100,
+			SessionWindowSeconds: 7200,
+			SessionBoostBeta:     0.2,
+			CausalPenaltyAlpha:   0.15,
 			DensitySigmoid: config.DensitySigmoidConfig{
 				K:  2.0,
 				Mu: 0.3,
