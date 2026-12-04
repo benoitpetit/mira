@@ -26,8 +26,19 @@ CC=clang go build -tags fts5 ./cmd/mira
 ```
 
 The targeted tests exercise identity compaction, encrypted database creation and
-reopening, and FTS5 searches. This is not a validation of GCC or an upstream
-SQLCipher replacement; verify the appropriate complete suite for your platform.
+reopening, and FTS5 searches.
+
+For the local Linux amd64 executable, GCC 16.2.1 also builds when the C compiler
+uses the initial-exec TLS model. The same flags passed the storage and vector
+tests with FTS5:
+
+```sh
+CC=gcc CGO_CFLAGS='-O2 -g -ftls-model=initial-exec' go build -tags fts5 ./cmd/mira
+CC=gcc CGO_CFLAGS='-O2 -g -ftls-model=initial-exec' go test -tags fts5 -count=1 ./internal/adapters/storage ./internal/adapters/vector
+```
+
+Keep this flag local to the executable build. It has not been validated for
+shared libraries or other platforms and is not an upstream SQLCipher fix.
 
 ## Identity history retention
 
