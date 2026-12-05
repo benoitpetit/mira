@@ -165,6 +165,14 @@ en place :
 | Perdue à l'**allocator** (`allocator_ejected`) | **231** | **46,2 %** |
 | Preuve sélectionnée (`selected_hit`) | 238 | 47,6 % |
 
+Deux correctifs ciblés de l'allocator ont été implémentés, revus et mesurés appariément sur 500
+questions : (S) réserve 15 % triée par Relevance au lieu du Score final, (C) estimateur de coût
+runes/4.0 au lieu de /3.5. Résultats : S recall@5 −0,0045 / MRR −0,0024 / nDCG −0,0075 ;
+C recall@5 −0,0125 / MRR −0,0151 / nDCG −0,0137 (IC95 incluant zéro à n=500, mais aucun signe
+d'amélioration de la précision ; léger gain @20 = plus de souvenirs, moins bien classés).
+**Les deux variantes sont rejetées** : la variante C avait en outre un contrat documentaire bloquant
+(description de l'outil MCP et 6 docs encore à /3.5) et un risque de sous-estimation du budget réel.
+
 Parmi les 238 sélectionnées, 125 sont dans le top-5 final, 113 au-delà. Le rang de la première
 preuve dans la fusion est >20 pour 248 requêtes — mais l'allocator en récupère une partie.
 
