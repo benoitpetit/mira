@@ -142,6 +142,11 @@ plus de candidats bruités dans la fusion RRF et le clustering, et l'élargissem
 rend les rangs profonds plus bruités — la profondeur du pool n'était donc pas le goulot principal
 (la cause est davantage la sélection et le scoring, §2.1-2).
 
-Le gain du Lot B sur 500 questions reste dans le bruit (SE ≈ 0,018) ; un run complet après
-revert est nécessaire pour le confirmer à n=1 976. Piste suivante : instrumenter le pool pour
-localiser les 52,7 % de requêtes sans hit, plutôt que d'élargir aveuglément le pool.
+Un run complet (1 976 questions, 0 échec) avec le Lot B seul, même protocole que la référence,
+confirme la direction : recall@5 0,2214 (+0,0069), recall@10 0,3193 (+0,0100), **MRR 0,1685
+(+0,0128, bootstrap apparié IC95 [+0,0044 ; +0,0214], significatif)** et **nDCG@10 0,1907
+(+0,0127, IC95 [+0,0040 ; +0,0208], significatif)**. Recall@5/@10 sont en hausse mais leur IC
+inclut zéro sur un run : la preuve solide porte sur la qualité de classement, pas encore sur le
+nombre de hits dans le top-5. Latence p50 366 → 380 ms (+3,7 %, negligible). Décision : conserver
+le Lot B. Piste suivante : instrumenter le pool pour localiser les 52,7 % de requêtes sans hit,
+plutôt que d'élargir aveuglément le pool.
