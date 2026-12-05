@@ -134,6 +134,9 @@ func (r *SQLiteRepository) StoreVerbatimTx(ctx context.Context, tx *sql.Tx, v *e
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.ID[:], v.Content, v.TokenCount, float64(v.CreatedAt.Unix()), unixTimeOrNil(v.ValidFrom), unixTimeOrNil(v.ValidUntil), v.Kind, v.Wing, v.Room, string(metadataJSON), string(metricsJSON), lifecycleState(v), lifecycleUUID(v.SupersededBy),
 	)
+	if err == nil {
+		err = recordFirstProvenance(ctx, tx, v, false)
+	}
 	return err
 }
 
@@ -199,6 +202,11 @@ func (r *SQLiteRepository) deleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx,
 		return fmt.Errorf("failed to delete memory tags: %w", err)
 	}
 
+	if requireFound {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_provenance WHERE verbatim_id=$1`, idBytes); err != nil {
+			return err
+		}
+	}
 	// Delete verbatim
 	result, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = ?`, idBytes)
 	if err != nil {
@@ -1198,6 +1206,9 @@ func (r *SQLiteRepository) ClearAll(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_tags`); err != nil {
 		return fmt.Errorf("failed to clear memory tags: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_provenance`); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM verbatim`); err != nil {
 		return fmt.Errorf("failed to clear verbatim: %w", err)
 	}
@@ -1275,6 +1286,9 @@ func (r *SQLiteRepository) ClearByIDs(ctx context.Context, ids []uuid.UUID) (int
 		//nolint:gosec // query structure is generated from placeholders, values are bound
 		if _, err := tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id IN (`+idList+`)`, args...); err != nil {
 			return 0, fmt.Errorf("failed to clear fingerprints: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_provenance WHERE verbatim_id IN (`+idList+`)`, args...); err != nil {
+			return 0, err
 		}
 		//nolint:gosec // query structure is generated from placeholders, values are bound
 		if _, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id IN (`+idList+`)`, args...); err != nil {
@@ -1427,6 +1441,9 @@ func (r *SQLiteRepository) ClearByRoom(ctx context.Context, wing string, room *s
 	}
 
 	//nolint:gosec // roomCondition is a fixed SQL fragment; all values are bound
+	if _, err := tx.ExecContext(ctx, "DELETE FROM memory_provenance WHERE verbatim_id IN (SELECT id FROM verbatim WHERE wing = ? "+roomCondition+")", args...); err != nil {
+		return 0, err
+	}
 	_, err = tx.ExecContext(ctx,
 		`DELETE FROM verbatim WHERE wing = ? `+roomCondition,
 		args...,
@@ -2112,32 +2129,3 @@ func (r *SQLiteRepository) ListPolicies(ctx context.Context) ([]*entities.Access
 }
 
 var _ ports.CausalRelationBatchReader = (*SQLiteRepository)(nil)
-
-// FindDuplicate finds an active memory matching the effective stored identity.
-func (r *SQLiteRepository) FindDuplicate(ctx context.Context, v *entities.Verbatim, fp *entities.Fingerprint) (*entities.Candidate, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT f.id FROM verbatim v JOIN fingerprints f ON f.verbatim_id = v.id
- WHERE v.content = ? AND v.wing = ? AND v.room IS ? AND v.kind = ? AND f.ftype = ?
- AND v.valid_from IS ? AND v.valid_until IS ? AND COALESCE(v.lifecycle_state, 'active') = 'active'
- ORDER BY v.created_at, v.id, f.id LIMIT 1`, v.Content, v.Wing, v.Room, v.Kind, fp.Type, unixTimeOrNil(v.ValidFrom), unixTimeOrNil(v.ValidUntil))
-	var rawID []byte
-	err := row.Scan(&rawID)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	id, err := uuid.FromBytes(rawID)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := r.GetFingerprintByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	verbatim, err := r.GetVerbatimByID(ctx, existing.VerbatimID)
-	if err != nil {
-		return nil, err
-	}
-	return entities.NewCandidate(existing, verbatim, nil), nil
-}

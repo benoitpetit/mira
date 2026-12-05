@@ -2,6 +2,7 @@ package interactors
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -66,6 +67,7 @@ func TestStoreDeleteIntegrationPostgres(t *testing.T) {
 	}
 	defer repo.Close()
 	testStoreDeleteIntegration(t, repo)
+	testConcurrentStore(t, repo, repo)
 }
 
 func testStoreDeleteIntegration(t *testing.T, repo integrationMemoryRepo) {
@@ -80,6 +82,11 @@ func testStoreDeleteIntegration(t *testing.T, repo integrationMemoryRepo) {
 	extract := &integrationExtractor{}
 	store := NewStoreMemory(repo, extract, nil, vectors, nil, nil)
 	wing := "integration-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	defer func() {
+		if _, err := repo.ClearByRoom(context.Background(), wing, nil); err != nil {
+			t.Errorf("clean test wing: %v", err)
+		}
+	}()
 	from := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
 	until := from.Add(72 * time.Hour)
 	input := StoreMemoryInput{Content: "uniquely searchable integration evidence", Wing: wing, ValidFrom: &from, ValidUntil: &until}
@@ -99,11 +106,12 @@ func testStoreDeleteIntegration(t *testing.T, repo integrationMemoryRepo) {
 	}
 	input.Provenance = &entities.MemoryProvenance{Source: "integration", Role: "user", Client: "test", SessionID: "session"}
 	captured, err := store.Execute(ctx, input)
-	if err != nil || captured.VerbatimID == different.VerbatimID {
+	if err != nil || captured.VerbatimID != different.VerbatimID {
 		t.Fatalf("provenance capture: %+v %v", captured, err)
 	}
+	input.Provenance.SessionID = "second-session"
 	capturedAgain, err := store.Execute(ctx, input)
-	if err != nil || capturedAgain.VerbatimID == captured.VerbatimID {
+	if err != nil || capturedAgain.VerbatimID != captured.VerbatimID {
 		t.Fatalf("provenance retry: %+v %v", capturedAgain, err)
 	}
 	v, err := repo.GetVerbatimByID(ctx, uuid.MustParse(captured.VerbatimID))
@@ -111,8 +119,45 @@ func testStoreDeleteIntegration(t *testing.T, repo integrationMemoryRepo) {
 		t.Fatal(err)
 	}
 	prov, ok := v.Metadata["provenance"].(entities.MemoryProvenance)
-	if !ok || prov.Source != "integration" || prov.SessionID != "session" {
+	if !ok || prov.Source != "unknown" {
 		t.Fatalf("provenance lost: %#v", v.Metadata)
+	}
+	rows, err := repo.DB().QueryContext(ctx, `SELECT p.provenance FROM memory_provenance p JOIN verbatim v ON v.id=p.verbatim_id WHERE v.wing=$1 AND v.valid_until=$2 ORDER BY p.event_id`, wing, float64(changed.Unix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessions []string
+	for rows.Next() {
+		var raw []byte
+		var p entities.MemoryProvenance
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, p.SessionID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(sessions, ",") != "unknown,session,second-session" {
+		t.Fatalf("capture history: %v", sessions)
+	}
+	// Updates replace T0 in a transaction. The stable ID must keep its events,
+	// and its former identity must be available to a new store.
+	updatedID := uuid.MustParse(captured.VerbatimID)
+	if _, err := NewUpdateMemory(repo, extract, vectors).Execute(ctx, UpdateMemoryInput{ID: updatedID, Content: "corrected integration evidence"}); err != nil {
+		t.Fatal(err)
+	}
+	var events int
+	if err := repo.DB().QueryRow(`SELECT COUNT(p.event_id) FROM memory_provenance p JOIN verbatim v ON v.id=p.verbatim_id WHERE v.wing=$1 AND v.content='corrected integration evidence'`, wing).Scan(&events); err != nil || events != 3 {
+		t.Fatalf("history after replacement: %d %v", events, err)
+	}
+	restored, err := store.Execute(ctx, input)
+	if err != nil || restored.VerbatimID == captured.VerbatimID {
+		t.Fatalf("stale identity after replacement: %v %v", restored, err)
 	}
 	cfg := DefaultRecallMemoryConfig()
 	cfg.SearchTimeClusteringEnabled = false
@@ -158,18 +203,33 @@ func testStoreDeleteIntegration(t *testing.T, repo integrationMemoryRepo) {
 	}
 }
 
-func TestConcurrentStoreSameInteractorSQLite(t *testing.T) {
-	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "concurrent.db"), storage.DefaultSQLiteOptions())
+func TestConcurrentStoreIndependentSQLite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "concurrent.db")
+	repo, err := storage.NewSQLiteRepository(path, storage.DefaultSQLiteOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer repo.Close()
+	second, err := storage.NewSQLiteRepository(path, storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	testConcurrentStore(t, repo, second)
+}
+func testConcurrentStore(t *testing.T, repo, second integrationMemoryRepo) {
+	t.Helper()
 	model := entities.NewEmbeddingModel("test-model", 384)
 	model.ModelHash = "test-model"
 	if err := repo.RegisterModel(context.Background(), model); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStoreMemory(repo, &integrationExtractor{}, nil, vector.NewBruteForceVectorStore(repo), nil, nil)
+	wing := "concurrent-" + uuid.NewString()
+	defer func() {
+		if _, err := repo.ClearByRoom(context.Background(), wing, nil); err != nil {
+			t.Errorf("clean test wing: %v", err)
+		}
+	}()
 	const n = 8
 	type result struct {
 		out *StoreMemoryOutput
@@ -178,9 +238,11 @@ func TestConcurrentStoreSameInteractorSQLite(t *testing.T) {
 	results := make(chan result, n)
 	start := make(chan struct{})
 	for i := 0; i < n; i++ {
+		r := []integrationMemoryRepo{repo, second}[i%2]
 		go func() {
+			store := NewStoreMemory(r, &integrationExtractor{}, nil, vector.NewBruteForceVectorStore(r), nil, nil)
 			<-start
-			out, err := store.Execute(context.Background(), StoreMemoryInput{Content: "concurrent identical memory", Wing: "concurrent"})
+			out, err := store.Execute(context.Background(), StoreMemoryInput{Content: "concurrent identical memory", Wing: wing, Provenance: &entities.MemoryProvenance{Source: "agent", SessionID: uuid.NewString()}})
 			results <- result{out, err}
 		}()
 	}
@@ -198,5 +260,9 @@ func TestConcurrentStoreSameInteractorSQLite(t *testing.T) {
 		if r.out.VerbatimID != id {
 			t.Errorf("duplicate IDs %s and %s", id, r.out.VerbatimID)
 		}
+	}
+	var count, events int
+	if err := repo.DB().QueryRow(`SELECT COUNT(DISTINCT v.id),COUNT(p.event_id) FROM verbatim v LEFT JOIN memory_provenance p ON p.verbatim_id=v.id WHERE wing=$1`, wing).Scan(&count, &events); err != nil || count != 1 || events != n {
+		t.Fatalf("concurrent rows=%d events=%d err=%v", count, events, err)
 	}
 }

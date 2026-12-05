@@ -3,14 +3,18 @@ package agentbridge
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/benoitpetit/mira/internal/adapters/storage"
+	"github.com/benoitpetit/mira/internal/adapters/vector"
 	"github.com/benoitpetit/mira/internal/agentinstall"
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/testsupport"
+	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
 )
 
@@ -414,5 +418,30 @@ func TestInjectionStatePersistsAcrossHookProcesses(t *testing.T) {
 	after, err := afterCompaction.Handle(context.Background(), Event{Client: "claude-code", EventName: EventPromptSubmit, Role: RoleUser, Content: "Continue with the project decision.", SessionID: "persistent", Wing: manifest.Wing})
 	if err != nil || after.Context == "" {
 		t.Fatalf("memory was not eligible after compaction: result=%+v err=%v", after, err)
+	}
+}
+
+func TestAgentCaptureAccumulatesOrigins(t *testing.T) {
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "agent.db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	extractor := testsupport.New()
+	defer extractor.Cleanup()
+	backend := &MiraBackend{storeMemory: interactors.NewStoreMemory(repo, extractor, nil, vector.NewBruteForceVectorStore(repo), nil, nil)}
+	in := CaptureInput{Content: "A durable project fact", Role: RoleUser, Wing: "project", Client: "codex", SessionID: "first", CaptureMode: CaptureModeFull, CaptureClass: CaptureClassDurable}
+	if err := backend.Capture(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	in.SessionID = "second"
+	in.Role = RoleAssistant
+	if err := backend.Capture(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	var memories, events int
+	var first, second string
+	if err := repo.DB().QueryRow(`SELECT COUNT(DISTINCT v.id),COUNT(p.event_id),MIN(json_extract(v.metadata,'$.provenance.session_id')),MAX(json_extract(p.provenance,'$.session_id')) FROM verbatim v JOIN memory_provenance p ON p.verbatim_id=v.id`).Scan(&memories, &events, &first, &second); err != nil || memories != 1 || events != 2 || first != "first" || second != "second" {
+		t.Fatalf("memories=%d events=%d origins=%q/%q err=%v", memories, events, first, second, err)
 	}
 }

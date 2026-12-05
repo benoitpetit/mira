@@ -2468,3 +2468,31 @@ func TestRevocationRejectsAlreadyActiveSourceBeforeFirstRevocation(t *testing.T)
 		t.Fatalf("synthesis changed despite failed revocation: %+v %v", got, err)
 	}
 }
+
+func TestMCPStoreRetry(t *testing.T) {
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "mcp.db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	extractor := testsupport.New()
+	defer extractor.Cleanup()
+	store := interactors.NewStoreMemory(repo, extractor, nil, vector.NewBruteForceVectorStore(repo), nil, nil)
+	c := newTestController(func(c *Controller) { c.storeMemory = store })
+	args := map[string]any{"content": "a retryable MCP memory", "wing": "test"}
+	first, err := c.handleStore(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.handleStore(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Content[0] != second.Content[0] {
+		t.Fatalf("retry returned a different memory: %v / %v", first.Content, second.Content)
+	}
+	var events int
+	if err := repo.DB().QueryRow(`SELECT COUNT(*) FROM memory_provenance p JOIN verbatim v ON v.id=p.verbatim_id WHERE json_extract(provenance,'$.source')='mcp'`).Scan(&events); err != nil || events != 2 {
+		t.Fatalf("MCP events: %d, %v", events, err)
+	}
+}

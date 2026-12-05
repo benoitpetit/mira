@@ -725,3 +725,7 @@ func TestRevocationLocksSourcesInUUIDOrder(t *testing.T) {
 		t.Fatalf("restore order = %v", repo.restoreOrder)
 	}
 }
+
+func (*mockConsolidateRepository) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint) (*ports.StoredMemory, error) {
+	return nil, nil
+}

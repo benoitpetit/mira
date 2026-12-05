@@ -357,8 +357,8 @@ type duplicateStoreRepo struct {
 	candidate *entities.Candidate
 }
 
-func (r *duplicateStoreRepo) FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error) {
-	return r.candidate, nil
+func (r *duplicateStoreRepo) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint) (*ports.StoredMemory, error) {
+	return &ports.StoredMemory{FingerprintID: r.candidate.Memory.ID.String(), VerbatimID: r.candidate.Verbatim.ID.String(), Type: string(r.candidate.Memory.Type), Kind: string(r.candidate.Verbatim.Kind), FactCount: r.candidate.Memory.FactCount, TokenCount: r.candidate.Verbatim.TokenCount, ModelHash: r.candidate.Memory.ModelHash}, nil
 }
 
 func TestStoreMemoryExactDedupReturnsVerbatimID(t *testing.T) {
@@ -573,4 +573,8 @@ func TestStoreMemoryDoesNotDeduplicateUsingLegacyVectorSearch(t *testing.T) {
 	if out.VerbatimID == old.ID.String() || vs.exactSearchCalls != 0 {
 		t.Fatalf("legacy search used: output=%+v calls=%d", out, vs.exactSearchCalls)
 	}
+}
+
+func (*mockStoreRepository) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint) (*ports.StoredMemory, error) {
+	return nil, nil
 }

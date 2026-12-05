@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -96,21 +95,10 @@ func ValidateContentLength(content string, maxContentLength int) error {
 }
 
 // StoreMemoryOutput contains the output of storing a memory
-type StoreMemoryOutput struct {
-	FingerprintID string `json:"fingerprint_id"`
-	VerbatimID    string `json:"verbatim_id"`
-	Type          string `json:"type"`
-	Kind          string `json:"kind"`
-	FactCount     int    `json:"fact_count"`
-	TokenCount    int    `json:"token_count"`
-	ModelHash     string `json:"model_hash"`
-}
+type StoreMemoryOutput = ports.StoredMemory
 
 // StoreMemory implements the store memory use case
 type StoreMemory struct {
-	// Serializes duplicate lookup and insertion within this interactor instance.
-	// Separate instances or processes require database-level coordination.
-	duplicateMu         sync.Mutex
 	repository          ports.Repository
 	extractor           ports.FingerprintExtractor
 	causalDetector      ports.CausalRelationDetector
@@ -232,30 +220,24 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 	} else {
 		verbatim.Kind = valueobjects.DefaultMemoryKindForType(fp.Type)
 	}
-	if input.Provenance == nil {
-		uc.duplicateMu.Lock()
-		defer uc.duplicateMu.Unlock()
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-	}
-	if finder, ok := uc.repository.(interface {
-		FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error)
-	}); ok && input.Provenance == nil {
-		candidate, err := finder.FindDuplicate(ctx, verbatim, fp)
-		if err != nil {
-			return nil, fmt.Errorf("failed to find duplicate: %w", err)
-		}
-		if candidate != nil && candidate.Memory != nil && candidate.Verbatim != nil {
-			return &StoreMemoryOutput{FingerprintID: candidate.Memory.ID.String(), VerbatimID: candidate.Verbatim.ID.String(), Type: string(candidate.Memory.Type), Kind: string(candidate.Verbatim.Kind), FactCount: candidate.Memory.FactCount, TokenCount: candidate.Verbatim.TokenCount, ModelHash: candidate.Memory.ModelHash}, nil
-		}
-	}
 	recentFingerprints, causalEdges := prepareCausalRelations(ctx, uc.repository, fp, verbatim, input.Content, uc.causalDetector, uc.logger)
 
 	// 3. Atomic transaction for T0, T1, T2 storage
 	tx, err := uc.repository.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+
+	existing, err := uc.repository.ClaimMemoryTx(ctx, tx, verbatim, fp)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("failed to claim memory identity: %w", err)
+	}
+	if existing != nil {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("failed to commit capture: %w", err)
+		}
+		return existing, nil
 	}
 
 	// Store T0

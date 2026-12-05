@@ -15,6 +15,7 @@ import (
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
+	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
 
@@ -2713,23 +2714,22 @@ func TestFindDuplicateMatchesEffectiveMetadata(t *testing.T) {
 	testFindDuplicateMatchesEffectiveMetadata(t, repo)
 }
 
-func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo interface {
-	StoreVerbatim(context.Context, *entities.Verbatim) error
-	StoreFingerprint(context.Context, *entities.Fingerprint) error
-	FindDuplicate(context.Context, *entities.Verbatim, *entities.Fingerprint) (*entities.Candidate, error)
-}) {
-	finder := repo
+func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo ports.Repository) {
 	ctx := context.Background()
+	probe := func(v *entities.Verbatim, f *entities.Fingerprint) (*ports.StoredMemory, error) {
+		tx, err := repo.Begin()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		return repo.ClaimMemoryTx(ctx, tx, v, f)
+	}
 	room := "facts"
-	v := entities.NewVerbatim("duplicate metadata", "dedup", &room)
+	v := entities.NewVerbatim("duplicate metadata", uuid.NewString(), &room)
 	v.Kind = valueobjects.KindKnowledge
 	model := entities.NewEmbeddingModel("dedup-test", 3)
-	if registry, ok := any(repo).(interface {
-		RegisterModel(context.Context, *entities.EmbeddingModel) error
-	}); ok {
-		if err := registry.RegisterModel(ctx, model); err != nil {
-			t.Fatal(err)
-		}
+	if err := repo.RegisterModel(ctx, model); err != nil {
+		t.Fatal(err)
 	}
 	fp := entities.NewFingerprint(v.ID, valueobjects.TypeFact, model.ModelHash)
 	if err := repo.StoreVerbatim(ctx, v); err != nil {
@@ -2738,32 +2738,32 @@ func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo interface {
 	if err := repo.StoreFingerprint(ctx, fp); err != nil {
 		t.Fatal(err)
 	}
-	got, err := finder.FindDuplicate(ctx, v, fp)
-	if err != nil || got == nil || got.Memory.ID != fp.ID {
+	got, err := probe(v, fp)
+	if err != nil || got == nil || got.FingerprintID != fp.ID.String() {
 		t.Fatalf("exact match = %v, %v", got, err)
 	}
 	other := *v
 	other.Room = nil
-	got, err = finder.FindDuplicate(ctx, &other, fp)
+	got, err = probe(&other, fp)
 	if err != nil || got != nil {
 		t.Fatalf("null room matched: %v, %v", got, err)
 	}
 	other = *v
 	other.Kind = valueobjects.KindTask
-	got, err = finder.FindDuplicate(ctx, &other, fp)
+	got, err = probe(&other, fp)
 	if err != nil || got != nil {
 		t.Fatalf("different kind matched: %v, %v", got, err)
 	}
 	other = *v
 	until := time.Unix(100, 0)
 	other.ValidUntil = &until
-	got, err = finder.FindDuplicate(ctx, &other, fp)
+	got, err = probe(&other, fp)
 	if err != nil || got != nil {
 		t.Fatalf("different period matched: %v, %v", got, err)
 	}
 	otherFP := *fp
 	otherFP.Type = valueobjects.TypeDecision
-	got, err = finder.FindDuplicate(ctx, v, &otherFP)
+	got, err = probe(v, &otherFP)
 	if err != nil || got != nil {
 		t.Fatalf("different type matched: %v, %v", got, err)
 	}

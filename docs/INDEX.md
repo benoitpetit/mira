@@ -44,7 +44,7 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Project-Scoped Storage**: Isolated `.mira/` databases per project with auto-gitignore
 - **Cross-Layer Validation**: T0/T1 coherence checks (entity presence, type/data alignment)
 - **Negation Detection**: EN/FR patterns mark extracted fingerprints with `negated` flag
-- **Exact Deduplication**: Content-hash exact-match prevents storing identical verbatims twice
+- **Exact Deduplication**: Concurrent stores with the same content and effective identity reuse an active memory and retain each capture’s provenance. See [Features](FEATURES.md).
 
 ### Memory Retrieval
 - **Context Budget Allocation (CBA)**: Greedy selector with eight core signals, quality/belief calibration, optional diversity, and estimated token costs

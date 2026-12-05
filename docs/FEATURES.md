@@ -41,7 +41,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | Embedding LRU Cache | 1000-entry thread-safe cache for query embeddings |
 | Cross-Layer Validation | Soft T0/T1 coherence checks: entity presence, type/data alignment, token ratio sanity |
 | Negation Detection | EN/FR regex patterns (`not`, `pas`, `jamais`…) set `negated=true` on fingerprints |
-| Exact Deduplication | Content-hash exact-match via `SearchExact` prevents storing identical verbatims twice |
+| Exact Deduplication | Stores reuse the active memory with the same redacted content, wing, effective room, kind, type and validity bounds (stored to the second). Each capture appends a provenance event; the scalar metadata keeps the first origin. |
 
 ---
 
@@ -89,7 +89,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | Fallback Vector Store | Transparent HNSW → portable SQL brute-force fallback when index is not ready |
 | Persistent Session Cache | Selected memory IDs survive restarts and expire by TTL |
 | Consolidation Index Coherence | Rebuilds the derived vector index when a consolidation update cannot be applied incrementally |
-| Exact Vector Search | `SearchExact` content-hash matching for deduplication and precise lookups |
+| Exact Vector Search | `SearchExact` content-hash matching for precise lookups |
 | Quality-Aware Recall | Extraction confidence, validation freshness, lifecycle and bounded belief calibration are included before greedy re-normalization |
 
 ---
@@ -134,7 +134,7 @@ change requires restarting a resident daemon with the target configuration.
 
 | Tool | Description |
 |------|-------------|
-| `mira_store` | Store memory with auto-extraction and exact deduplication |
+| `mira_store` | Store memory with auto-extraction; exact retries return the active memory ID and record another capture |
 | `mira_ingest` | Select substantive conversation messages and store history memories |
 | `mira_recall` | Retrieve context via multi-stage pipeline (expansion, hybrid search, clustering, reranker). Supports `session_id` for multi-turn injection |
 | `mira_load` | Load full verbatim by ID |

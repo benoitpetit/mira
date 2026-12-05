@@ -116,6 +116,16 @@ func TestPostgreSQLIntegrationEmbeddingRoundTrip(t *testing.T) {
 }
 
 func TestPostgreSQLIntegrationFindDuplicate(t *testing.T) {
+	repo := postgresIdentityTestRepo(t)
+	testFindDuplicateMatchesEffectiveMetadata(t, repo)
+	var notFound *NotFoundError
+	if err := repo.DeleteVerbatimByID(context.Background(), uuid.New()); !errors.As(err, &notFound) {
+		t.Fatalf("unknown delete: %v", err)
+	}
+}
+
+func postgresIdentityTestRepo(t *testing.T) *PostgreSQLRepository {
+	t.Helper()
 	databaseURL := os.Getenv("MIRA_POSTGRES_URL")
 	if databaseURL == "" {
 		if os.Getenv("MIRA_REQUIRE_POSTGRES") == "1" {
@@ -131,10 +141,6 @@ func TestPostgreSQLIntegrationFindDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
-	testFindDuplicateMatchesEffectiveMetadata(t, repo)
-	var notFound *NotFoundError
-	if err := repo.DeleteVerbatimByID(context.Background(), uuid.New()); !errors.As(err, &notFound) {
-		t.Fatalf("unknown delete: %v", err)
-	}
+	t.Cleanup(func() { _ = repo.Close() })
+	return repo
 }

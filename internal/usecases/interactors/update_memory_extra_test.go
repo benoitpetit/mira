@@ -503,3 +503,7 @@ func TestUpdateMemoryAppliesCausalLifecycleInTransaction(t *testing.T) {
 		t.Fatalf("lifecycle transition was not issued through the update transaction: %+v", repo.transitions)
 	}
 }
+
+func (*updateMockRepo) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint) (*ports.StoredMemory, error) {
+	return nil, nil
+}
