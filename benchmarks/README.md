@@ -199,14 +199,18 @@ quality track requests per-query pool diagnostics through
 `RecallWithDiagnostics` and appends one JSON object per line to
 `pool-dump.jsonl` in that directory. Each line records `query_id`, the relevant
 `evidence_ids` and the fixture-ID pools (`dense_ids`, `lexical_ids`,
-`fused_ids`, `scored_ids`, `selected_ids`), the derived flags
+`fused_ids`, `scored_ids`, `pruned_ids`, `selected_ids`), the `fallback_used`
+flag (a broad/fallback-wing search rebuilt the pruned list; in that case
+`pruned_ids` is the final allocator input), and the derived flags
 `evidence_in_dense`, `evidence_in_lexical`, `evidence_in_fused`,
-`evidence_in_scored`, `evidence_selected`, the 1-based
+`evidence_in_scored`, `evidence_in_pruned`, `evidence_selected`, the 1-based
 `first_evidence_rank_fused` / `first_evidence_rank_final` (0 = absent), and
-`oracle_at_5/10/20` (recall from the first k fused candidates). At the end of
-the run stdout prints an aggregate separating `pool_miss_fused`,
-`pool_hit_not_selected`, `selected_hit` and the first-evidence-rank
-histograms.
+`oracle_at_5/10/20` (recall from the first k fused candidates). `pruned_ids`
+captures the state just after the confidence/IQR filter and before the
+allocator. At the end of the run stdout prints an aggregate separating
+`pool_miss_fused`, `fused_not_scored`, `pruned_ejected` (scored but pruned),
+`allocator_ejected` (pruned but not selected), `selected_hit`, `no_evidence`
+and the first-evidence-rank histograms.
 
 ```bash
 MIRA_BENCH_MODEL_DIR=/path/to/all-MiniLM-L6-v2 \

@@ -53,7 +53,12 @@ type RecallPoolDiagnostics struct {
 	LexicalIDs  []string `json:"lexical_ids"`
 	FusedIDs    []string `json:"fused_ids"`
 	ScoredIDs   []string `json:"scored_ids"`
+	PrunedIDs   []string `json:"pruned_ids"`
 	SelectedIDs []string `json:"selected_ids"`
+	// FallbackUsed reports that a broad or fallback-wing search rebuilt the
+	// pruned list. In that case PrunedIDs is the final allocator input, not the
+	// intermediate state captured just after the confidence filter.
+	FallbackUsed bool `json:"fallback_used"`
 }
 
 // RecallMemoryOutput contains the output of recalling memories
@@ -509,11 +514,19 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		diagnostics.ScoredIDs = recallPoolIDs(scored)
 	}
 	pruned := uc.pruneCandidatesWithOptions(scored, input.IncludeLowConfidence)
+	// Snapshot the state at the confidence filter. If a fallback rebuilds the
+	// list, it is replaced below by the final input given to the allocator.
+	var prunedAtFilter []string
+	if diagnostics != nil {
+		prunedAtFilter = recallPoolIDs(pruned)
+	}
+	fallbackUsed := false
 
 	// 4b. Broad fallback search for cross-language or sparse queries
 	if len(pruned) < 3 {
 		broadCandidates, err := uc.vectorStore.Search(ctx, queryVec, uc.maxCandidates*3, input.Wing, input.Room)
 		if err == nil {
+			fallbackUsed = true
 			for _, candidate := range broadCandidates {
 				addRetrievalSource(candidate, "dense")
 			}
@@ -553,6 +566,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			if err != nil {
 				continue
 			}
+			fallbackUsed = true
 			for _, candidate := range fbCandidates {
 				addRetrievalSource(candidate, "dense")
 			}
@@ -606,6 +620,17 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			}
 		}
 		pruned = excludeCandidates(pruned, selectedPreferenceIDs)
+	}
+
+	// Diagnostic-only view of the allocator input. On the normal path this is
+	// the state right after pruning; on a fallback path the list was rebuilt,
+	// so use its final state rather than a misleading intermediate snapshot.
+	if diagnostics != nil {
+		if fallbackUsed {
+			diagnostics.PrunedIDs = recallPoolIDs(pruned)
+		} else {
+			diagnostics.PrunedIDs = prunedAtFilter
+		}
 	}
 
 	// 6. Greedy selection starts with the reserved memories so cross-wing overlap,
@@ -709,6 +734,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	}
 	if diagnostics != nil {
 		diagnostics.SelectedIDs = recallSelectedPoolIDs(selected)
+		diagnostics.FallbackUsed = fallbackUsed
 		output.PoolDiagnostics = diagnostics
 	}
 	return output, nil

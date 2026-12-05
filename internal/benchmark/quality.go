@@ -117,7 +117,9 @@ func RunQualityTrackWithWarmupsProgress(ctx context.Context, app *mira.Applicati
 					mapPoolIDs(out.PoolDiagnostics.LexicalIDs, stableIDs),
 					mapPoolIDs(out.PoolDiagnostics.FusedIDs, stableIDs),
 					mapPoolIDs(out.PoolDiagnostics.ScoredIDs, stableIDs),
+					mapPoolIDs(out.PoolDiagnostics.PrunedIDs, stableIDs),
 					mapPoolIDs(out.PoolDiagnostics.SelectedIDs, stableIDs),
+					out.PoolDiagnostics.FallbackUsed,
 				))
 			}
 		}

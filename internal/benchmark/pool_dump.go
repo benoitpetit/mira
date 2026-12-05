@@ -27,11 +27,14 @@ type poolDumpRecord struct {
 	LexicalIDs             []string `json:"lexical_ids"`
 	FusedIDs               []string `json:"fused_ids"`
 	ScoredIDs              []string `json:"scored_ids"`
+	PrunedIDs              []string `json:"pruned_ids"`
 	SelectedIDs            []string `json:"selected_ids"`
+	FallbackUsed           bool     `json:"fallback_used"`
 	EvidenceInDense        bool     `json:"evidence_in_dense"`
 	EvidenceInLexical      bool     `json:"evidence_in_lexical"`
 	EvidenceInFused        bool     `json:"evidence_in_fused"`
 	EvidenceInScored       bool     `json:"evidence_in_scored"`
+	EvidenceInPruned       bool     `json:"evidence_in_pruned"`
 	EvidenceSelected       bool     `json:"evidence_selected"`
 	FirstEvidenceRankFused int      `json:"first_evidence_rank_fused"`
 	FirstEvidenceRankFinal int      `json:"first_evidence_rank_final"`
@@ -45,7 +48,9 @@ type poolDumpRecord struct {
 type poolDumpSummary struct {
 	QueryCount         int
 	PoolMissFused      int
-	PoolHitNotSelected int
+	FusedNotScored     int
+	PrunedEjected      int
+	AllocatorEjected   int
 	SelectedHit        int
 	SkippedNoEvidence  int
 	FinalRankHistogram map[string]int
@@ -86,8 +91,8 @@ func formatRankHistogram(histogram map[string]int) string {
 }
 
 func (s poolDumpSummary) String() string {
-	return fmt.Sprintf("pool_miss_fused=%d ; pool_hit_not_selected=%d ; selected_hit=%d ; first_evidence_rank histogram: %s ; first_evidence_rank_fused histogram: %s (queries=%d, no_evidence=%d)",
-		s.PoolMissFused, s.PoolHitNotSelected, s.SelectedHit,
+	return fmt.Sprintf("pool_miss_fused=%d ; fused_not_scored=%d ; pruned_ejected=%d ; allocator_ejected=%d ; selected_hit=%d ; first_evidence_rank histogram: %s ; first_evidence_rank_fused histogram: %s (queries=%d, no_evidence=%d)",
+		s.PoolMissFused, s.FusedNotScored, s.PrunedEjected, s.AllocatorEjected, s.SelectedHit,
 		formatRankHistogram(s.FinalRankHistogram), formatRankHistogram(s.FusedRankHistogram),
 		s.QueryCount, s.SkippedNoEvidence)
 }
@@ -156,7 +161,7 @@ func oracleRecallAt(pool []string, evidence map[string]bool, relevant, k int) fl
 
 // buildPoolDumpRecord computes all derived fields from one query's judgments
 // and already fixture-mapped pool lists.
-func buildPoolDumpRecord(queryID string, judgments []Judgment, dense, lexical, fused, scored, selected []string) poolDumpRecord {
+func buildPoolDumpRecord(queryID string, judgments []Judgment, dense, lexical, fused, scored, pruned, selected []string, fallbackUsed bool) poolDumpRecord {
 	evidenceIDs := relevantEvidenceIDs(judgments)
 	evidence := make(map[string]bool, len(evidenceIDs))
 	for _, id := range evidenceIDs {
@@ -169,11 +174,14 @@ func buildPoolDumpRecord(queryID string, judgments []Judgment, dense, lexical, f
 		LexicalIDs:             lexical,
 		FusedIDs:               fused,
 		ScoredIDs:              scored,
+		PrunedIDs:              pruned,
 		SelectedIDs:            selected,
+		FallbackUsed:           fallbackUsed,
 		EvidenceInDense:        containsEvidence(dense, evidence),
 		EvidenceInLexical:      containsEvidence(lexical, evidence),
 		EvidenceInFused:        containsEvidence(fused, evidence),
 		EvidenceInScored:       containsEvidence(scored, evidence),
+		EvidenceInPruned:       containsEvidence(pruned, evidence),
 		EvidenceSelected:       containsEvidence(selected, evidence),
 		FirstEvidenceRankFused: firstEvidenceRank(fused, evidence),
 		FirstEvidenceRankFinal: firstEvidenceRank(selected, evidence),
@@ -197,8 +205,15 @@ func summarizePoolDump(records []poolDumpRecord) poolDumpSummary {
 		switch {
 		case !record.EvidenceInFused:
 			summary.PoolMissFused++
+		case !record.EvidenceInScored:
+			// Dropped by exclusion/validity/kind filters or clustering, before
+			// the confidence filter. Kept as a guard so the five headline
+			// categories stay mutually exclusive on any dataset.
+			summary.FusedNotScored++
+		case !record.EvidenceInPruned:
+			summary.PrunedEjected++
 		case !record.EvidenceSelected:
-			summary.PoolHitNotSelected++
+			summary.AllocatorEjected++
 		default:
 			summary.SelectedHit++
 		}

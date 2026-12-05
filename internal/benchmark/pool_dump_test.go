@@ -36,13 +36,18 @@ func TestPoolDumpRecordComputesEvidenceFlagsAndOracles(t *testing.T) {
 		[]string{"x", "e2"},
 		[]string{"e1", "x", "x", "x", "x", "x", "e2"},
 		[]string{"e1", "x", "x", "x", "x", "x", "e2"},
+		[]string{"e1", "x", "x", "x", "x", "x", "e2"},
 		[]string{"e1"},
+		false,
 	)
 	if got, want := strings.Join(record.EvidenceIDs, ","), "e1,e2"; got != want {
 		t.Fatalf("EvidenceIDs = %q, want %q", got, want)
 	}
-	if !record.EvidenceInDense || !record.EvidenceInLexical || !record.EvidenceInFused || !record.EvidenceInScored || !record.EvidenceSelected {
+	if !record.EvidenceInDense || !record.EvidenceInLexical || !record.EvidenceInFused || !record.EvidenceInScored || !record.EvidenceInPruned || !record.EvidenceSelected {
 		t.Fatalf("expected every evidence flag to be true, got %+v", record)
+	}
+	if record.FallbackUsed {
+		t.Error("FallbackUsed = true on the normal path")
 	}
 	if record.FirstEvidenceRankFused != 1 || record.FirstEvidenceRankFinal != 1 {
 		t.Fatalf("ranks fused/final = %d/%d, want 1/1", record.FirstEvidenceRankFused, record.FirstEvidenceRankFinal)
@@ -52,20 +57,29 @@ func TestPoolDumpRecordComputesEvidenceFlagsAndOracles(t *testing.T) {
 	}
 }
 
-func TestSummarizePoolDumpSeparatesPoolMissFromSelectionMiss(t *testing.T) {
+func TestSummarizePoolDumpSeparatesPruningFromAllocatorMisses(t *testing.T) {
 	records := []poolDumpRecord{
-		{QueryID: "q1", EvidenceIDs: []string{"e1", "e2"}, EvidenceInFused: true, EvidenceSelected: true, FirstEvidenceRankFused: 1, FirstEvidenceRankFinal: 1},
-		{QueryID: "q2", EvidenceIDs: []string{"e3"}, FirstEvidenceRankFused: 0, FirstEvidenceRankFinal: 0},
-		{QueryID: "q3", EvidenceIDs: []string{"e4"}, EvidenceInFused: true, FirstEvidenceRankFused: 2, FirstEvidenceRankFinal: 0},
-		{QueryID: "q4", EvidenceIDs: []string{"e5"}, EvidenceInFused: true, EvidenceSelected: true, FirstEvidenceRankFused: 7, FirstEvidenceRankFinal: 13},
-		{QueryID: "q5"},
+		// no_evidence: no relevant judgment at all.
+		{QueryID: "q1"},
+		// pool_miss_fused: absent from the fused pool.
+		{QueryID: "q2", EvidenceIDs: []string{"e1"}},
+		// fused_not_scored: in the fused pool but dropped before scoring.
+		{QueryID: "q3", EvidenceIDs: []string{"e2"}, EvidenceInFused: true},
+		// pruned_ejected: scored but dropped by the confidence/IQR filter.
+		{QueryID: "q4", EvidenceIDs: []string{"e3"}, EvidenceInFused: true, EvidenceInScored: true, FirstEvidenceRankFused: 3},
+		// allocator_ejected: survived pruning but was not selected.
+		{QueryID: "q5", EvidenceIDs: []string{"e4"}, EvidenceInFused: true, EvidenceInScored: true, EvidenceInPruned: true, FirstEvidenceRankFused: 5},
+		// selected_hit: selected, with a final rank in the 11-20 bucket.
+		{QueryID: "q6", EvidenceIDs: []string{"e5"}, EvidenceInFused: true, EvidenceInScored: true, EvidenceInPruned: true, EvidenceSelected: true, FirstEvidenceRankFused: 7, FirstEvidenceRankFinal: 13},
+		{QueryID: "q7", EvidenceIDs: []string{"e6"}, EvidenceInFused: true, EvidenceInScored: true, EvidenceInPruned: true, EvidenceSelected: true, FirstEvidenceRankFused: 4, FirstEvidenceRankFinal: 4},
 	}
 	summary := summarizePoolDump(records)
-	if summary.PoolMissFused != 1 || summary.PoolHitNotSelected != 1 || summary.SelectedHit != 2 {
-		t.Fatalf("summary counters = %+v, want miss=1 hit_not_selected=1 selected_hit=2", summary)
+	if summary.SkippedNoEvidence != 1 || summary.PoolMissFused != 1 || summary.FusedNotScored != 1 ||
+		summary.PrunedEjected != 1 || summary.AllocatorEjected != 1 || summary.SelectedHit != 2 {
+		t.Fatalf("mutually exclusive categories are wrong: %+v", summary)
 	}
-	if summary.SkippedNoEvidence != 1 {
-		t.Errorf("SkippedNoEvidence = %d, want 1", summary.SkippedNoEvidence)
+	if total := summary.SkippedNoEvidence + summary.PoolMissFused + summary.FusedNotScored + summary.PrunedEjected + summary.AllocatorEjected + summary.SelectedHit; total != len(records) {
+		t.Fatalf("category total = %d, want %d (must partition all queries)", total, len(records))
 	}
 	checks := []struct {
 		hist map[string]int
@@ -74,10 +88,10 @@ func TestSummarizePoolDumpSeparatesPoolMissFromSelectionMiss(t *testing.T) {
 	}{
 		{summary.FinalRankHistogram, "1-5", 1},
 		{summary.FinalRankHistogram, "11-20", 1},
-		{summary.FinalRankHistogram, "none", 2},
-		{summary.FusedRankHistogram, "1-5", 2},
+		{summary.FinalRankHistogram, "none", 4},
+		{summary.FusedRankHistogram, "1-5", 3},
 		{summary.FusedRankHistogram, "6-10", 1},
-		{summary.FusedRankHistogram, "none", 1},
+		{summary.FusedRankHistogram, "none", 2},
 	}
 	for _, check := range checks {
 		if got := check.hist[check.key]; got != check.want {
@@ -85,10 +99,17 @@ func TestSummarizePoolDumpSeparatesPoolMissFromSelectionMiss(t *testing.T) {
 		}
 	}
 	text := summary.String()
-	for _, fragment := range []string{"pool_miss_fused=1", "pool_hit_not_selected=1", "selected_hit=2", "first_evidence_rank histogram", "1-5=1", "none=2"} {
+	for _, fragment := range []string{
+		"pool_miss_fused=1", "fused_not_scored=1", "pruned_ejected=1",
+		"allocator_ejected=1", "selected_hit=2", "first_evidence_rank histogram",
+		"11-20=1", "none=4", "no_evidence=1",
+	} {
 		if !strings.Contains(text, fragment) {
 			t.Errorf("summary text %q missing %q", text, fragment)
 		}
+	}
+	if strings.Contains(text, "pool_hit_not_selected") {
+		t.Errorf("summary text still contains the coarse counter: %q", text)
 	}
 }
 
@@ -100,7 +121,7 @@ func TestPoolDumpCollectorWritesOneJSONLinePerQuery(t *testing.T) {
 	}
 	for _, record := range []poolDumpRecord{
 		{QueryID: "q1", EvidenceIDs: []string{"e1"}, EvidenceInFused: true, EvidenceSelected: true, FirstEvidenceRankFused: 1, FirstEvidenceRankFinal: 1, OracleAt5: 1},
-		{QueryID: "q2", EvidenceIDs: []string{"e2"}, FirstEvidenceRankFused: 0, FirstEvidenceRankFinal: 0},
+		{QueryID: "q2", EvidenceIDs: []string{"e2"}, FirstEvidenceRankFused: 0, FirstEvidenceRankFinal: 0, FallbackUsed: true},
 	} {
 		collector.add(record)
 	}
@@ -127,8 +148,15 @@ func TestPoolDumpCollectorWritesOneJSONLinePerQuery(t *testing.T) {
 	if len(lines) != 2 || lines[0].QueryID != "q1" || lines[1].QueryID != "q2" {
 		t.Fatalf("dump records = %+v, want q1 and q2", lines)
 	}
-	if !lines[0].EvidenceSelected || lines[1].EvidenceInFused {
+	if !lines[0].EvidenceSelected || lines[1].EvidenceInFused || !lines[1].FallbackUsed {
 		t.Fatalf("dump flags were not persisted: %+v", lines)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "pool-dump.jsonl"))
+	if err != nil {
+		t.Fatalf("read dump: %v", err)
+	}
+	if !strings.Contains(string(raw), "\"pruned_ids\"") || !strings.Contains(string(raw), "\"fallback_used\"") {
+		t.Fatalf("dump is missing pruned_ids or fallback_used: %s", raw)
 	}
 }
 
