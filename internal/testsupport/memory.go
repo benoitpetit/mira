@@ -69,6 +69,6 @@ func (v *vector) AddCandidate(_ context.Context, c *entities.Candidate) error {
 	return nil
 }
 
-func (*Fixture) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint) (*ports.StoredMemory, error) {
+func (*Fixture) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint, ports.ClaimMode) (*ports.StoredMemory, error) {
 	return nil, nil
 }

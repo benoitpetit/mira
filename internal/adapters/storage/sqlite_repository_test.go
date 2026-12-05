@@ -2722,7 +2722,7 @@ func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo ports.Reposito
 			return nil, err
 		}
 		defer tx.Rollback()
-		return repo.ClaimMemoryTx(ctx, tx, v, f)
+		return repo.ClaimMemoryTx(ctx, tx, v, f, ports.CaptureMemory)
 	}
 	room := "facts"
 	v := entities.NewVerbatim("duplicate metadata", uuid.NewString(), &room)

@@ -120,7 +120,7 @@ func testIdentityBackfill(t *testing.T, db *sql.DB, pg bool) {
 		v.ValidUntil = until
 		v.NormalizeProvenance()
 		fp := entities.NewFingerprint(v.ID, valueobjects.TypeFact, "model")
-		hit, err := claimMemoryTx(context.Background(), tx, v, fp, pg)
+		hit, err := claimMemoryTx(context.Background(), tx, v, fp, ports.CaptureMemory, pg)
 		if err != nil || hit == nil || hit.VerbatimID != want.String() {
 			t.Fatalf("canonical owner: %v, want %s, err=%v", hit, want, err)
 		}
@@ -155,7 +155,7 @@ func testConcurrentClaims(t *testing.T, first, second ports.Repository) {
 			return uuid.Nil, err
 		}
 		defer tx.Rollback()
-		hit, err := r.ClaimMemoryTx(ctx, tx, v, fp)
+		hit, err := r.ClaimMemoryTx(ctx, tx, v, fp, ports.CaptureMemory)
 		if err != nil {
 			return uuid.Nil, err
 		}

@@ -41,7 +41,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | Embedding LRU Cache | 1000-entry thread-safe cache for query embeddings |
 | Cross-Layer Validation | Soft T0/T1 coherence checks: entity presence, type/data alignment, token ratio sanity |
 | Negation Detection | EN/FR regex patterns (`not`, `pas`, `jamais`…) set `negated=true` on fingerprints |
-| Exact Deduplication | Stores reuse the active memory with the same redacted content, wing, effective room, kind, type and validity bounds (stored to the second). Each capture appends a provenance event; the scalar metadata keeps the first origin. |
+| Exact Deduplication | Stores reuse the active memory with the same redacted content, wing, effective room, kind, type and validity bounds (stored to the second). Each capture appends a provenance event; the scalar metadata keeps the first origin. Updating a memory to an identity held by another active memory fails and leaves both intact. |
 
 ---
 

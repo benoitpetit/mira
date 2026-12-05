@@ -11,18 +11,18 @@ import (
 	"github.com/google/uuid"
 )
 
-func (*SQLiteRepository) ClaimMemoryTx(ctx context.Context, tx *sql.Tx, v *entities.Verbatim, f *entities.Fingerprint) (*ports.StoredMemory, error) {
-	return claimMemoryTx(ctx, tx, v, f, false)
+func (*SQLiteRepository) ClaimMemoryTx(ctx context.Context, tx *sql.Tx, v *entities.Verbatim, f *entities.Fingerprint, mode ports.ClaimMode) (*ports.StoredMemory, error) {
+	return claimMemoryTx(ctx, tx, v, f, mode, false)
 }
-func (*PostgreSQLRepository) ClaimMemoryTx(ctx context.Context, tx *sql.Tx, v *entities.Verbatim, f *entities.Fingerprint) (*ports.StoredMemory, error) {
-	return claimMemoryTx(ctx, tx, v, f, true)
+func (*PostgreSQLRepository) ClaimMemoryTx(ctx context.Context, tx *sql.Tx, v *entities.Verbatim, f *entities.Fingerprint, mode ports.ClaimMode) (*ports.StoredMemory, error) {
+	return claimMemoryTx(ctx, tx, v, f, mode, true)
 }
 
-// The upsert is the first statement: it takes SQLite's writer lock or locks
+// The upsert takes SQLite's writer lock or locks
 // the particular PostgreSQL identity until commit. A separate SELECT then
 // sees the preceding writer's commit under READ COMMITTED. Resolve against
 // live evidence, since legacy duplicates can outlive an owner or change state.
-func claimMemoryTx(ctx context.Context, tx *sql.Tx, v *entities.Verbatim, f *entities.Fingerprint, pg bool) (*ports.StoredMemory, error) {
+func claimMemoryTx(ctx context.Context, tx *sql.Tx, v *entities.Verbatim, f *entities.Fingerprint, mode ports.ClaimMode, pg bool) (*ports.StoredMemory, error) {
 	keyExpr := `json_array($1,$2,$3,$4,$5,CAST($6 AS REAL),CAST($7 AS REAL))`
 	match := `v.content=$1 AND v.wing=$2 AND v.room IS $3 AND v.kind=$4 AND f.ftype=$5 AND v.valid_from IS $6 AND v.valid_until IS $7`
 	if pg {
@@ -52,6 +52,9 @@ func claimMemoryTx(ctx context.Context, tx *sql.Tx, v *entities.Verbatim, f *ent
 		return nil, err
 	}
 	found := err == nil
+	if found && mode == ports.ReplaceMemory {
+		return nil, fmt.Errorf("active memory %s already owns the replacement identity", owner)
+	}
 	if !found {
 		owner = v.ID
 	}

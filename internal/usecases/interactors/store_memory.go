@@ -228,7 +228,7 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 
-	existing, err := uc.repository.ClaimMemoryTx(ctx, tx, verbatim, fp)
+	existing, err := uc.repository.ClaimMemoryTx(ctx, tx, verbatim, fp, ports.CaptureMemory)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("failed to claim memory identity: %w", err)

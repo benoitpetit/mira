@@ -357,7 +357,7 @@ type duplicateStoreRepo struct {
 	candidate *entities.Candidate
 }
 
-func (r *duplicateStoreRepo) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint) (*ports.StoredMemory, error) {
+func (r *duplicateStoreRepo) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint, ports.ClaimMode) (*ports.StoredMemory, error) {
 	return &ports.StoredMemory{FingerprintID: r.candidate.Memory.ID.String(), VerbatimID: r.candidate.Verbatim.ID.String(), Type: string(r.candidate.Memory.Type), Kind: string(r.candidate.Verbatim.Kind), FactCount: r.candidate.Memory.FactCount, TokenCount: r.candidate.Verbatim.TokenCount, ModelHash: r.candidate.Memory.ModelHash}, nil
 }
 
@@ -575,6 +575,6 @@ func TestStoreMemoryDoesNotDeduplicateUsingLegacyVectorSearch(t *testing.T) {
 	}
 }
 
-func (*mockStoreRepository) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint) (*ports.StoredMemory, error) {
+func (*mockStoreRepository) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint, ports.ClaimMode) (*ports.StoredMemory, error) {
 	return nil, nil
 }

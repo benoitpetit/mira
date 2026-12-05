@@ -49,7 +49,8 @@ func TestStoreDeleteIntegrationSQLite(t *testing.T) {
 	testStoreDeleteIntegration(t, repo)
 }
 
-func TestStoreDeleteIntegrationPostgres(t *testing.T) {
+func openIntegrationPostgres(t *testing.T) *storage.PostgreSQLRepository {
+	t.Helper()
 	raw := os.Getenv("MIRA_POSTGRES_URL")
 	if raw == "" {
 		if os.Getenv("MIRA_REQUIRE_POSTGRES") == "1" {
@@ -65,7 +66,11 @@ func TestStoreDeleteIntegrationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+	t.Cleanup(func() { _ = repo.Close() })
+	return repo
+}
+func TestStoreDeleteIntegrationPostgres(t *testing.T) {
+	repo := openIntegrationPostgres(t)
 	testStoreDeleteIntegration(t, repo)
 	testConcurrentStore(t, repo, repo)
 }
