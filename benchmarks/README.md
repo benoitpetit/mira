@@ -192,6 +192,39 @@ does not permit a commercial benchmark run under that license. If an external
 embedding endpoint is configured, benchmark conversation text and queries are
 sent to that endpoint.
 
+### Local pool dump (diagnostic only)
+
+`MIRA_BENCH_POOL_DUMP` is an opt-in path to a **local** directory. When set, the
+quality track requests per-query pool diagnostics through
+`RecallWithDiagnostics` and appends one JSON object per line to
+`pool-dump.jsonl` in that directory. Each line records `query_id`, the relevant
+`evidence_ids` and the fixture-ID pools (`dense_ids`, `lexical_ids`,
+`fused_ids`, `scored_ids`, `selected_ids`), the derived flags
+`evidence_in_dense`, `evidence_in_lexical`, `evidence_in_fused`,
+`evidence_in_scored`, `evidence_selected`, the 1-based
+`first_evidence_rank_fused` / `first_evidence_rank_final` (0 = absent), and
+`oracle_at_5/10/20` (recall from the first k fused candidates). At the end of
+the run stdout prints an aggregate separating `pool_miss_fused`,
+`pool_hit_not_selected`, `selected_hit` and the first-evidence-rank
+histograms.
+
+```bash
+MIRA_BENCH_MODEL_DIR=/path/to/all-MiniLM-L6-v2 \
+MIRA_BENCH_POOL_DUMP=/tmp/local-pool-dump \
+go run -tags fts5 ./cmd/mira-benchmark evaluate \
+  --dataset locomo --data-dir benchmarks/data/locomo \
+  --profile smoke --sample-queries 2 \
+  --out-dir benchmarks/results
+```
+
+The dump directory must be outside `--out-dir` (or `--output` for `run`);
+otherwise the command fails. Dump files are never part of the report, never
+listed in its schema, and never published. **Local only — do not publish any
+text, IDs, or judgement derived from this dump**, especially from LoCoMo or
+other licensed conversation datasets. Tracing does not change scoring, pool
+sizes, budget, or ranking: report metrics with and without the dump must be
+identical. Leave the variable unset for normal runs.
+
 ## Comparisons
 
 The first release intentionally has no competitor leaderboard. A meaningful

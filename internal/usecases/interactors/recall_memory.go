@@ -38,6 +38,22 @@ type RecallMemoryInput struct {
 	SessionID            *string
 	ExcludeMemoryIDs     []uuid.UUID
 	IncludeLowConfidence bool
+	// TracePools opts into a local-only diagnostic trace of the ordered pool
+	// UUIDs. It is false for every normal caller and changes no scoring,
+	// filtering, budget or ranking decision.
+	TracePools bool
+}
+
+// RecallPoolDiagnostics records the ordered verbatim UUIDs observed at each
+// pool stage of one recall. It exists to distinguish "evidence never entered
+// the pool" from "evidence entered the pool but was not selected". It is a
+// debugging instrument, not a public benchmark result.
+type RecallPoolDiagnostics struct {
+	DenseIDs    []string `json:"dense_ids"`
+	LexicalIDs  []string `json:"lexical_ids"`
+	FusedIDs    []string `json:"fused_ids"`
+	ScoredIDs   []string `json:"scored_ids"`
+	SelectedIDs []string `json:"selected_ids"`
 }
 
 // RecallMemoryOutput contains the output of recalling memories
@@ -47,6 +63,33 @@ type RecallMemoryOutput struct {
 	TotalTokens int     `json:"total_tokens"`
 	BudgetUnit  string  `json:"budget_unit"`
 	BudgetUsed  float64 `json:"budget_used"`
+	// PoolDiagnostics is nil unless RecallMemoryInput.TracePools was set.
+	PoolDiagnostics *RecallPoolDiagnostics `json:"pool_diagnostics,omitempty"`
+}
+
+// recallPoolIDs snapshots verbatim UUIDs in their current order. Verbatim IDs
+// are the stable identity used by fixture harnesses to map results back to
+// dataset IDs. Nil entries are skipped; nothing is reordered or deduplicated.
+func recallPoolIDs(candidates []*entities.Candidate) []string {
+	ids := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate == nil || candidate.Verbatim == nil {
+			continue
+		}
+		ids = append(ids, candidate.Verbatim.ID.String())
+	}
+	return ids
+}
+
+func recallSelectedPoolIDs(selected []*valueobjects.SelectedMemory) []string {
+	ids := make([]string, 0, len(selected))
+	for _, memory := range selected {
+		if memory == nil {
+			continue
+		}
+		ids = append(ids, memory.VerbatimID.String())
+	}
+	return ids
 }
 
 // embeddingCache is an LRU cache to avoid re-computations (thread-safe)
@@ -427,6 +470,16 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		return nil, err
 	}
 
+	// Diagnostic snapshots are taken only after the parallel searches joined,
+	// never inside the goroutines, and never when tracing is disabled.
+	var diagnostics *RecallPoolDiagnostics
+	if input.TracePools {
+		diagnostics = &RecallPoolDiagnostics{
+			DenseIDs:   recallPoolIDs(denseCandidates),
+			LexicalIDs: recallPoolIDs(lexicalCandidates),
+		}
+	}
+
 	// 2b. RRF fusion
 	candidates := denseCandidates
 	if uc.enableFTS5 && len(lexicalCandidates) > 0 {
@@ -435,6 +488,9 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		for _, candidate := range denseCandidates {
 			addRetrievalSource(candidate, "dense")
 		}
+	}
+	if diagnostics != nil {
+		diagnostics.FusedIDs = recallPoolIDs(candidates)
 	}
 	candidates = excludeCandidates(candidates, input.ExcludeMemoryIDs)
 	// Historical or scheduled facts are kept in storage, but never consume the
@@ -448,6 +504,9 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	scored := uc.scoreCandidates(candidates, queryVec, tagBoostIDs)
 	if uc.searchTimeClusteringEnabled {
 		scored = selectClusterRepresentatives(clusterCandidates(scored, uc.searchTimeClusteringThreshold))
+	}
+	if diagnostics != nil {
+		diagnostics.ScoredIDs = recallPoolIDs(scored)
 	}
 	pruned := uc.pruneCandidatesWithOptions(scored, input.IncludeLowConfidence)
 
@@ -642,12 +701,17 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		}
 	}
 
-	return &RecallMemoryOutput{
+	output := &RecallMemoryOutput{
 		Memories:    selected,
 		TotalTokens: totalTokens,
 		BudgetUnit:  "estimated_tokens",
 		BudgetUsed:  budgetUsed,
-	}, nil
+	}
+	if diagnostics != nil {
+		diagnostics.SelectedIDs = recallSelectedPoolIDs(selected)
+		output.PoolDiagnostics = diagnostics
+	}
+	return output, nil
 }
 
 // relevanceSlotBudgetShare is the part of the budget reserved for the

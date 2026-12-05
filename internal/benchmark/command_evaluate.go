@@ -52,6 +52,9 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	if strings.TrimSpace(*outputDir) == "" {
 		return fmt.Errorf("--out-dir is required")
 	}
+	if err := validatePoolDumpOutsideReport(*outputDir); err != nil {
+		return err
+	}
 	if profileName == "mini" && name != "longmemeval" {
 		return fmt.Errorf("the mini diagnostic profile currently supports only LongMemEval")
 	}

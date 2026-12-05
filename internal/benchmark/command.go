@@ -127,6 +127,9 @@ func runBenchmark(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if *outputPath == "" {
 		return fmt.Errorf("--output is required")
 	}
+	if err := validatePoolDumpOutsideReport(filepath.Dir(*outputPath)); err != nil {
+		return err
+	}
 	if *trackName != "all" && *trackName != "quality" && *trackName != "performance" {
 		return fmt.Errorf("unknown track %q", *trackName)
 	}
