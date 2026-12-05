@@ -222,8 +222,9 @@ otherwise the command fails. Dump files are never part of the report, never
 listed in its schema, and never published. **Local only — do not publish any
 text, IDs, or judgement derived from this dump**, especially from LoCoMo or
 other licensed conversation datasets. Tracing does not change scoring, pool
-sizes, budget, or ranking: report metrics with and without the dump must be
-identical. Leave the variable unset for normal runs.
+sizes, budget, or ranking: recall metrics with and without the dump are
+identical. Per-query latency samples include the local diagnosis write, so
+leave the variable unset for timing runs and for normal runs.
 
 ## Comparisons
 
