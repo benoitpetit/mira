@@ -2327,7 +2327,7 @@ func TestRevocationRetryDoesNotTouchMovedSource(t *testing.T) {
 	}
 }
 
-func TestRevocationRejectsUnrelatedContestedSynthesis(t *testing.T) {
+func TestRevocationAcceptsIndependentlyContestedSynthesis(t *testing.T) {
 	ctx := context.Background()
 	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
 	if err != nil {
@@ -2351,12 +2351,57 @@ func TestRevocationRejectsUnrelatedContestedSynthesis(t *testing.T) {
 	if err = repo.SetVerbatimLifecycle(ctx, synth.ID, entities.LifecycleContested, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err = interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo)).Execute(ctx, synth.ID); err == nil {
-		t.Fatal("unrelated contested synthesis accepted")
+	uc := interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo))
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatalf("contested synthesis should be revocable: %v", err)
 	}
 	got, err := repo.GetVerbatimByID(ctx, v.ID)
-	if err != nil || got.SupersededBy == nil || *got.SupersededBy != synth.ID {
-		t.Fatalf("source changed: %+v %v", got, err)
+	if err != nil || got.LifecycleState != entities.LifecycleActive {
+		t.Fatalf("source not restored: %+v %v", got, err)
+	}
+	got, err = repo.GetVerbatimByID(ctx, synth.ID)
+	if err != nil || got.LifecycleState != entities.LifecycleContested || got.Metadata["consolidation_revoked"] != true {
+		t.Fatalf("synthesis evidence or revocation marker lost: %+v %v", got, err)
+	}
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+}
+
+func TestRevocationRestoresEligibleSourceAndReportsMovedSource(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	a := entities.NewVerbatim("eligible", "wing", nil)
+	b := entities.NewVerbatim("moved", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{a.ID.String(), b.ID.String()}
+	for _, v := range []*entities.Verbatim{a, b, synth} {
+		if err = repo.StoreVerbatim(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := uuid.New()
+	if err = repo.SetVerbatimLifecycle(ctx, a.ID, entities.LifecycleSuperseded, &synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, b.ID, entities.LifecycleSuperseded, &other); err != nil {
+		t.Fatal(err)
+	}
+	err = interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo)).Execute(ctx, synth.ID)
+	if err == nil || !strings.Contains(err.Error(), "committed") || !strings.Contains(err.Error(), b.ID.String()) {
+		t.Errorf("expected committed partial outcome identifying skipped source, got %v", err)
+	}
+	got, e := repo.GetVerbatimByID(ctx, a.ID)
+	if e != nil || got.LifecycleState != entities.LifecycleActive {
+		t.Errorf("eligible source not restored: %+v %v", got, e)
+	}
+	got, e = repo.GetVerbatimByID(ctx, b.ID)
+	if e != nil || got.SupersededBy == nil || *got.SupersededBy != other {
+		t.Errorf("moved source overwritten: %+v %v", got, e)
 	}
 }
 
@@ -2445,7 +2490,7 @@ func TestConcurrentConsolidationRevocationRebuildsAuthoritativeIndex(t *testing.
 	}
 }
 
-func TestRevocationRejectsAlreadyActiveSourceBeforeFirstRevocation(t *testing.T) {
+func TestRevocationReportsAlreadyActiveSourceBeforeFirstRevocation(t *testing.T) {
 	ctx := context.Background()
 	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
 	if err != nil {
@@ -2464,8 +2509,8 @@ func TestRevocationRejectsAlreadyActiveSourceBeforeFirstRevocation(t *testing.T)
 		t.Fatal("source not owned by synthesis was accepted")
 	}
 	got, err := repo.GetVerbatimByID(ctx, synth.ID)
-	if err != nil || got.LifecycleState != entities.LifecycleActive {
-		t.Fatalf("synthesis changed despite failed revocation: %+v %v", got, err)
+	if err != nil || got.LifecycleState != entities.LifecycleContested {
+		t.Fatalf("synthesis revocation not committed: %+v %v", got, err)
 	}
 }
 

@@ -3,6 +3,7 @@ package interactors
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -19,6 +20,25 @@ type consolidationRevocationClaimer interface {
 type consolidationSourceRestorer interface {
 	RestoreConsolidationSourceTx(context.Context, *sql.Tx, uuid.UUID, uuid.UUID) error
 }
+
+// RevocationCommittedError reports a committed partial revocation or a failed
+// post-commit index rebuild. Retrying the same revocation repairs the index.
+type RevocationCommittedError struct {
+	SynthesisID uuid.UUID
+	RestoredIDs []uuid.UUID
+	SkippedIDs  []uuid.UUID
+	RepairError error
+}
+
+func (e *RevocationCommittedError) Error() string {
+	message := fmt.Sprintf("consolidation revocation committed for %s; restored sources: %v; skipped sources: %v", e.SynthesisID, e.RestoredIDs, e.SkippedIDs)
+	if e.RepairError != nil {
+		message += fmt.Sprintf("; vector index repair failed: %v; retry revocation for synthesis %s to rebuild the index", e.RepairError, e.SynthesisID)
+	}
+	return message
+}
+
+func (e *RevocationCommittedError) Unwrap() error { return e.RepairError }
 
 // RevokeConsolidation reactivates the source memories of a synthesis, marks the
 // synthesis contested, then rebuilds the derived vector index. It never deletes evidence.
@@ -86,11 +106,17 @@ func (uc *RevokeConsolidation) Execute(ctx context.Context, synthesizedID uuid.U
 	if err != nil {
 		return fmt.Errorf("claim consolidation revocation: %w", err)
 	}
+	outcome := &RevocationCommittedError{SynthesisID: synthesizedID}
 	if !alreadyRevoked {
 		for _, raw := range ids {
 			if err := restorer.RestoreConsolidationSourceTx(ctx, tx, raw, synthesizedID); err != nil {
+				if errors.Is(err, ports.ErrConsolidationSourceChanged) {
+					outcome.SkippedIDs = append(outcome.SkippedIDs, raw)
+					continue
+				}
 				return err
 			}
+			outcome.RestoredIDs = append(outcome.RestoredIDs, raw)
 		}
 	}
 
@@ -98,7 +124,10 @@ func (uc *RevokeConsolidation) Execute(ctx context.Context, synthesizedID uuid.U
 		return fmt.Errorf("commit consolidation revocation: %w", err)
 	}
 	if err := repairVectorStore(ctx, uc.vectorStore); err != nil {
-		return fmt.Errorf("consolidation revocation committed but vector index repair failed: %w", err)
+		outcome.RepairError = err
+	}
+	if outcome.RepairError != nil || len(outcome.SkippedIDs) > 0 {
+		return outcome
 	}
 	return nil
 }

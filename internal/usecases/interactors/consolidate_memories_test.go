@@ -662,7 +662,7 @@ func TestRevokeConsolidationReportsCommittedRepairFailure(t *testing.T) {
 	repo.verbatims[sourceID] = source
 	repo.fingerprints[uuid.New()] = entities.NewFingerprint(sourceID, valueobjects.TypeFact, "test-model")
 	vectorStore := &mockConsolidateVectorStore{rebuildFunc: func(context.Context) error { return errors.New("rebuild failed") }}
-	if err := NewRevokeConsolidation(repo, vectorStore).Execute(ctx, synthesisID); err == nil || !strings.Contains(err.Error(), "committed") {
+	if err := NewRevokeConsolidation(repo, vectorStore).Execute(ctx, synthesisID); err == nil || !strings.Contains(err.Error(), "committed") || !strings.Contains(err.Error(), "retry") || !strings.Contains(err.Error(), sourceID.String()) {
 		t.Fatalf("expected truthful committed repair error, got %v", err)
 	}
 	if source.LifecycleState != entities.LifecycleActive || synthesis.LifecycleState != entities.LifecycleContested {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
 
@@ -199,7 +200,7 @@ func restoreConsolidationSourceTx(ctx context.Context, tx *sql.Tx, id, synthesis
 		return err
 	}
 	if count != 1 {
-		return fmt.Errorf("consolidation source %s no longer belongs to synthesis %s", id, synthesisID)
+		return fmt.Errorf("%w: source %s, synthesis %s", ports.ErrConsolidationSourceChanged, id, synthesisID)
 	}
 	return updateLifecycle(ctx, tx, id, entities.LifecycleActive, nil, postgres)
 }
@@ -255,14 +256,11 @@ func claimConsolidationRevocationTx(ctx context.Context, tx *sql.Tx, synthesis *
 	if !bytes.Equal(current, expected) {
 		return false, fmt.Errorf("synthesis provenance changed")
 	}
-	if state == entities.LifecycleContested {
-		if metadata["consolidation_revoked"] == true {
-			return true, nil
-		}
-		return false, fmt.Errorf("synthesis was contested without consolidation revocation")
+	if metadata["consolidation_revoked"] == true {
+		return true, nil
 	}
-	if state != entities.LifecycleActive || synthesis.LifecycleState != entities.LifecycleActive || metadata["consolidation_revoked"] == true {
-		return false, fmt.Errorf("synthesis is not active")
+	if state != entities.LifecycleActive && state != entities.LifecycleContested {
+		return false, fmt.Errorf("synthesis is neither active nor contested")
 	}
 	metadata["consolidation_revoked"] = true
 	payload, err := json.Marshal(metadata)
