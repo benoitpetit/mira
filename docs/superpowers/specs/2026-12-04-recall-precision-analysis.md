@@ -150,3 +150,26 @@ inclut zéro sur un run : la preuve solide porte sur la qualité de classement, 
 nombre de hits dans le top-5. Latence p50 366 → 380 ms (+3,7 %, negligible). Décision : conserver
 le Lot B. Piste suivante : instrumenter le pool pour localiser les 52,7 % de requêtes sans hit,
 plutôt que d'élargir aveuglément le pool.
+
+## 8. Instrumentation du pool — diagnostic définitif (5 décembre)
+
+Un dump local par requête (optionnel, `MIRA_BENCH_POOL_DUMP`, jamais publié) a été ajouté en Phase 0
+(commit `9165f5d`, affiné `3e0d5e3`). Sur **500 questions LoCoMo appariées**, avec le scoring Lot B
+en place :
+
+| Catégorie | Nombre / 500 | Part |
+|---|---|---|
+| Preuve jamais dans la fusion (`pool_miss_fused`) | 31 | 6,2 % |
+| Perdue au scoring/clustering (`fused_not_scored`) | **0** | 0 % |
+| Perdue à l'élagage IQR (`pruned_ejected`) | **0** | 0 % |
+| Perdue à l'**allocator** (`allocator_ejected`) | **231** | **46,2 %** |
+| Preuve sélectionnée (`selected_hit`) | 238 | 47,6 % |
+
+Parmi les 238 sélectionnées, 125 sont dans le top-5 final, 113 au-delà. Le rang de la première
+preuve dans la fusion est >20 pour 248 requêtes — mais l'allocator en récupère une partie.
+
+**Conclusion** : la recherche (dense + lexical + RRF), le clustering et l'élagage ne sont pas les
+goulots. **Le greedy `Score / coût` de l'allocator éjecte près de la moitié des preuves disponibles.**
+Le reranking sémantique n'est donc pas le premier geste utile : il faut d'abord corriger la
+sélection. Deux variantes ciblées sont mesurées appariément : (S) réserve de 15 % triée par
+`Relevance` au lieu du `Score` final, (C) estimateur de coût `runes/4.0` au lieu de `/3.5`.
