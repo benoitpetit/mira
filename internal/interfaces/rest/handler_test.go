@@ -494,6 +494,20 @@ func TestHandleRecall_Success(t *testing.T) {
 	}
 }
 
+func TestHandleRecallPassesHistoricalAt(t *testing.T) {
+	s := newSuite(t)
+	want := time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC)
+	resp := s.post("/api/v1/memories/recall", map[string]any{
+		"query": "what was true then", "at": want.Format(time.RFC3339),
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if len(s.recall.inputs) != 1 || s.recall.inputs[0].At == nil || !s.recall.inputs[0].At.Equal(want) {
+		t.Fatalf("recall input at = %#v, want %s", s.recall.inputs, want)
+	}
+}
+
 func TestHandleRecall_MissingQuery(t *testing.T) {
 	s := newSuite(t)
 	resp := s.post("/api/v1/memories/recall", map[string]any{"budget": 1000})
@@ -759,8 +773,12 @@ func TestOpenAPIRecallBudgetContractMatchesRuntime(t *testing.T) {
 		t.Fatalf("recall budget schema = %#v", budget)
 	}
 	description, _ := budget["description"].(string)
-	if !strings.Contains(description, "whitespace-delimited") || !strings.Contains(description, "Transport framing is excluded") {
+	if !strings.Contains(description, "32-token minimum effective budget") || !strings.Contains(description, "Transport framing is excluded") {
 		t.Fatalf("recall budget description omits counting contract: %q", description)
+	}
+	at, ok := properties["at"].(map[string]any)
+	if !ok || at["type"] != "string" || at["format"] != "date-time" {
+		t.Fatalf("historical at schema = %#v", properties["at"])
 	}
 }
 

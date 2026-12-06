@@ -454,14 +454,15 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 // POST /api/v1/memories/recall
 func (h *Handler) handleRecall(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Query         string   `json:"query"`
-		Budget        int      `json:"budget"`
-		Wing          *string  `json:"wing"`
-		Room          *string  `json:"room"`
-		Kind          *string  `json:"kind"`
-		FallbackWings []string `json:"fallback_wings"`
-		IncludeGlobal bool     `json:"include_global"`
-		SessionID     *string  `json:"session_id"`
+		Query         string     `json:"query"`
+		Budget        int        `json:"budget"`
+		Wing          *string    `json:"wing"`
+		Room          *string    `json:"room"`
+		Kind          *string    `json:"kind"`
+		FallbackWings []string   `json:"fallback_wings"`
+		IncludeGlobal bool       `json:"include_global"`
+		SessionID     *string    `json:"session_id"`
+		At            *time.Time `json:"at"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -502,6 +503,7 @@ func (h *Handler) handleRecall(w http.ResponseWriter, r *http.Request) {
 		Kind:          memoryKind,
 		FallbackWings: fallbackWings,
 		SessionID:     body.SessionID,
+		At:            body.At,
 	})
 	if err != nil {
 		if errors.Is(err, interactors.ErrInvalidRecallBudget) {

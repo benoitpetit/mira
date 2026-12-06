@@ -344,13 +344,14 @@ Returns the most relevant verbatims within an estimated-token budget for rendere
 
 Parameters:
   - query: Search text or question; cross-language quality depends on the configured embedding model
-  - budget: Optional maximum of 100000 estimated tokens in rendered memory bodies; each body costs ceil(max(1.3 × whitespace words, Unicode characters / 3.5)), not an exact model-tokenizer count. Omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded.
+  - budget: Optional maximum of 100000 estimated tokens in rendered memory bodies; each body costs ceil(max(1.3 × whitespace words, Unicode characters / 3.5)), not an exact model-tokenizer count. Omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget, with a 32-token minimum effective budget. Transport framing is excluded.
   - wing: Filter to specific namespace/project
   - room: Filter to specific sub-category
 	  - kind: Filter to a business role: identity|user|project|task|knowledge|history
   - fallback_wings: Comma-separated fallback wings to search if primary wing yields no results
   - include_global: Also search the shared "general" wing if the project has no results
   - session_id: Optional session identifier for multi-turn memory injection (applies the configured bounded boost)
+  - at: Optional RFC3339 timestamp for a historical validity view; omitted uses the current time
   - exclude_memory_ids: Optional UUIDs already present in the current context
   - include_low_confidence: Include memories below the normal extraction-confidence floor for exploratory searches
 
@@ -363,13 +364,14 @@ Examples:
 				Type: "object",
 				Properties: map[string]interface{}{
 					"query":                  map[string]string{"type": "string", "description": "Query/search text; cross-language quality depends on the configured embedding model"},
-					"budget":                 map[string]interface{}{"type": "integer", "minimum": 0, "maximum": valueobjects.MaxRecallBudget, "description": "Optional hard maximum of 100000 estimated tokens in rendered memory bodies (not a model tokenizer); omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded."},
+					"budget":                 map[string]interface{}{"type": "integer", "minimum": 0, "maximum": valueobjects.MaxRecallBudget, "description": "Optional maximum of 100000 estimated tokens in rendered memory bodies (not a model tokenizer); omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget, with a 32-token minimum effective budget. Transport framing is excluded."},
 					"wing":                   map[string]string{"type": "string", "description": "Filter by wing/namespace"},
 					"room":                   map[string]string{"type": "string", "description": "Filter by room/sub-category"},
 					"kind":                   map[string]string{"type": "string", "description": "Filter by business role"},
 					"fallback_wings":         map[string]string{"type": "string", "description": "Comma-separated fallback wings to search if primary wing yields no results"},
 					"include_global":         map[string]string{"type": "boolean", "description": "Fall back to other memory kinds in the shared general wing if the primary wing has no results; user and identity memories are searched automatically unless kind is specified"},
 					"session_id":             map[string]string{"type": "string", "description": "Session ID for multi-turn memory injection (optional)"},
+					"at":                     map[string]string{"type": "string", "format": "date-time", "description": "Historical RFC3339 time for validity filtering (optional)"},
 					"exclude_memory_ids":     map[string]interface{}{"type": "array", "items": map[string]string{"type": "string", "format": "uuid"}, "description": "Memory UUIDs already present in the current context"},
 					"include_low_confidence": map[string]string{"type": "boolean", "description": "Include lower-confidence memories for exploratory searches"},
 				},
@@ -971,6 +973,18 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 		}
 	}
 	includeLowConfidence, _ := args["include_low_confidence"].(bool)
+	var at *time.Time
+	if rawAt, ok := args["at"]; ok {
+		value, ok := rawAt.(string)
+		if !ok {
+			return nil, fmt.Errorf("at must be an RFC3339 timestamp")
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid at timestamp: %w", err)
+		}
+		at = &parsed
+	}
 
 	input := interactors.RecallMemoryInput{
 		Query:                query,
@@ -982,6 +996,7 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 		SessionID:            sessionID,
 		ExcludeMemoryIDs:     excludedIDs,
 		IncludeLowConfidence: includeLowConfidence,
+		At:                   at,
 	}
 
 	output, err := c.recallMemory.Execute(ctx, input)

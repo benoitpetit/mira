@@ -39,6 +39,8 @@ type RecallMemoryInput struct {
 	SessionID            *string
 	ExcludeMemoryIDs     []uuid.UUID
 	IncludeLowConfidence bool
+	// At selects the temporal view for historical recall. Nil preserves current-time behavior.
+	At *time.Time
 	// TracePools opts into a local-only diagnostic trace of the ordered pool
 	// UUIDs. It is false for every normal caller and changes no scoring,
 	// filtering, budget or ranking decision.
@@ -395,6 +397,10 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	if budget == 0 {
 		budget = uc.defaultBudget
 	}
+	asOf := time.Now()
+	if input.At != nil {
+		asOf = input.At.UTC()
+	}
 
 	// Dynamic semantic budget adjustment based on query complexity
 	queryTokens := len(strings.Fields(input.Query))
@@ -504,13 +510,13 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	candidates = excludeCandidates(candidates, input.ExcludeMemoryIDs)
 	// Historical or scheduled facts are kept in storage, but never consume the
 	// current context budget outside their declared validity interval.
-	candidates = filterCandidatesValidAt(candidates, time.Now())
+	candidates = filterCandidatesValidAt(candidates, asOf)
 	candidates = filterCandidatesByKind(candidates, input.Kind)
 
 	// Score and apply semantic filtering before clustering. Representatives must
 	// be selected using the actual query score, not an unscored density proxy.
 	tagBoostIDs := uc.getTagBoostIDs(ctx, input.Query)
-	scored := uc.scoreCandidates(candidates, queryVec, tagBoostIDs)
+	scored := uc.scoreCandidatesAt(candidates, queryVec, tagBoostIDs, asOf)
 	if uc.searchTimeClusteringEnabled {
 		scored = selectClusterRepresentatives(clusterCandidates(scored, uc.searchTimeClusteringThreshold))
 	}
@@ -535,9 +541,9 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 				addRetrievalSource(candidate, "dense")
 			}
 			broadCandidates = excludeCandidates(broadCandidates, input.ExcludeMemoryIDs)
-			broadCandidates = filterCandidatesValidAt(broadCandidates, time.Now())
+			broadCandidates = filterCandidatesValidAt(broadCandidates, asOf)
 			broadCandidates = filterCandidatesByKind(broadCandidates, input.Kind)
-			broadCandidates = uc.scoreCandidates(broadCandidates, queryVec, tagBoostIDs)
+			broadCandidates = uc.scoreCandidatesAt(broadCandidates, queryVec, tagBoostIDs, asOf)
 			if uc.searchTimeClusteringEnabled {
 				broadCandidates = selectClusterRepresentatives(clusterCandidates(broadCandidates, uc.searchTimeClusteringThreshold))
 			}
@@ -575,9 +581,9 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 				addRetrievalSource(candidate, "dense")
 			}
 			fbCandidates = excludeCandidates(fbCandidates, input.ExcludeMemoryIDs)
-			fbCandidates = filterCandidatesValidAt(fbCandidates, time.Now())
+			fbCandidates = filterCandidatesValidAt(fbCandidates, asOf)
 			fbCandidates = filterCandidatesByKind(fbCandidates, input.Kind)
-			fbCandidates = uc.scoreCandidates(fbCandidates, queryVec, tagBoostIDs)
+			fbCandidates = uc.scoreCandidatesAt(fbCandidates, queryVec, tagBoostIDs, asOf)
 			if uc.searchTimeClusteringEnabled {
 				fbCandidates = selectClusterRepresentatives(clusterCandidates(fbCandidates, uc.searchTimeClusteringThreshold))
 			}
@@ -603,8 +609,8 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	var preferenceSeeds []*entities.Candidate
 	if len(generalCandidates) > 0 {
 		generalCandidates = excludeCandidates(generalCandidates, input.ExcludeMemoryIDs)
-		generalCandidates = filterCandidatesValidAt(generalCandidates, time.Now())
-		generalCandidates = uc.scoreCandidates(generalCandidates, queryVec, tagBoostIDs)
+		generalCandidates = filterCandidatesValidAt(generalCandidates, asOf)
+		generalCandidates = uc.scoreCandidatesAt(generalCandidates, queryVec, tagBoostIDs, asOf)
 		preferenceCandidates := uc.pruneCandidatesWithOptions(generalCandidates, input.IncludeLowConfidence)
 		if uc.rerankerEnabled && len(preferenceCandidates) > 0 {
 			preferenceCandidates = uc.applyReranker(ctx, input.Query, preferenceCandidates)
@@ -938,7 +944,7 @@ func (uc *RecallMemory) getQueryEmbedding(ctx context.Context, query string) ([]
 	var err error
 
 	if uc.queryExpansionEnabled && uc.queryExpansionNumVariants > 0 {
-		variants := expandQuery(query, uc.queryExpansionNumVariants)
+		variants := expandQueryWithIntent(query, uc.queryExpansionNumVariants, ClassifyQueryIntent(query))
 		if len(variants) == 1 {
 			vec, err = ports.EncodeQuery(ctx, uc.embedder, variants[0])
 		} else {
@@ -1020,8 +1026,11 @@ func (uc *RecallMemory) getTagBoostIDs(ctx context.Context, query string) map[uu
 }
 
 func (uc *RecallMemory) scoreCandidates(candidates []*entities.Candidate, queryVec []float32, tagBoostIDs map[uuid.UUID]bool) []*entities.Candidate {
-	now := time.Now()
+	return uc.scoreCandidatesAt(candidates, queryVec, tagBoostIDs, time.Now())
+}
 
+func (uc *RecallMemory) scoreCandidatesAt(candidates []*entities.Candidate, queryVec []float32, tagBoostIDs map[uuid.UUID]bool, at time.Time) []*entities.Candidate {
+	now := at
 	for _, c := range candidates {
 		c.LifecycleFactor = 1
 		if c.Verbatim != nil && c.Verbatim.LifecycleState != "" && c.Verbatim.LifecycleState != entities.LifecycleActive {

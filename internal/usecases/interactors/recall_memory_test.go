@@ -2361,6 +2361,34 @@ func TestFilterCandidatesValidAtDoesNotMutateInputSlice(t *testing.T) {
 	}
 }
 
+func TestExecuteUsesCallerSuppliedHistoricalValidityTime(t *testing.T) {
+	now := time.Now().UTC()
+	then := now.Add(-48 * time.Hour)
+	candidate := createTestCandidateWithScore("historical-validity", now.Add(-72*time.Hour), .9, 20)
+	validFrom := now.Add(-60 * time.Hour)
+	validUntil := now.Add(-36 * time.Hour)
+	candidate.Verbatim.ValidFrom = &validFrom
+	candidate.Verbatim.ValidUntil = &validUntil
+	interactor := createTestInteractor([]*entities.Candidate{candidate})
+
+	out, err := interactor.Execute(context.Background(), RecallMemoryInput{
+		Query: "what was valid then", Budget: 200, At: &then,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Memories) != 1 || out.Memories[0].VerbatimID != candidate.Verbatim.ID {
+		t.Fatalf("historical recall returned %#v, want the memory valid at %s", out.Memories, then)
+	}
+	current, err := interactor.Execute(context.Background(), RecallMemoryInput{Query: "what was valid then", Budget: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Memories) != 0 {
+		t.Fatalf("current-time recall returned expired memory: %#v", current.Memories)
+	}
+}
+
 func TestFilterCandidatesByKind(t *testing.T) {
 	now := time.Now()
 	user := createTestCandidateWithRelevance("user", now, 0.9)

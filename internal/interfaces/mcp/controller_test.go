@@ -331,6 +331,29 @@ func TestHandleRecallSuccess(t *testing.T) {
 	}
 }
 
+func TestHandleRecallParsesHistoricalAt(t *testing.T) {
+	want := time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC)
+	var got *time.Time
+	mock := &mockRecallMemory{executeFunc: func(_ context.Context, input interactors.RecallMemoryInput) (*interactors.RecallMemoryOutput, error) {
+		got = input.At
+		return &interactors.RecallMemoryOutput{}, nil
+	}}
+	controller := newTestController(func(c *Controller) { c.recallMemory = mock })
+	if _, err := controller.handleRecall(context.Background(), map[string]interface{}{
+		"query": "what was true then", "at": want.Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || !got.Equal(want) {
+		t.Fatalf("historical at = %v, want %s", got, want)
+	}
+	if _, err := controller.handleRecall(context.Background(), map[string]interface{}{
+		"query": "query", "at": "not-a-time",
+	}); err == nil {
+		t.Fatal("invalid historical at timestamp was accepted")
+	}
+}
+
 func TestHandleRecall_SanitizesInstructionLikeMemory(t *testing.T) {
 	mock := &mockRecallMemory{
 		executeFunc: func(ctx context.Context, input interactors.RecallMemoryInput) (*interactors.RecallMemoryOutput, error) {
@@ -1884,8 +1907,8 @@ func TestToolDefinitionsDeclareRecallBudgetAsInteger(t *testing.T) {
 		if !ok || budget["type"] != "integer" || budget["minimum"] != 0 || budget["maximum"] != valueobjects.MaxRecallBudget || !strings.Contains(budget["description"].(string), "estimated tokens") {
 			t.Fatalf("recall budget schema = %#v, want integer", tool.InputSchema.Properties["budget"])
 		}
-		if tool.InputSchema.Properties["include_low_confidence"] == nil || tool.InputSchema.Properties["exclude_memory_ids"] == nil {
-			t.Fatal("recall schema is missing confidence or exclusion controls")
+		if tool.InputSchema.Properties["include_low_confidence"] == nil || tool.InputSchema.Properties["exclude_memory_ids"] == nil || tool.InputSchema.Properties["at"] == nil {
+			t.Fatal("recall schema is missing confidence, exclusion, or historical-time controls")
 		}
 		return
 	}
