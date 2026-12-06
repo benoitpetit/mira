@@ -266,7 +266,7 @@ func TestSelectGreedyDowngradesOversizedCompressedRendering(t *testing.T) {
 		wantMode valueobjects.RenderMode
 		wantText string
 	}{
-		{name: "fingerprint fits", renderer: &mockRecallRenderer{}, wantMode: valueobjects.ModeFingerprint, wantText: "Fingerprint:"},
+		{name: "header fits before fingerprint", renderer: &mockRecallRenderer{}, wantMode: valueobjects.ModeHeader, wantText: "Header:"},
 		{name: "fingerprint too large", renderer: oversizedFingerprintRenderer{}, wantMode: valueobjects.ModeHeader, wantText: "short header"},
 	}
 	for _, tt := range tests {
@@ -318,11 +318,37 @@ func TestFitRenderedModeCanStartAtCompressed(t *testing.T) {
 	if !ok {
 		t.Fatal("failed to select a smaller rendered mode")
 	}
-	if mode != valueobjects.ModeFingerprint {
-		t.Fatalf("mode = %v, want fingerprint after compressed payload exceeds budget", mode)
+	if mode != valueobjects.ModeHeader {
+		t.Fatalf("mode = %v, want informative header before opaque fingerprint", mode)
 	}
 	if rendered == *candidate.Verbatim.Summary || cost != EstimateBudgetCost(rendered) || cost > 1500 {
 		t.Fatalf("rendered mode cost = %d, estimated text cost = %d, budget = 1500", cost, EstimateBudgetCost(rendered))
+	}
+}
+
+type informativeHeaderRenderer struct{}
+
+func (informativeHeaderRenderer) RenderHeader(*entities.Candidate) string {
+	return "Decision from yesterday: use SQLite"
+}
+
+func (informativeHeaderRenderer) RenderFingerprint(*entities.Candidate) string {
+	return "Fingerprint: 11111111-1111-1111-1111-111111111111"
+}
+
+func TestFitRenderedModePrefersInformativeHeaderOverFingerprint(t *testing.T) {
+	candidate := createTestCandidateWithScore("header-first", time.Now(), .9, 20)
+	long := strings.Repeat("long summary ", 100)
+	candidate.Verbatim.Summary = &long
+	uc := NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, informativeHeaderRenderer{}, DefaultRecallMemoryConfig(), nil, nil)
+
+	mode, rendered, _, ok := uc.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 100)
+	if !ok {
+		t.Fatal("expected a short rendering to fit")
+	}
+	if mode != valueobjects.ModeHeader || rendered != "Decision from yesterday: use SQLite" {
+		t.Fatalf("rendering = (%v, %q), want useful header before fingerprint", mode, rendered)
 	}
 }
 
@@ -1225,7 +1251,7 @@ func TestExecute_ExtremeBudgets(t *testing.T) {
 		expectZero bool
 	}{
 		{"budget zero uses default", 0, false},
-		{"budget one too small", 1, true},
+		{"budget one gets compact effective floor", 1, false},
 		{"budget fits a compact reference", 40, false},
 	}
 
@@ -1265,11 +1291,11 @@ func TestExecuteRecallBudgetRangeAndNormalization(t *testing.T) {
 		wantMax    int
 		wantMemory bool
 	}{
-		{name: "configured default for zero", query: "one two three four five", budget: 0, wantUsed: 14, wantMax: 100, wantMemory: true},
-		{name: "short query reduction", query: "short query", budget: 100, wantUsed: 17.5, wantMax: 100, wantMemory: true},
-		{name: "long query cannot increase request", query: strings.Repeat("word ", 51), budget: 100, wantUsed: 14, wantMax: 100, wantMemory: true},
-		{name: "minimum floor cannot raise request", query: "short query", budget: 1, wantUsed: 0, wantMax: 1, wantMemory: false},
-		{name: "maximum is accepted", query: "one two three four five", budget: 100000, wantUsed: .014, wantMax: 100000, wantMemory: true},
+		{name: "configured default for zero", query: "one two three four five", budget: 0, wantUsed: 13, wantMax: 100, wantMemory: true},
+		{name: "short query reduction", query: "short query", budget: 100, wantUsed: 16.25, wantMax: 100, wantMemory: true},
+		{name: "long query cannot increase request", query: strings.Repeat("word ", 51), budget: 100, wantUsed: 13, wantMax: 100, wantMemory: true},
+		{name: "minimum effective floor keeps compact recall possible", query: "short query", budget: 1, wantUsed: 40.625, wantMax: 32, wantMemory: true},
+		{name: "maximum is accepted", query: "one two three four five", budget: 100000, wantUsed: .013, wantMax: 100000, wantMemory: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1290,6 +1316,26 @@ func TestExecuteRecallBudgetRangeAndNormalization(t *testing.T) {
 				t.Fatalf("BudgetUsed = %.3f, want %.3f", out.BudgetUsed, tt.wantUsed)
 			}
 		})
+	}
+}
+
+func TestExecuteBudgetFloorKeepsSeedWithinReducedEffectiveBudget(t *testing.T) {
+	candidate := createTestCandidateWithScore("minimum-seed", time.Now(), .9, 20)
+	candidate.Verbatim.Content = "x"
+	interactor := createTestInteractor([]*entities.Candidate{candidate})
+
+	out, err := interactor.Execute(context.Background(), RecallMemoryInput{Query: "short query", Budget: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Memories) != 1 {
+		t.Fatalf("selected %d memories, want one compact seed", len(out.Memories))
+	}
+	if out.TotalTokens > 32 {
+		t.Fatalf("seed cost %d exceeds minimum effective budget 32", out.TotalTokens)
+	}
+	if out.Memories[0].Mode != valueobjects.ModeVerbatim {
+		t.Fatalf("selected mode = %v, want the fitting verbatim seed", out.Memories[0].Mode)
 	}
 }
 
@@ -1365,8 +1411,8 @@ func TestFitRenderedModeUsesAvailableBudget(t *testing.T) {
 	candidate := createTestCandidateWithScore("mode-by-fit", time.Now(), .9, 500)
 	candidate.Verbatim.Content = strings.TrimSpace(strings.Repeat("full memory evidence ", 100))
 	mode, _, cost, fits := interactor.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 50)
-	if !fits || mode != valueobjects.ModeFingerprint || cost > 50 {
-		t.Fatalf("mode under 50 estimated tokens = %v, cost %d, fits %v; want fitting fingerprint", mode, cost, fits)
+	if !fits || mode != valueobjects.ModeHeader || cost > 50 {
+		t.Fatalf("mode under 50 estimated tokens = %v, cost %d, fits %v; want informative header", mode, cost, fits)
 	}
 	mode, _, cost, fits = interactor.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 2000)
 	if !fits || mode != valueobjects.ModeVerbatim || cost > 2000 {

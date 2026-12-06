@@ -26,6 +26,7 @@ import (
 var ErrInvalidRecallBudget = errors.New("invalid recall budget")
 
 const userIdentityBudgetShare = 0.20
+const minEffectiveRecallBudget = 32
 
 // RecallMemoryInput contains the input for recalling memories
 type RecallMemoryInput struct {
@@ -399,6 +400,9 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	queryTokens := len(strings.Fields(input.Query))
 	if queryTokens < 5 {
 		budget = int(float64(budget) * 0.8)
+	}
+	if budget < minEffectiveRecallBudget {
+		budget = minEffectiveRecallBudget
 	}
 
 	// 1. Get query embedding with cache
@@ -1659,14 +1663,14 @@ func (uc *RecallMemory) fitRenderedMode(c *entities.Candidate, preferred valueob
 		if c.Verbatim.HasSummary() {
 			modes = append(modes, valueobjects.ModeCompressed)
 		}
-		modes = append(modes, valueobjects.ModeFingerprint, valueobjects.ModeHeader)
+		modes = append(modes, valueobjects.ModeHeader, valueobjects.ModeFingerprint)
 	case valueobjects.ModeCompressed:
 		if c.Verbatim.HasSummary() {
 			modes = append(modes, valueobjects.ModeCompressed)
 		}
-		modes = append(modes, valueobjects.ModeFingerprint, valueobjects.ModeHeader)
+		modes = append(modes, valueobjects.ModeHeader, valueobjects.ModeFingerprint)
 	case valueobjects.ModeFingerprint:
-		modes = append(modes, valueobjects.ModeFingerprint, valueobjects.ModeHeader)
+		modes = append(modes, valueobjects.ModeHeader, valueobjects.ModeFingerprint)
 	case valueobjects.ModeHeader:
 		modes = append(modes, valueobjects.ModeHeader)
 	default:
