@@ -4,6 +4,7 @@
 package vector
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/rand"
@@ -1301,5 +1302,68 @@ func TestSaveLoad_WithEncryption(t *testing.T) {
 	store2.SetEncryptionKey(key)
 	if err := store2.Load(); err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+}
+
+func TestRebuildCannotDowngradeEncryptedIndexWithoutValidKey(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		key  []byte
+	}{
+		{name: "missing key"},
+		{name: "wrong key", key: bytes.Repeat([]byte{0xCD}, 32)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, cleanup := newTestHNSWStore(t)
+			defer cleanup()
+			key := bytes.Repeat([]byte{0xAB}, 32)
+			store.SetEncryptionKey(key)
+			if err := store.Save(); err != nil {
+				t.Fatalf("save encrypted source index: %v", err)
+			}
+			before, err := os.ReadFile(store.indexPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			recovered, err := NewHNSWStore(store.store, store.dimension, store.indexPath, DefaultHNSWOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.key != nil {
+				recovered.SetEncryptionKey(test.key)
+			}
+			if err := recovered.Rebuild(context.Background()); err == nil {
+				t.Fatal("Rebuild succeeded without the original encryption key")
+			}
+			after, err := os.ReadFile(store.indexPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(after, before) {
+				t.Fatal("failed rebuild overwrote the encrypted index")
+			}
+		})
+	}
+}
+
+func TestIndexIntegrityCountsMissingAndOrphanedIDsIndependently(t *testing.T) {
+	store, repo, cleanup := setupTestStoreT(t, 3)
+	defer cleanup()
+	first := createAndPersistCandidate(t, repo, 3, "wing", nil, 1)
+	second := createAndPersistCandidate(t, repo, 3, "wing", nil, 2)
+	if err := store.BuildFromStore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(context.Background(), first.Verbatim.ID); err != nil {
+		t.Fatal(err)
+	}
+	orphan := createTestCandidate([]float32{0, 0, 1})
+	if err := store.AddCandidate(context.Background(), orphan); err != nil {
+		t.Fatal(err)
+	}
+	missing, orphaned := store.CompareEmbeddingIDs([]uuid.UUID{first.Verbatim.ID, second.Verbatim.ID})
+	if missing != 1 || orphaned != 1 {
+		t.Fatalf("integrity counts missing=%d orphaned=%d, want 1 and 1", missing, orphaned)
 	}
 }

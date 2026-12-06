@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/adapters/vector"
+	"github.com/google/uuid"
 )
 
 const (
@@ -68,7 +69,7 @@ func (h *HealthChecker) Check(ctx context.Context) HealthStatus {
 	}
 
 	// Check vector store
-	vectorCheck := h.checkVectorStore()
+	vectorCheck := h.checkVectorStore(ctx)
 	status.Checks["vector_store"] = vectorCheck
 	if vectorCheck.Status != "pass" && status.Status == statusHealthy {
 		status.Status = statusDegraded
@@ -119,7 +120,7 @@ func (h *HealthChecker) checkDatabase(ctx context.Context) HealthCheck {
 	return HealthCheck{Status: "pass"}
 }
 
-func (h *HealthChecker) checkVectorStore() HealthCheck {
+func (h *HealthChecker) checkVectorStore(ctx context.Context) HealthCheck {
 	if h.app.vectorStore == nil {
 		return HealthCheck{Status: "fail", Message: "vector store not initialized"}
 	}
@@ -129,8 +130,17 @@ func (h *HealthChecker) checkVectorStore() HealthCheck {
 		return HealthCheck{Status: "warn", Message: "HNSW index not ready"}
 	}
 	if h.app.hnswIndex != nil {
-		if stats, err := h.app.repository.GetStats(context.Background()); err == nil && h.app.hnswIndex.Stats() != stats.EmbeddingCount {
-			return HealthCheck{Status: "warn", Message: "HNSW index differs from the authoritative embedding store"}
+		embeddings, err := h.app.repository.GetAllEmbeddings(ctx)
+		if err != nil {
+			return HealthCheck{Status: "warn", Message: fmt.Sprintf("cannot verify HNSW index against authoritative embeddings: %v", err)}
+		}
+		ids := make([]uuid.UUID, 0, len(embeddings))
+		for _, embedding := range embeddings {
+			ids = append(ids, embedding.ID)
+		}
+		missing, orphaned := h.app.hnswIndex.CompareEmbeddingIDs(ids)
+		if missing != 0 || orphaned != 0 {
+			return HealthCheck{Status: "warn", Message: fmt.Sprintf("HNSW index integrity mismatch: missing=%d orphaned=%d", missing, orphaned)}
 		}
 	}
 
@@ -248,16 +258,15 @@ func (a *Application) GetVectorStoreStats() map[string]interface{} {
 		stats["type"] = typeHNSW
 		stats["ready"] = a.hnswIndex.IsReady()
 		stats["count"] = a.hnswIndex.Stats()
-		if authoritative, err := a.repository.GetStats(context.Background()); err == nil {
-			stats["authoritative_count"] = authoritative.EmbeddingCount
-			delta := authoritative.EmbeddingCount - a.hnswIndex.Stats()
-			if delta >= 0 {
-				stats["missing_from_index"] = delta
-				stats["orphaned_in_index"] = 0
-			} else {
-				stats["missing_from_index"] = 0
-				stats["orphaned_in_index"] = -delta
+		if authoritative, err := a.repository.GetAllEmbeddings(context.Background()); err == nil {
+			ids := make([]uuid.UUID, 0, len(authoritative))
+			for _, embedding := range authoritative {
+				ids = append(ids, embedding.ID)
 			}
+			missing, orphaned := a.hnswIndex.CompareEmbeddingIDs(ids)
+			stats["authoritative_count"] = len(authoritative)
+			stats["missing_from_index"] = missing
+			stats["orphaned_in_index"] = orphaned
 		}
 	} else {
 		stats["type"] = "brute_force"

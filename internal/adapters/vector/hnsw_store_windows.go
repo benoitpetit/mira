@@ -86,6 +86,11 @@ func (h *HNSWStore) Stats() int {
 	return 0
 }
 
+// CompareEmbeddingIDs reports no HNSW entries on the unsupported platform.
+func (h *HNSWStore) CompareEmbeddingIDs(authoritativeIDs []uuid.UUID) (missing, orphaned int) {
+	return len(authoritativeIDs), 0
+}
+
 // IsReady returns whether the index is ready (not supported on Windows)
 func (h *HNSWStore) IsReady() bool {
 	return false

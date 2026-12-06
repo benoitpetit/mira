@@ -490,6 +490,27 @@ func (h *HNSWStore) Stats() int {
 	return h.graph.Len()
 }
 
+// CompareEmbeddingIDs returns distinct authoritative IDs missing from the
+// index and distinct indexed IDs absent from the authoritative store.
+func (h *HNSWStore) CompareEmbeddingIDs(authoritativeIDs []uuid.UUID) (missing, orphaned int) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	authoritative := make(map[uuid.UUID]struct{}, len(authoritativeIDs))
+	for _, id := range authoritativeIDs {
+		authoritative[id] = struct{}{}
+		if _, indexed := h.uuidToID[id]; !indexed {
+			missing++
+		}
+	}
+	for id := range h.uuidToID {
+		if _, exists := authoritative[id]; !exists {
+			orphaned++
+		}
+	}
+	return missing, orphaned
+}
+
 func (h *HNSWStore) getNextID() string {
 	id := fmt.Sprintf("node_%d", h.nextID)
 	h.nextID++
@@ -527,6 +548,9 @@ func (h *HNSWStore) Save() error {
 
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if err := h.validateExistingIndexEncryption(); err != nil {
+		return err
+	}
 
 	// Prepare mapping data
 	uuidToID := make(map[string]string)
@@ -611,6 +635,39 @@ func (h *HNSWStore) Save() error {
 	encrypted := len(h.encryptionKey) == 32
 	log.Printf("[Vector] HNSW index saved: %d vectors, %d mappings, encrypted=%v", data.NodeCount, len(data.UUIDToID), encrypted)
 	return nil
+}
+
+// validateExistingIndexEncryption prevents replacing an encrypted or opaque
+// index with plaintext (or with ciphertext from an unverified key).
+func (h *HNSWStore) validateExistingIndexEncryption() error {
+	raw, err := os.ReadFile(h.indexPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to inspect existing index encryption: %w", err)
+	}
+	if len(h.encryptionKey) == 32 {
+		if _, err := h.decryptAESGCM(raw); err == nil {
+			return nil
+		}
+	}
+	if isPlaintextHNSWIndex(raw) {
+		return nil
+	}
+	return fmt.Errorf("refusing to overwrite an encrypted or unreadable HNSW index without its valid encryption key")
+}
+
+func isPlaintextHNSWIndex(raw []byte) bool {
+	var data hnswIndexData
+	if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&data); err == nil && data.Version == "1.0" {
+		return true
+	}
+	var legacy struct {
+		UUIDToID map[string]string
+		NextID   int
+	}
+	return gob.NewDecoder(bytes.NewReader(raw)).Decode(&legacy) == nil && legacy.UUIDToID != nil
 }
 
 // Load loads the complete HNSW index from disk (mappings + all nodes with embeddings)

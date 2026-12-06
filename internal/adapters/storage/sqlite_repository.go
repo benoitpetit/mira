@@ -566,16 +566,35 @@ func (r *SQLiteRepository) GetEmbeddingByID(ctx context.Context, id uuid.UUID) (
 		return nil, err
 	}
 
-	emb.ID, _ = uuid.FromBytes(idBytes)
+	if len(idBytes) != 16 {
+		return nil, fmt.Errorf("invalid embedding ID length: got %d, want 16", len(idBytes))
+	}
+	emb.ID, err = uuid.FromBytes(idBytes)
+	if err != nil {
+		return nil, fmt.Errorf("invalid embedding ID: %w", err)
+	}
 	emb.CreatedAt = time.Unix(int64(createdAt), 0)
 
-	emb.Vector = make([]float32, emb.Dim)
-	for i := 0; i < emb.Dim && i*4+3 < len(vectorBytes); i++ {
-		u := binary.LittleEndian.Uint32(vectorBytes[i*4 : i*4+4])
-		emb.Vector[i] = math.Float32frombits(u)
+	emb.Vector, err = decodeSQLiteEmbeddingVector(vectorBytes, emb.Dim)
+	if err != nil {
+		return nil, fmt.Errorf("invalid embedding %s: %w", emb.ID, err)
 	}
 
 	return &emb, nil
+}
+
+func decodeSQLiteEmbeddingVector(vectorBytes []byte, dimension int) ([]float32, error) {
+	if dimension <= 0 {
+		return nil, fmt.Errorf("invalid dimension %d", dimension)
+	}
+	if len(vectorBytes) != dimension*4 {
+		return nil, fmt.Errorf("vector byte length mismatch: got %d, want %d for dimension %d", len(vectorBytes), dimension*4, dimension)
+	}
+	vector := make([]float32, dimension)
+	for i := range vector {
+		vector[i] = math.Float32frombits(binary.LittleEndian.Uint32(vectorBytes[i*4 : i*4+4]))
+	}
+	return vector, nil
 }
 
 // AddNode implements CausalGraphRepository
@@ -1983,23 +2002,17 @@ func (r *SQLiteRepository) GetAllEmbeddings(ctx context.Context) ([]*entities.Em
 		var modelHash string
 		var dim int
 		if err := rows.Scan(&idBytes, &modelHash, &vectorBytes, &dim); err != nil {
-			continue
+			return nil, fmt.Errorf("failed to scan embedding row: %w", err)
 		}
 
 		id, err := uuid.FromBytes(idBytes)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("invalid embedding ID: %w", err)
 		}
 
-		// Decode vector
-		vec := make([]float32, dim)
-		vecLen := len(vectorBytes) / 4
-		if vecLen > dim {
-			vecLen = dim
-		}
-		for i := 0; i < vecLen; i++ {
-			u := binary.LittleEndian.Uint32(vectorBytes[i*4 : i*4+4])
-			vec[i] = math.Float32frombits(u)
+		vec, err := decodeSQLiteEmbeddingVector(vectorBytes, dim)
+		if err != nil {
+			return nil, fmt.Errorf("invalid embedding %s: %w", id, err)
 		}
 
 		embeddings = append(embeddings, &entities.Embedding{

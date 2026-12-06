@@ -1798,6 +1798,22 @@ func TestGetAllEmbeddings(t *testing.T) {
 	}
 }
 
+func TestGetAllEmbeddingsRejectsMalformedPersistedVector(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	memory := storeFullMemory(t, repo, "malformed embedding", "wing")
+	if _, err := repo.DB().ExecContext(ctx, `UPDATE embeddings SET vector=? WHERE id=?`, []byte{1, 2, 3}, memory.ID[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetAllEmbeddings(ctx); err == nil {
+		t.Fatal("GetAllEmbeddings accepted a truncated persisted vector")
+	}
+	if _, err := repo.GetEmbeddingByID(ctx, memory.ID); err == nil {
+		t.Fatal("GetEmbeddingByID accepted a truncated persisted vector")
+	}
+}
+
 func TestSearchLexicalExcludesNonActiveLifecycle(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()

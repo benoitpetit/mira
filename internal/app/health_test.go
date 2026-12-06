@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/config"
+	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 )
 
 // createTestApp creates a test application for health check tests
@@ -273,6 +275,49 @@ func TestHealthChecker_ReadinessHandler_Unhealthy(t *testing.T) {
 
 	if ready, ok := response["ready"].(bool); !ok || ready {
 		t.Error("Expected ready to be false")
+	}
+}
+
+func TestHealthReportsEqualCountMissingAndOrphanedIndexEntries(t *testing.T) {
+	app, cleanup := createTestApp(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	var authoritative []*entities.Verbatim
+	for _, content := range []string{"authoritative one", "authoritative two"} {
+		verbatim := entities.NewVerbatim(content, "health-index", nil)
+		fingerprint := entities.NewFingerprint(verbatim.ID, valueobjects.TypeFact, "test-model")
+		embedding := entities.NewEmbedding(verbatim.ID, "test-model", make([]float32, 384))
+		if err := app.repository.StoreVerbatim(ctx, verbatim); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.repository.StoreFingerprint(ctx, fingerprint); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.repository.StoreEmbedding(ctx, embedding); err != nil {
+			t.Fatal(err)
+		}
+		authoritative = append(authoritative, verbatim)
+	}
+	if err := app.hnswIndex.BuildFromStore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.hnswIndex.Delete(ctx, authoritative[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	orphan := entities.NewVerbatim("orphaned index row", "health-index", nil)
+	candidate := entities.NewCandidate(entities.NewFingerprint(orphan.ID, valueobjects.TypeFact, "test-model"), orphan, make([]float32, 384))
+	if err := app.hnswIndex.AddCandidate(ctx, candidate); err != nil {
+		t.Fatal(err)
+	}
+
+	stats := app.GetVectorStoreStats()
+	if stats["missing_from_index"] != 1 || stats["orphaned_in_index"] != 1 {
+		t.Fatalf("vector stats missing=%v orphaned=%v, want 1 and 1", stats["missing_from_index"], stats["orphaned_in_index"])
+	}
+	check := NewHealthChecker(app, "test").checkVectorStore(ctx)
+	if check.Status != "warn" || !strings.Contains(check.Message, "missing=1 orphaned=1") {
+		t.Fatalf("vector health = %+v, want separate missing/orphaned counts", check)
 	}
 }
 
