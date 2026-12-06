@@ -35,7 +35,7 @@ func validateLocalRequest(r *http.Request, bindAddress, token string, allowWildc
 		host = r.Host
 		port = ""
 	}
-	if port != bindPort && !(bindPort == "80" && port == "") {
+	if port != bindPort && (bindPort != "80" || port != "") {
 		return ErrInvalidHost
 	}
 	normalize := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.Trim(s, "[]"), ".")) }

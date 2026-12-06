@@ -16,6 +16,31 @@ import (
 
 const maxConversationDatasetBytes = 1 << 30
 
+const (
+	datasetLoCoMo         = "locomo"
+	datasetLongMemEval    = "longmemeval"
+	datasetMiraTargeted   = "mira-targeted"
+	evaluationVariantFull = "full"
+	trackAll              = "all"
+	trackQuality          = "quality"
+	profileMini           = "mini"
+	backendPostgres       = "postgres"
+	backendSQLite         = "sqlite"
+	trackPerformance      = "performance"
+	profileSmoke          = "smoke"
+	datasetVersionV1      = "1.0.0"
+	syntheticWingPersonal = "personal"
+	syntheticWingWork     = "work"
+	syntheticRoomTravel   = "travel"
+	syntheticRoomHome     = "home"
+	syntheticRoomPrefs    = "preferences"
+	syntheticRoomProject  = "project"
+	syntheticSession3     = "session-3"
+	syntheticSession1     = "session-1"
+	syntheticCoffeeQuery  = "q-coffee-update"
+	syntheticTurinQuery   = "q-turin-dates"
+)
+
 var locomoSessionKey = regexp.MustCompile(`^session_(\d+)$`)
 var locomoEvidenceToken = regexp.MustCompile(`D\d+:\d+`)
 var locomoSessionDateSuffix = "_date_time"
@@ -87,13 +112,13 @@ func LoadConversationFile(name, path, revision, license string) (Dataset, error)
 	reader := io.TeeReader(limited, hasher)
 	var dataset Dataset
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "locomo":
+	case datasetLoCoMo:
 		dataset, err = LoadLoCoMo(reader)
-	case "longmemeval":
+	case datasetLongMemEval:
 		dataset, err = LoadLongMemEval(reader)
-	case "mira-targeted":
+	case datasetMiraTargeted:
 		dataset, err = LoadDataset(reader)
-		if err == nil && (dataset.Name != "mira-targeted" || dataset.Provenance == nil || !dataset.Provenance.InternalDiagnostic) {
+		if err == nil && (dataset.Name != datasetMiraTargeted || dataset.Provenance == nil || !dataset.Provenance.InternalDiagnostic) {
 			err = fmt.Errorf("local dataset is not marked as a MIRA internal diagnostic")
 		}
 	default:
@@ -107,13 +132,13 @@ func LoadConversationFile(name, path, revision, license string) (Dataset, error)
 	}
 	provenance := &DatasetProvenance{Revision: revision, License: license, SHA256: hex.EncodeToString(hasher.Sum(nil))}
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "locomo":
+	case datasetLoCoMo:
 		provenance.SourceURL = locomoSourceURL
 		dataset.Version = revision
-	case "longmemeval":
+	case datasetLongMemEval:
 		provenance.SourceURL = longMemEvalSourceURL
 		dataset.Version = revision
-	case "mira-targeted":
+	case datasetMiraTargeted:
 		provenance.SourceURL = "internal"
 		provenance.InternalDiagnostic = true
 	}
@@ -124,13 +149,13 @@ func LoadConversationFile(name, path, revision, license string) (Dataset, error)
 // LoadLoCoMo adapts the official locomo10.json conversation and evidence
 // structure. QA answers are intentionally not part of the decoded types.
 func LoadLoCoMo(r io.Reader) (Dataset, error) {
-	dataset := Dataset{SchemaVersion: DatasetSchemaVersion, Name: "locomo", Version: "local", Memories: []Memory{}, Queries: []Query{}, Judgments: []Judgment{}}
+	dataset := Dataset{SchemaVersion: DatasetSchemaVersion, Name: datasetLoCoMo, Version: "local", Memories: []Memory{}, Queries: []Query{}, Judgments: []Judgment{}}
 	if err := decodeConversationArray(r, "LoCoMo", func(sampleIndex int, sample locomoSample) error {
 		sampleID := strings.TrimSpace(sample.SampleID)
 		if sampleID == "" {
 			return fmt.Errorf("LoCoMo sample[%d] has no sample_id", sampleIndex)
 		}
-		wing := conversationStoreIdentifier("locomo", sampleID)
+		wing := conversationStoreIdentifier(datasetLoCoMo, sampleID)
 		dialogueTurns := make(map[string]string)
 		sessionDates := make(map[string]string)
 		sessionKeys := make([]string, 0, len(sample.Conversation))
@@ -259,7 +284,7 @@ func splitLoCoMoEvidence(groups []string) ([]string, bool) {
 // LoadLongMemEval adapts a local LongMemEval JSON array. Only haystack sessions
 // and their IDs are decoded; answer strings are omitted by design.
 func LoadLongMemEval(r io.Reader) (Dataset, error) {
-	dataset := Dataset{SchemaVersion: DatasetSchemaVersion, Name: "longmemeval", Version: "local", Memories: []Memory{}, Queries: []Query{}, Judgments: []Judgment{}}
+	dataset := Dataset{SchemaVersion: DatasetSchemaVersion, Name: datasetLongMemEval, Version: "local", Memories: []Memory{}, Queries: []Query{}, Judgments: []Judgment{}}
 	if err := decodeConversationArray(r, "LongMemEval", func(caseIndex int, item longMemEvalCase) error {
 		questionID := strings.TrimSpace(item.QuestionID)
 		if questionID == "" || strings.TrimSpace(item.Question) == "" {
@@ -273,7 +298,7 @@ func LoadLongMemEval(r io.Reader) (Dataset, error) {
 			dataset.ExcludedQueries++
 			return nil
 		}
-		wing := conversationStoreIdentifier("longmemeval", questionID)
+		wing := conversationStoreIdentifier(datasetLongMemEval, questionID)
 		memoryIDs := make(map[string]string, len(item.HaystackSessionIDs))
 		memoryContents := make(map[string]string, len(item.HaystackSessionIDs))
 		for sessionIndex, sessionID := range item.HaystackSessionIDs {

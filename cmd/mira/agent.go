@@ -56,12 +56,12 @@ func newAgentInstallCmd() *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().StringVar(&client, "client", "auto", "agent client: auto, codex, claude-code, windsurf, cursor, claude-desktop, hermes, opencode, pi")
+	cmd.Flags().StringVar(&client, "client", clientAuto, "agent client: auto, codex, claude-code, windsurf, cursor, claude-desktop, hermes, opencode, pi")
 	cmd.Flags().StringVar(&scope, "scope", agentinstall.ScopeProject, "installation scope: project or user")
 	cmd.Flags().StringVar(&policyName, "policy", string(agentinstall.PolicyStandard), "capture policy: minimal, standard, or complete")
 	cmd.Flags().StringVar(&captureMode, "capture-mode", agentinstall.CaptureModeClassified, "capture classification mode: classified or full")
 	cmd.Flags().IntVar(&transientTTLHours, "transient-ttl-hours", 168, "expiry for transient captures in full mode (1-8760 hours)")
-	cmd.Flags().StringVar(&wing, "wing", "auto", "MIRA wing, or auto for a stable project wing")
+	cmd.Flags().StringVar(&wing, "wing", clientAuto, "MIRA wing, or auto for a stable project wing")
 	cmd.Flags().StringVar(&miraConfig, "mira-config", "", "path to MIRA config.yaml")
 	cmd.Flags().StringVar(&clientConfig, "client-config", "", "explicit client JSON configuration path")
 	cmd.Flags().StringVar(&manifestPath, "manifest", "", "explicit agent manifest path")
@@ -75,7 +75,7 @@ func newAgentInstallCmd() *cobra.Command {
 func newAgentStatusCmd() *cobra.Command {
 	var manifestPath string
 	cmd := &cobra.Command{
-		Use:   "status",
+		Use:   commandStatus,
 		Short: "Show the installed MIRA agent integration",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
@@ -97,7 +97,7 @@ func newAgentStatusCmd() *cobra.Command {
 func newAgentDoctorCmd() *cobra.Command {
 	var manifestPath string
 	cmd := &cobra.Command{
-		Use:   "doctor",
+		Use:   commandDoctor,
 		Short: "Check the installed MIRA agent integration",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
@@ -219,7 +219,7 @@ func resolveAgentManifest(explicit string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve agent manifest: %w", err)
 	}
-	path := filepath.Join(configDir, "mira", "agent.yaml")
+	path := filepath.Join(configDir, commandMira, "agent.yaml")
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("agent manifest not found at %q", projectPath)
 	}
@@ -258,7 +258,7 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 		return err
 	}
 	client := options.Client
-	if client == "auto" {
+	if client == clientAuto {
 		client = detectAgentClient(root)
 	}
 	clientSpec, supported := agentinstall.LookupClient(client)
@@ -269,7 +269,7 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 		return fmt.Errorf("agent client %q does not support %s scope", client, options.Scope)
 	}
 	wing := options.Wing
-	if wing == "auto" {
+	if wing == clientAuto {
 		wing, err = agentinstall.ResolveProjectWing(root)
 		if err != nil {
 			return err
@@ -313,7 +313,7 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 			if configErr != nil {
 				return fmt.Errorf("resolve user config directory: %w", configErr)
 			}
-			options.ManifestPath = filepath.Join(configDir, "mira", "agent.yaml")
+			options.ManifestPath = filepath.Join(configDir, commandMira, "agent.yaml")
 		} else {
 			options.ManifestPath = defaultAgentManifestPath(root)
 		}
@@ -334,7 +334,7 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 		return err
 	}
 	if policy.InjectionEnabled() {
-		if err := installAgentHooks(cmd, client, root, home, options, instructionPath); err != nil {
+		if err := installAgentHooks(cmd, client, home, options); err != nil {
 			return err
 		}
 	}
@@ -427,19 +427,19 @@ func agentSkillPath(client, projectRoot, home, scope string) string {
 	}
 	switch client {
 	case clientCodex:
-		return filepath.Join(base, ".agents", "skills", "mira", "SKILL.md")
+		return filepath.Join(base, ".agents", "skills", commandMira, "SKILL.md")
 	case clientClaudeCode:
-		return filepath.Join(base, ".claude", "skills", "mira", "SKILL.md")
+		return filepath.Join(base, ".claude", "skills", commandMira, "SKILL.md")
 	case clientWindsurf:
-		return filepath.Join(base, ".windsurf", "skills", "mira", "SKILL.md")
+		return filepath.Join(base, ".windsurf", "skills", commandMira, "SKILL.md")
 	case agentClientCursor:
-		return filepath.Join(base, ".cursor", "skills", "mira", "SKILL.md")
+		return filepath.Join(base, ".cursor", "skills", commandMira, "SKILL.md")
 	case agentClientHermes:
-		return filepath.Join(base, ".hermes", "skills", "mira", "SKILL.md")
+		return filepath.Join(base, ".hermes", "skills", commandMira, "SKILL.md")
 	case agentClientOpenCode:
-		return filepath.Join(base, ".opencode", "skills", "mira", "SKILL.md")
+		return filepath.Join(base, ".opencode", "skills", commandMira, "SKILL.md")
 	case agentClientPi:
-		return filepath.Join(base, ".pi", "skills", "mira", "SKILL.md")
+		return filepath.Join(base, ".pi", "skills", commandMira, "SKILL.md")
 	default:
 		return ""
 	}
@@ -651,10 +651,10 @@ func removeAgentMCP(path string, dryRun bool, out io.Writer) error {
 	if !ok {
 		return nil
 	}
-	if _, ok := servers["mira"]; !ok {
+	if _, ok := servers[commandMira]; !ok {
 		return nil
 	}
-	delete(servers, "mira")
+	delete(servers, commandMira)
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
@@ -843,7 +843,7 @@ func installAgentMCP(cmd *cobra.Command, client, projectRoot, home string, optio
 		if client == clientCodex {
 			args = codexSetupArgs(options.BinaryPath, options.MiraConfig)
 		} else {
-			scope := "local"
+			scope := claudeScopeLocal
 			if options.Scope == agentinstall.ScopeUser {
 				scope = "user"
 			}
@@ -914,12 +914,12 @@ func configureOpenCodeMCP(path, binaryPath, miraConfigPath string, force bool) (
 		}
 		mcp = make(map[string]any)
 	}
-	if existing, ok := mcp["mira"].(map[string]any); ok && !force {
+	if existing, ok := mcp[commandMira].(map[string]any); ok && !force {
 		if command, _ := existing["command"].(string); command != "" && command != binaryPath {
 			return nil, fmt.Errorf("OpenCode already has a different MIRA server in %q; use --force to replace it", path)
 		}
 	}
-	mcp["mira"] = map[string]any{"type": "local", "command": binaryPath, "args": []string{"--config", miraConfigPath, "server"}}
+	mcp[commandMira] = map[string]any{"type": "local", mcpConfigCommandField: binaryPath, mcpConfigArgsField: []string{flagConfig, miraConfigPath, commandServer}}
 	settings["mcp"] = mcp
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
@@ -940,22 +940,22 @@ func configureHermesMCP(path, binaryPath, miraConfigPath string, force bool) ([]
 	}
 	if err == nil && len(raw) > 0 {
 		if err := yaml.Unmarshal(raw, &settings); err != nil {
-			return nil, fmt.Errorf("Hermes config %q is not valid YAML: %w", path, err)
+			return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
 		}
 	}
 	servers, ok := settings["mcp_servers"].(map[string]any)
 	if !ok {
 		if _, exists := settings["mcp_servers"]; exists {
-			return nil, fmt.Errorf("Hermes mcp_servers in %q must be a YAML mapping", path)
+			return nil, fmt.Errorf("invalid Hermes configuration %q: mcp_servers must be a YAML mapping", path)
 		}
 		servers = make(map[string]any)
 	}
-	if existing, ok := servers["mira"].(map[string]any); ok && !force {
+	if existing, ok := servers[commandMira].(map[string]any); ok && !force {
 		if command, _ := existing["command"].(string); command != "" && command != binaryPath {
-			return nil, fmt.Errorf("Hermes already has a different MIRA server in %q; use --force to replace it", path)
+			return nil, fmt.Errorf("a different MIRA server is already configured in Hermes %q; use --force to replace it", path)
 		}
 	}
-	servers["mira"] = map[string]any{"command": binaryPath, "args": []string{"--config", miraConfigPath, "server"}}
+	servers[commandMira] = map[string]any{mcpConfigCommandField: binaryPath, mcpConfigArgsField: []string{flagConfig, miraConfigPath, commandServer}}
 	settings["mcp_servers"] = servers
 	data, err := yaml.Marshal(settings)
 	if err != nil {
@@ -964,13 +964,13 @@ func configureHermesMCP(path, binaryPath, miraConfigPath string, force bool) ([]
 	return data, nil
 }
 
-func installAgentHooks(cmd *cobra.Command, client, projectRoot, home string, options agentInstallOptions, _ string) error {
+func installAgentHooks(cmd *cobra.Command, client, home string, options agentInstallOptions) error {
 	if client != clientCodex && client != clientClaudeCode && client != clientWindsurf {
 		return nil
 	}
 	manifestPath := options.ManifestPath
 	commandFor := func(event string) string {
-		return strings.Join([]string{shellQuote(options.BinaryPath), "--config", shellQuote(options.MiraConfig), "agent event --client", shellQuote(client), "--event", shellQuote(event), "--manifest", shellQuote(manifestPath)}, " ")
+		return strings.Join([]string{shellQuote(options.BinaryPath), flagConfig, shellQuote(options.MiraConfig), "agent event --client", shellQuote(client), "--event", shellQuote(event), "--manifest", shellQuote(manifestPath)}, " ")
 	}
 	includeAssistant := options.Policy == string(agentinstall.PolicyComplete)
 	path := resolvedAgentHookPath(client, options, home)
@@ -980,21 +980,21 @@ func installAgentHooks(cmd *cobra.Command, client, projectRoot, home string, opt
 	case clientCodex:
 		specs := []memoryHookSpec{
 			{event: "SessionStart", command: commandFor(agentbridge.EventSessionStart)},
-			{event: "UserPromptSubmit", command: commandFor(agentbridge.EventPromptSubmit)},
+			{event: hookPromptSubmit, command: commandFor(agentbridge.EventPromptSubmit)},
 		}
 		if includeAssistant {
-			specs = append(specs, memoryHookSpec{event: "Stop", command: commandFor(agentbridge.EventResponseComplete)})
+			specs = append(specs, memoryHookSpec{event: hookStop, command: commandFor(agentbridge.EventResponseComplete)})
 		}
 		data, err = configureMemoryHooks(path, "Codex", specs...)
 	case clientClaudeCode:
 		specs := []memoryHookSpec{
 			{event: "SessionStart", command: commandFor(agentbridge.EventSessionStart)},
-			{event: "UserPromptSubmit", command: commandFor(agentbridge.EventPromptSubmit)},
+			{event: hookPromptSubmit, command: commandFor(agentbridge.EventPromptSubmit)},
 			{event: "PreCompact", command: commandFor(agentbridge.EventSessionCompacted)},
 			{event: "SessionEnd", command: commandFor(agentbridge.EventSessionEnd)},
 		}
 		if includeAssistant {
-			specs = append(specs, memoryHookSpec{event: "Stop", command: commandFor(agentbridge.EventResponseComplete)})
+			specs = append(specs, memoryHookSpec{event: hookStop, command: commandFor(agentbridge.EventResponseComplete)})
 		}
 		data, err = configureMemoryHooks(path, "Claude Code", specs...)
 	case clientWindsurf:
@@ -1019,13 +1019,13 @@ func configureWindsurfAgentHooks(path, promptCommand string, includeAssistant bo
 	}
 	if err == nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, &settings); err != nil {
-			return nil, fmt.Errorf("Windsurf hooks %q are not valid JSON: %w", path, err)
+			return nil, fmt.Errorf("invalid Windsurf hooks %q: %w", path, err)
 		}
 	}
 	hooks, ok := settings["hooks"].(map[string]any)
 	if !ok {
 		if _, exists := settings["hooks"]; exists {
-			return nil, fmt.Errorf("Windsurf hooks in %q must be a JSON object", path)
+			return nil, fmt.Errorf("invalid Windsurf hooks in %q: expected a JSON object", path)
 		}
 		hooks = make(map[string]any)
 		settings["hooks"] = hooks
@@ -1037,7 +1037,7 @@ func configureWindsurfAgentHooks(path, promptCommand string, includeAssistant bo
 				return
 			}
 		}
-		hooks[event] = append(entries, map[string]any{"command": command})
+		hooks[event] = append(entries, map[string]any{mcpConfigCommandField: command})
 	}
 	remove := func(event, command string) {
 		entries, ok := hooks[event].([]any)
@@ -1097,7 +1097,7 @@ func newAgentEventCmd() *cobra.Command {
 			result := agentbridge.Result{Continue: true}
 			if state, stateErr := daemon.ReadState(daemon.StatePath(cfg.Storage.Path)); stateErr == nil {
 				if token, tokenErr := daemonToken(cfg, false); tokenErr == nil {
-					result, _ = forwardAgentEvent(cmd.Context(), daemon.NewClient(state.Address, token, timeout), event)
+					result = forwardAgentEvent(cmd.Context(), daemon.NewClient(state.Address, token, timeout), event)
 				}
 			}
 			output, err := agentbridge.RenderHookOutput(client, eventName, result)
@@ -1115,12 +1115,12 @@ func newAgentEventCmd() *cobra.Command {
 	return cmd
 }
 
-func forwardAgentEvent(ctx context.Context, client *daemon.Client, event agentbridge.Event) (agentbridge.Result, error) {
+func forwardAgentEvent(ctx context.Context, client *daemon.Client, event agentbridge.Event) agentbridge.Result {
 	result, err := client.AgentEvent(ctx, event)
 	if err != nil {
-		return agentbridge.Result{Continue: true}, nil
+		return agentbridge.Result{Continue: true}
 	}
-	return result, nil
+	return result
 }
 
 func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string) (agentbridge.Event, error) {
@@ -1149,9 +1149,10 @@ func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string
 		Client: client, EventName: eventName, Role: payload.Role, Content: payload.Content,
 		SessionID: payload.SessionID, ThreadID: payload.ThreadID, ManifestPath: manifestPath,
 	}
-	if payload.HookEventName == "PreCompact" {
+	switch payload.HookEventName {
+	case "PreCompact":
 		event.EventName = agentbridge.EventSessionCompacted
-	} else if payload.HookEventName == "SessionEnd" {
+	case "SessionEnd":
 		event.EventName = agentbridge.EventSessionEnd
 	}
 	if event.Content == "" {
@@ -1164,7 +1165,7 @@ func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string
 				return agentbridge.Event{}, err
 			}
 			event.Content = content
-		} else if eventName == agentbridge.EventResponseComplete || payload.HookEventName == "Stop" || payload.AgentAction == "post_cascade_response" {
+		} else if eventName == agentbridge.EventResponseComplete || payload.HookEventName == hookStop || payload.AgentAction == "post_cascade_response" {
 			event.Role = agentbridge.RoleAssistant
 			// Windsurf's post_cascade_response contains assistant turns mixed
 			// with tool actions. Only a separate assistant field is safe here.

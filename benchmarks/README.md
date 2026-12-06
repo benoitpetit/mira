@@ -30,9 +30,13 @@ The quality track uses `Recall@5/10/20`, MRR, and `nDCG@10`. The performance
 track is independent and records named component timings, setup policy, raw
 samples, and runtime provenance.
 
-Reports follow [`schema/v1.schema.json`](schema/v1.schema.json). The quality
-track uses `Recall@5/10/20`, MRR, and `nDCG@10`; the performance track records
-component timings and runtime provenance. Fixture setup is one standalone
+Reports follow [`schema/v1.schema.json`](schema/v1.schema.json). New reports
+include the SHA-256 of the running evaluator binary. The optional `need_utility`
+track records need-type accuracy, multi-hop completeness, contradiction
+visibility, rendered-mode counts, and token cost per useful hit when the
+dataset supplies those annotations; otherwise it is explicitly unavailable.
+The quality track uses `Recall@5/10/20`, MRR, and `nDCG@10`; the performance
+track records component timings and runtime provenance. Fixture setup is one standalone
 observation, not a p50/p95 estimate. Timing results describe the recorded host
 and protocol; they are not product SLOs. Synthetic quality results are not
 LoCoMo scores and do not establish general answer accuracy.
@@ -142,7 +146,7 @@ Use `--profile full` only when you need every eligible query. Full runs can
 take many hours on large corpora, so estimate runtime with `smoke` or `mini`
 first. The `--ablation` option supports `full`, `all`, and an individual
 `without-<factor>` setting. `full` runs the configured retrieval system once.
-`all` additionally runs each of the nine single-factor ablations and disables query
+`all` additionally runs each of the ten single-factor ablations and disables query
 expansion, which multiplies the work; use it for a focused experiment.
 
 For a LongMemEval mini diagnostic with the pinned local MiniLM model:
@@ -179,6 +183,25 @@ quoting the synthetic figure as general accuracy. Use
 `--profile smoke --sample-queries N` for a deterministic bounded subset of a
 conversation dataset locally, or `--profile full` for every eligible query;
 do not publish derived conversation records.
+
+### Need-aware counterfactual check
+
+The local counterfactual test runs the real recall interactor against synthetic,
+in-memory fixtures, paired `without-need` and `full` over six scenarios and five
+repetitions per scenario. It does not load a model, access a network, or use
+LoCoMo data. To retain its text-free report outside the repository:
+
+```bash
+mkdir -p /tmp/opencode
+MIRA_NEED_UTILITY_REPORT="/tmp/opencode/need-counterfactuals-$(date +%s).json" \
+  go test -tags fts5 ./internal/benchmark \
+  -run '^TestPairedNeedCounterfactualsFiveScenariosFiveRepetitions$' -count=1
+```
+
+The report includes the test evaluator binary SHA-256, paired baseline/full
+utility metrics, scenario count, and repetition count. The standard LoCoMo
+quality evaluation remains separate and requires the corpus and pinned model to
+be supplied locally; neither is downloaded by MIRA.
 
 Datasets must be obtained from their upstream sources and used under the terms
 for the exact local copy: [LoCoMo's repository and CC BY-NC 4.0

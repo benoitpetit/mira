@@ -162,7 +162,7 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 	}
 
 	// Load the first model instance (triggers download if needed for standard models)
-	models := make([]textencoding.Interface, 0, opts.PoolSize)
+	modelPool := make([]textencoding.Interface, 0, opts.PoolSize)
 	m, err := loadModel()
 	if progressStop != nil {
 		close(progressStop)
@@ -174,7 +174,7 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		}
 		return nil, fmt.Errorf("failed to load cybertron model %s: %w", opts.ModelName, err)
 	}
-	models = append(models, m)
+	modelPool = append(modelPool, m)
 
 	// Load additional model instances for the pool
 	for i := 1; i < opts.PoolSize; i++ {
@@ -182,7 +182,7 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		if err != nil {
 			// Finalize already loaded models on error
 			var cleanupErr error
-			for _, loaded := range models {
+			for _, loaded := range modelPool {
 				cleanupErr = errors.Join(cleanupErr, finalizeTextEncoding(loaded))
 			}
 			if cleanupErr != nil {
@@ -190,12 +190,12 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 			}
 			return nil, fmt.Errorf("failed to load cybertron model instance %d: %w", i+1, err)
 		}
-		models = append(models, mi)
+		modelPool = append(modelPool, mi)
 	}
 	tokenizer, maxSequenceTokens, err := loadTokenizer(modelPath, e5Model)
 	if err != nil {
 		var cleanupErr error
-		for _, loaded := range models {
+		for _, loaded := range modelPool {
 			cleanupErr = errors.Join(cleanupErr, finalizeTextEncoding(loaded))
 		}
 		if cleanupErr != nil {
@@ -211,14 +211,14 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 	}
 
 	pool := make(chan textencoding.Interface, opts.PoolSize)
-	for _, mi := range models {
+	for _, mi := range modelPool {
 		pool <- mi
 	}
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 
 	return &CybertronEmbedder{
 		modelPool:         pool,
-		allModels:         models,
+		allModels:         modelPool,
 		modelsDir:         opts.ModelsDir,
 		modelName:         opts.ModelName,
 		dimension:         opts.Dimension,

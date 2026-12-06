@@ -39,6 +39,7 @@ func DefaultValidationLimits() ValidationLimits {
 }
 
 // Backward-compatible constants for tests and external code.
+//
 // Deprecated: Use ValidationLimits instead.
 const (
 	MaxContentLength = valueobjects.DefaultMaxContentLength
@@ -267,6 +268,8 @@ func (c *Controller) RegisterTools(mcpServer server.MCPServer) {
 
 // ToolDefinitions returns the MIRA tool definitions.
 // Used for combined registration with MIRA's built-in agent memory.
+//
+//nolint:goconst // Schema keys and types are independent MCP wire declarations.
 func (c *Controller) ToolDefinitions() []mcptypes.Tool {
 	return []mcptypes.Tool{
 		{
@@ -748,6 +751,7 @@ func (c *Controller) handleIngest(ctx context.Context, args map[string]interface
 	return mcpTextResult(fmt.Sprintf("Conversation ingest complete: %d stored, %d failed (selected: %d)", stored, failed, len(inputs))), nil
 }
 
+//nolint:goconst // "text" is the MCP content type, not a repeated message value.
 func mcpTextResult(text string) *mcptypes.CallToolResult {
 	return &mcptypes.CallToolResult{Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: text}}}
 }
@@ -1275,7 +1279,7 @@ func (c *Controller) handleCausalChain(ctx context.Context, args map[string]inte
 	refBody := strings.TrimPrefix(idStr, "T0:")
 	parsedID, err := uuid.Parse(refBody)
 	if err != nil {
-		return nil, fmt.Errorf("invalid ID '%s': %w. Use the exact Fingerprint ID returned by mira_recall or mira_timeline. Do not invent T0: references.", idStr, err)
+		return nil, fmt.Errorf("invalid ID '%s': %w. Use the exact Fingerprint ID returned by mira_recall or mira_timeline. Do not invent T0: references", idStr, err)
 	}
 
 	id := parsedID

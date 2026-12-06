@@ -116,16 +116,16 @@ func TestDaemonClientStatusAndShutdown(t *testing.T) {
 }
 
 func TestStdioProxyPreservesToolDefinitions(t *testing.T) {
-	server := server.NewDefaultServer("mira", "0.8.6")
+	mcpServer := server.NewDefaultServer("mira", "0.8.6")
 	want := make([]mcptypes.Tool, 22)
 	for i := range want {
 		want[i] = mcptypes.Tool{Name: "mira_tool_" + strconv.Itoa(i), Description: "stable contract"}
 	}
-	server.HandleListTools(func(context.Context, *string) (*mcptypes.ListToolsResult, error) {
+	mcpServer.HandleListTools(func(context.Context, *string) (*mcptypes.ListToolsResult, error) {
 		return &mcptypes.ListToolsResult{Tools: want}, nil
 	})
 	address := "127.0.0.1:3210"
-	handler := NewHandler(server, address, "secret", nil, nil)
+	handler := NewHandler(mcpServer, address, "secret", nil, nil)
 	client := NewClientWithHTTPClient(address, "secret", &http.Client{Timeout: time.Second, Transport: handlerRoundTripper{handler}})
 	proxy := NewStdioProxy(client, "mira", "0.8.6")
 	result, err := proxy.Request(context.Background(), "tools/list", json.RawMessage(`{}`))

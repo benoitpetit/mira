@@ -1814,6 +1814,33 @@ func TestGetAllEmbeddingsRejectsMalformedPersistedVector(t *testing.T) {
 	}
 }
 
+func TestGetCausalCandidatesIncludesContestedButNotArchivedEvidence(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	active := storeFullMemory(t, repo, "active causal evidence", "wing")
+	contested := storeFullMemory(t, repo, "contested causal evidence", "wing")
+	archived := storeFullMemory(t, repo, "archived causal evidence", "wing")
+	if err := repo.SetVerbatimLifecycle(ctx, contested.ID, entities.LifecycleContested, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetVerbatimLifecycle(ctx, archived.ID, entities.LifecycleArchived, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := repo.GetCausalCandidates(ctx, []uuid.UUID{active.ID, contested.ID, archived.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]bool{}
+	for _, candidate := range got {
+		states[candidate.Verbatim.LifecycleState] = true
+	}
+	if len(got) != 2 || !states[entities.LifecycleActive] || !states[entities.LifecycleContested] {
+		t.Fatalf("causal hydration = %#v, want active and contested only", got)
+	}
+}
+
 func TestSearchLexicalExcludesNonActiveLifecycle(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -2737,7 +2764,7 @@ func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo ports.Reposito
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 		return repo.ClaimMemoryTx(ctx, tx, v, f, ports.CaptureMemory)
 	}
 	room := "facts"

@@ -140,14 +140,14 @@ func TestConfigureCursorMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("configureCursorMCP failed: %v", err)
 	}
-	var config mcpConfigFile
-	if err := json.Unmarshal(data, &config); err != nil {
+	var parsedConfig mcpConfigFile
+	if err := json.Unmarshal(data, &parsedConfig); err != nil {
 		t.Fatalf("result is not JSON: %v", err)
 	}
-	if config.MCPServers["other"].Command != "other" {
+	if parsedConfig.MCPServers["other"].Command != "other" {
 		t.Error("existing non-MIRA Cursor servers should be preserved")
 	}
-	if got := config.MCPServers["mira"]; got.Command != "/bin/mira" || !slices.Equal(got.Args, []string{"--config", "/project/.mira/config.yaml", "server"}) {
+	if got := parsedConfig.MCPServers["mira"]; got.Command != "/bin/mira" || !slices.Equal(got.Args, []string{"--config", "/project/.mira/config.yaml", "server"}) {
 		t.Errorf("MIRA Cursor config = %#v", got)
 	}
 }
@@ -224,11 +224,11 @@ func TestConfigureWindsurfMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("configureWindsurfMCP failed: %v", err)
 	}
-	var config mcpConfigFile
-	if err := json.Unmarshal(data, &config); err != nil {
+	var parsedConfig mcpConfigFile
+	if err := json.Unmarshal(data, &parsedConfig); err != nil {
 		t.Fatalf("result is not JSON: %v", err)
 	}
-	if got := config.MCPServers["mira"]; got.Command != "/bin/mira" || !slices.Equal(got.Args, []string{"--config", "/project/.mira/config.yaml", "server"}) {
+	if got := parsedConfig.MCPServers["mira"]; got.Command != "/bin/mira" || !slices.Equal(got.Args, []string{"--config", "/project/.mira/config.yaml", "server"}) {
 		t.Errorf("MIRA Windsurf config = %#v", got)
 	}
 }
@@ -780,7 +780,7 @@ func TestImportDryRunUsesStoreValidationWithoutCreatingStorage(t *testing.T) {
 				t.Fatal(err)
 			}
 			file := filepath.Join(t.TempDir(), "input.json")
-			if err = os.WriteFile(file, data, 0600); err != nil {
+			if err = os.WriteFile(file, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			output, runErr := runImportCLI(t, cfgPath, storage, file, true)
@@ -795,7 +795,7 @@ func TestImportDryRunUsesStoreValidationWithoutCreatingStorage(t *testing.T) {
 	t.Run("valid input", func(t *testing.T) {
 		storage := filepath.Join(t.TempDir(), "must-not-exist")
 		file := filepath.Join(t.TempDir(), "input.json")
-		if err := os.WriteFile(file, []byte(`[{"content":"ok","wing":"w","room":"room-1","kind":"project"}]`), 0600); err != nil {
+		if err := os.WriteFile(file, []byte(`[{"content":"ok","wing":"w","room":"room-1","kind":"project"}]`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		output, err := runImportCLI(t, cfgPath, storage, file, true)
@@ -813,7 +813,7 @@ func TestImportPartialFailureReportsAndReturnsError(t *testing.T) {
 	storage := filepath.Join(t.TempDir(), "store")
 	data := []byte(`[{"content":"valid memory","wing":"w"},{"content":"bad","wing":"bad wing"}]`)
 	file := filepath.Join(t.TempDir(), "input.json")
-	if err := os.WriteFile(file, data, 0600); err != nil {
+	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	output, err := runImportCLI(t, cfgPath, storage, file, false)
@@ -874,7 +874,7 @@ func TestImportValidationUsesRedactedContentLength(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, data, 0600); err != nil {
+	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	output, err := runImportCLI(t, cfgPath, filepath.Join(t.TempDir(), "no-storage"), file, true)

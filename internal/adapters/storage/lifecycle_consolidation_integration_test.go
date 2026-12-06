@@ -29,7 +29,11 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+	defer func() {
+		if err := repo.Close(); err != nil {
+			t.Errorf("close repository: %v", err)
+		}
+	}()
 	ctx := context.Background()
 	source := entities.NewVerbatim("source", "test", nil)
 	synth := entities.NewVerbatim("synthesis", "test", nil)
@@ -38,7 +42,11 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 		if err := repo.StoreVerbatim(ctx, v); err != nil {
 			t.Fatal(err)
 		}
-		defer repo.DeleteVerbatimByID(ctx, v.ID)
+		t.Cleanup(func() {
+			if err := repo.DeleteVerbatimByID(ctx, v.ID); err != nil {
+				t.Errorf("delete integration fixture %s: %v", v.ID, err)
+			}
+		})
 	}
 	model := entities.NewEmbeddingModel("consolidation-test", 2)
 	if err := repo.RegisterModel(ctx, model); err != nil {
@@ -57,7 +65,9 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 	if err = repo.SupersedeConsolidationSourceTx(ctx, tx, &stale, fp.ID, synth.ID, time.Now()); err == nil {
 		t.Fatal("stale source claimed")
 	}
-	tx.Rollback()
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("rollback stale-source transaction: %v", err)
+	}
 	tx, err = repo.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +85,9 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 	if err = repo.SupersedeConsolidationSourceTx(ctx, tx, source, fp.ID, uuid.New(), time.Now()); err == nil {
 		t.Fatal("already superseded source claimed")
 	}
-	tx.Rollback()
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("rollback superseded-source transaction: %v", err)
+	}
 	tx, err = repo.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +95,9 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 	if err = repo.RestoreConsolidationSourceTx(ctx, tx, source.ID, uuid.New()); err == nil {
 		t.Fatal("wrong synthesis restored source")
 	}
-	tx.Rollback()
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("rollback wrong-synthesis transaction: %v", err)
+	}
 	snapshot, err := repo.GetVerbatimByID(ctx, synth.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +128,9 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 	if err != nil || !already {
 		t.Fatalf("retry: already=%t error=%v", already, err)
 	}
-	tx.Rollback()
+	if err := tx.Rollback(); err != nil {
+		t.Errorf("rollback retry transaction: %v", err)
+	}
 }
 
 func TestSQLiteRevocationClaimRejectsChangedProvenance(t *testing.T) {
@@ -138,7 +154,11 @@ func TestSQLiteRevocationClaimRejectsChangedProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil {
+			t.Errorf("rollback changed-provenance transaction: %v", err)
+		}
+	}()
 	if _, err = repo.ClaimConsolidationRevocationTx(ctx, tx, snapshot); err == nil {
 		t.Fatal("changed provenance accepted")
 	}

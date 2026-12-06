@@ -23,12 +23,12 @@ func dashboardContent() http.FileSystem {
 // ServeDashboard registers a handler for the dashboard at the root path.
 // It serves index.html for the root and static files from the embedded filesystem.
 func ServeDashboard(mux *http.ServeMux) {
-	fs := dashboardContent()
+	fileSystem := dashboardContent()
 
 	// Serve index.html for root path
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-			f, err := fs.Open("index.html")
+			f, err := fileSystem.Open("index.html")
 			if err != nil {
 				http.NotFound(w, r)
 				return
@@ -46,6 +46,6 @@ func ServeDashboard(mux *http.ServeMux) {
 		}
 
 		// For other paths, try to serve static files
-		http.FileServer(fs).ServeHTTP(w, r)
+		http.FileServer(fileSystem).ServeHTTP(w, r)
 	})
 }

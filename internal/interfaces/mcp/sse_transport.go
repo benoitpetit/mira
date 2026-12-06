@@ -71,7 +71,7 @@ func (s *SSEServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (s *SSEServer) stream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", 405)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -94,6 +94,7 @@ func (s *SSEServer) stream(w http.ResponseWriter, r *http.Request) {
 	s.admissionMu.Unlock()
 	defer s.sessions.Delete(id)
 	session.mu.Lock()
+	//nolint:gosec // G705: this is an SSE URL, not HTML; net/http parses and validates the Host field.
 	_, err := fmt.Fprintf(session.writer, "event: endpoint\ndata: http://%s/message?sessionId=%s\n\n", r.Host, id)
 	if err == nil {
 		session.flusher.Flush()
@@ -108,8 +109,9 @@ func (s *SSEServer) stream(w http.ResponseWriter, r *http.Request) {
 	case <-session.done:
 	}
 	session.once.Do(func() { close(session.done) })
+	//nolint:staticcheck // SA2001: acquire and release waits for in-flight message writes before deleting this session.
 	session.mu.Lock()
-	session.mu.Unlock()
+	session.mu.Unlock() //nolint:staticcheck,gocritic // SA2001/badLock: this pair waits for active session writers.
 }
 func (s *SSEServer) message(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -127,7 +129,7 @@ func (s *SSEServer) message(w http.ResponseWriter, r *http.Request) {
 		writeHTTPRPCError(w, nil, 400, -32700, "Parse error")
 		return
 	}
-	if request.JSONRPC != "2.0" {
+	if request.JSONRPC != jsonRPCVersion {
 		writeHTTPRPCError(w, request.ID, 400, -32600, "Invalid JSON-RPC version")
 		return
 	}
@@ -136,7 +138,7 @@ func (s *SSEServer) message(w http.ResponseWriter, r *http.Request) {
 		writeHTTPRPCError(w, request.ID, 400, -32603, err.Error())
 		return
 	}
-	response := server.JSONRPCResponse{JSONRPC: "2.0", ID: request.ID, Result: result}
+	response := server.JSONRPCResponse{JSONRPC: jsonRPCVersion, ID: request.ID, Result: result}
 	data, err := json.Marshal(response)
 	if err != nil {
 		http.Error(w, "internal error", 500)
@@ -147,7 +149,7 @@ func (s *SSEServer) message(w http.ResponseWriter, r *http.Request) {
 	select {
 	case <-session.done:
 		session.mu.Unlock()
-		http.Error(w, "session closed", 410)
+		http.Error(w, "session closed", http.StatusGone)
 		return
 	default:
 	}
@@ -157,7 +159,7 @@ func (s *SSEServer) message(w http.ResponseWriter, r *http.Request) {
 	}
 	session.mu.Unlock()
 	if err != nil {
-		http.Error(w, "session closed", 410)
+		http.Error(w, "session closed", http.StatusGone)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -121,7 +121,7 @@ func (m *mockConsolidateRepository) RestoreConsolidationSourceTx(ctx context.Con
 	if err != nil {
 		return err
 	}
-	if !(v.LifecycleState == entities.LifecycleSuperseded && v.SupersededBy != nil && *v.SupersededBy == synthesisID) && !(v.LifecycleState == entities.LifecycleActive && synthesis.LifecycleState == entities.LifecycleContested) {
+	if (v.LifecycleState != entities.LifecycleSuperseded || v.SupersededBy == nil || *v.SupersededBy != synthesisID) && (v.LifecycleState != entities.LifecycleActive || synthesis.LifecycleState != entities.LifecycleContested) {
 		return errors.New("source no longer belongs to synthesis")
 	}
 	return m.SetVerbatimLifecycleTx(ctx, tx, id, entities.LifecycleActive, nil)
@@ -328,7 +328,7 @@ func TestConsolidate_SimilarNotesAreMerged(t *testing.T) {
 	if out.RemovedCount != 2 {
 		t.Errorf("RemovedCount: want 2, got %d", out.RemovedCount)
 	}
-	for _, synthesis := range repo.mockStoreRepository.verbatims {
+	for _, synthesis := range repo.verbatims {
 		if synthesis.ValidFrom == nil || !synthesis.ValidFrom.Equal(late) || synthesis.ValidUntil == nil || !synthesis.ValidUntil.Equal(soon) {
 			t.Errorf("synthesis validity = %v to %v, want %v to %v", synthesis.ValidFrom, synthesis.ValidUntil, late, soon)
 		}

@@ -218,7 +218,7 @@ func (r *SQLiteRepository) deleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx,
 			return fmt.Errorf("failed to check deleted verbatim: %w", err)
 		}
 		if count == 0 {
-			return &NotFoundError{Resource: "verbatim"}
+			return &NotFoundError{Resource: resourceVerbatim}
 		}
 	}
 	return nil
@@ -245,7 +245,7 @@ func (r *SQLiteRepository) GetVerbatimByID(ctx context.Context, id uuid.UUID) (*
 	err := row.Scan(&idBytes, &v.Content, &v.TokenCount, &createdAt, &validFrom, &validUntil, &v.Kind, &v.Wing, &room, &metadataJSON, &metricsJSON, &summary, &v.SummaryTokenCount, &lifecycleState, &supersededBy)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, &NotFoundError{Resource: "verbatim"}
+			return nil, &NotFoundError{Resource: resourceVerbatim}
 		}
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func (r *SQLiteRepository) UpdateVerbatimSummary(ctx context.Context, id uuid.UU
 		return fmt.Errorf("get updated verbatim summary rows affected: %w", err)
 	}
 	if rowsAffected == 0 {
-		return &NotFoundError{Resource: "verbatim"}
+		return &NotFoundError{Resource: resourceVerbatim}
 	}
 	return nil
 }
@@ -378,7 +378,7 @@ func (r *SQLiteRepository) GetFingerprintByID(ctx context.Context, id uuid.UUID)
 	err := row.Scan(&idBytes, &verbatimIDBytes, &ftype, &extractedAt, &entitiesJSON, &subjectsJSON, &decision, &dataJSON, &fp.FactCount, &fp.TokenEstimate, &fp.ModelHash)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, &NotFoundError{Resource: "fingerprint"}
+			return nil, &NotFoundError{Resource: resourceFingerprint}
 		}
 		return nil, err
 	}
@@ -428,7 +428,7 @@ func (r *SQLiteRepository) GetFingerprintByVerbatimID(ctx context.Context, verba
 	err := row.Scan(&idBytes, &verbatimIDBytes, &ftype, &extractedAt, &entitiesJSON, &subjectsJSON, &decision, &dataJSON, &fp.FactCount, &fp.TokenEstimate, &fp.ModelHash)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, &NotFoundError{Resource: "fingerprint"}
+			return nil, &NotFoundError{Resource: resourceFingerprint}
 		}
 		return nil, err
 	}
@@ -682,6 +682,7 @@ func (r *SQLiteRepository) GetRelationsBetween(ctx context.Context, candidateIDs
 		for toStart := 0; toStart < len(ids); toStart += causalRelationIDBatchSize {
 			toEnd := min(toStart+causalRelationIDBatchSize, len(ids))
 			toIDs := ids[toStart:toEnd]
+			//nolint:gosec // G202: placeholder lists are generated; IDs remain bound parameters.
 			query := `SELECT from_id, to_id, relation, weight, detected_at, confidence, status, evidence, detector
 				FROM causal_edges
 				WHERE COALESCE(status, 'confirmed') = 'confirmed'
@@ -780,10 +781,11 @@ func (r *SQLiteRepository) getCausalNeighbors(ctx context.Context, frontier, vis
 	}
 	args = append(args, limit)
 
-	neighborJoin, frontierColumn := "e.from_id", "e.to_id"
+	neighborJoin, frontierColumn := causalEdgeFromID, causalEdgeToID
 	if !ancestors {
-		neighborJoin, frontierColumn = "e.to_id", "e.from_id"
+		neighborJoin, frontierColumn = causalEdgeToID, causalEdgeFromID
 	}
+	//nolint:gosec // G201: interpolated fragments are generated placeholders and fixed column expressions.
 	query := fmt.Sprintf(`
 		WITH frontier(id) AS (VALUES %s), visited(id) AS (VALUES %s)
 		SELECT DISTINCT n.id, n.node_type, n.summary, n.timestamp, n.wing, n.room
@@ -844,6 +846,7 @@ func (r *SQLiteRepository) GetParents(ctx context.Context, nodeID uuid.UUID, rel
 			placeholders[i] = "?"
 			args = append(args, string(rel))
 		}
+		//nolint:gosec // G202: placeholders are generated from argument positions; relation values remain bound parameters.
 		query += " AND e.relation IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	query += " AND COALESCE(e.status, 'confirmed') = 'confirmed'"
@@ -890,6 +893,7 @@ func (r *SQLiteRepository) GetChildren(ctx context.Context, nodeID uuid.UUID, re
 			placeholders[i] = "?"
 			args = append(args, string(rel))
 		}
+		//nolint:gosec // G202: placeholders are generated from the number of arguments; values remain bound parameters.
 		query += " AND e.relation IN (" + strings.Join(placeholders, ",") + ")"
 	}
 
@@ -1065,6 +1069,7 @@ func (r *SQLiteRepository) GetTimeline(ctx context.Context, wing string, room *s
 	}
 	// No upper cap here: callers (REST handler, MCP controller) enforce their own limits.
 	// The export command legitimately needs to retrieve all records.
+	//nolint:gosec // G202: limit is an integer, not user-controlled SQL; keep export unbounded by an arbitrary cap.
 	query += fmt.Sprintf(" ORDER BY f.extracted_at DESC, f.id DESC LIMIT %d", limit)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
@@ -1306,6 +1311,7 @@ func (r *SQLiteRepository) ClearByIDs(ctx context.Context, ids []uuid.UUID) (int
 		if _, err := tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id IN (`+idList+`)`, args...); err != nil {
 			return 0, fmt.Errorf("failed to clear fingerprints: %w", err)
 		}
+		//nolint:gosec // G202: idList contains generated placeholders; UUID values are bound separately.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_provenance WHERE verbatim_id IN (`+idList+`)`, args...); err != nil {
 			return 0, err
 		}
@@ -1372,6 +1378,7 @@ func (r *SQLiteRepository) ClearByRoom(ctx context.Context, wing string, room *s
 		}
 		return 0, nil
 	}
+	//nolint:gosec // G202: roomCondition is selected from fixed SQL fragments; all user values are bound.
 	sourceRows, err := tx.QueryContext(ctx, "SELECT id FROM verbatim WHERE wing = ? "+roomCondition, args...)
 	if err != nil {
 		return 0, fmt.Errorf("failed to select belief support sources for clear: %w", err)
@@ -1464,6 +1471,7 @@ func (r *SQLiteRepository) ClearByRoom(ctx context.Context, wing string, room *s
 		return 0, err
 	}
 	_, err = tx.ExecContext(ctx,
+		//nolint:gosec // G202: roomCondition is selected from fixed SQL fragments; all user values are bound.
 		`DELETE FROM verbatim WHERE wing = ? `+roomCondition,
 		args...,
 	)
@@ -1851,6 +1859,16 @@ func (r *SQLiteRepository) GetTagsForVerbatim(ctx context.Context, verbatimID uu
 // GetCandidatesWithEmbeddings implements EmbeddingSource
 // Retrieves candidates (fingerprint, verbatim, embedding) by their IDs
 func (r *SQLiteRepository) GetCandidatesWithEmbeddings(ctx context.Context, ids []uuid.UUID, wing, room *string) ([]*entities.Candidate, error) {
+	return r.getCandidatesWithEmbeddings(ctx, ids, wing, room, false)
+}
+
+// GetCausalCandidates hydrates active and contested causal evidence outside
+// the active-only vector-search path.
+func (r *SQLiteRepository) GetCausalCandidates(ctx context.Context, ids []uuid.UUID) ([]*entities.Candidate, error) {
+	return r.getCandidatesWithEmbeddings(ctx, ids, nil, nil, true)
+}
+
+func (r *SQLiteRepository) getCandidatesWithEmbeddings(ctx context.Context, ids []uuid.UUID, wing, room *string, includeContested bool) ([]*entities.Candidate, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -1865,6 +1883,11 @@ func (r *SQLiteRepository) GetCandidatesWithEmbeddings(ctx context.Context, ids 
 		}
 
 		//nolint:gosec // the IN list contains only generated placeholders
+		lifecycleFilter := `COALESCE(v.lifecycle_state, 'active') = 'active'`
+		if includeContested {
+			lifecycleFilter = `COALESCE(v.lifecycle_state, 'active') IN ('active', 'contested')`
+		}
+		//nolint:gosec // G201: lifecycleFilter is a fixed SQL fragment and placeholders are generated; IDs remain bound.
 		query := fmt.Sprintf(`
 		SELECT v.id, v.content, v.wing, v.room, v.token_count, v.created_at, v.valid_from, v.valid_until, v.kind,
 			   v.summary, v.summary_tokens, v.metadata, v.lifecycle_state, v.superseded_by,
@@ -1873,8 +1896,8 @@ func (r *SQLiteRepository) GetCandidatesWithEmbeddings(ctx context.Context, ids 
 		FROM verbatim v
 		JOIN fingerprints f ON v.id = f.verbatim_id
 		JOIN embeddings e ON v.id = e.id
-		WHERE COALESCE(v.lifecycle_state, 'active') = 'active' AND v.id IN (%s)
-		`, strings.Join(placeholders, ","))
+		WHERE %s AND v.id IN (%s)
+		`, lifecycleFilter, strings.Join(placeholders, ","))
 
 		rows, err := r.db.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -1902,7 +1925,8 @@ func (r *SQLiteRepository) GetCandidatesWithEmbeddings(ctx context.Context, ids 
 				&eVector, &eDim,
 			)
 			if err != nil {
-				continue
+				_ = rows.Close()
+				return nil, fmt.Errorf("scan candidate embedding: %w", err)
 			}
 
 			// Apply wing/room filters
@@ -1916,18 +1940,14 @@ func (r *SQLiteRepository) GetCandidatesWithEmbeddings(ctx context.Context, ids 
 			// Parse UUID
 			id, err := uuid.FromBytes(vID)
 			if err != nil {
-				continue
+				_ = rows.Close()
+				return nil, fmt.Errorf("invalid candidate embedding ID: %w", err)
 			}
 
-			// Decode embedding vector
-			vec := make([]float32, eDim)
-			vecLen := len(eVector) / 4
-			if vecLen > eDim {
-				vecLen = eDim
-			}
-			for i := 0; i < vecLen; i++ {
-				u := binary.LittleEndian.Uint32(eVector[i*4 : i*4+4])
-				vec[i] = math.Float32frombits(u)
+			vec, err := decodeSQLiteEmbeddingVector(eVector, eDim)
+			if err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("invalid candidate embedding %s: %w", id, err)
 			}
 
 			// Build entities

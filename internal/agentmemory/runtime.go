@@ -22,6 +22,26 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	roleAssistant           = "assistant"
+	styleBalanced           = "balanced"
+	styleConcise            = "concise"
+	styleStepByStep         = "step_by_step"
+	responseLengthMedium    = "moderate"
+	traitCategoryCognitive  = "cognitive"
+	traitCategoryEmotional  = "emotional"
+	traitNameConcise        = "concise"
+	traitNameTransparent    = "transparent"
+	fieldDirectnessLevel    = "directness_level"
+	fieldEmpathyLevel       = "empathy_level"
+	fieldEnthusiasmLevel    = "enthusiasm_level"
+	fieldFormalityLevel     = "formality_level"
+	fieldHumorLevel         = "humor_level"
+	fieldMetaphorUsage      = "metaphor_usage"
+	fieldTechnicalDepth     = "technical_depth"
+	fieldVocabularyRichness = "vocabulary_richness"
+)
+
 // Config controls identity extraction, continuity recall and drift detection.
 type Config struct {
 	MinTraitConfidence      float64
@@ -113,8 +133,8 @@ type ConversationObservation struct {
 
 func (o *ConversationObservation) normalize() {
 	switch strings.ToLower(strings.TrimSpace(o.Role)) {
-	case "assistant", "agent", "mira":
-		o.Role = "assistant"
+	case roleAssistant, "agent", "mira":
+		o.Role = roleAssistant
 	case "user", "system", "tool":
 		o.Role = strings.ToLower(strings.TrimSpace(o.Role))
 	default:
@@ -721,16 +741,17 @@ func extractSnapshot(req CaptureRequest, previous *Snapshot, cfg Config) *Snapsh
 	}
 	if len(snap.PersonalityTraits) > 0 {
 		total := 0.0
-		for _, trait := range snap.PersonalityTraits {
-			total += trait.Confidence
+		for i := range snap.PersonalityTraits {
+			total += snap.PersonalityTraits[i].Confidence
 		}
-		snap.ConfidenceScore = clamp(total/float64(len(snap.PersonalityTraits)), 0, 1)
+		snap.ConfidenceScore = clamp(total / float64(len(snap.PersonalityTraits)))
 	}
 	if len(snap.PersonalityTraits) == 0 && len(req.BehavioralMetrics) > 0 {
 		snap.PersonalityTraits = traitsFromMetrics(req.BehavioralMetrics, now)
 		snap.ConfidenceScore = 0.6
 	}
-	for _, trait := range observed {
+	for i := range observed {
+		trait := &observed[i]
 		for _, message := range assistantObservations(req) {
 			excerpt := strings.TrimSpace(message.Content)
 			if len(excerpt) > maxTraitEvidenceExcerpt {
@@ -739,7 +760,7 @@ func extractSnapshot(req CaptureRequest, previous *Snapshot, cfg Config) *Snapsh
 			if excerpt == "" {
 				continue
 			}
-			snap.Evidence = append(snap.Evidence, TraitEvidence{SnapshotID: snap.ID, TraitName: trait.Name, Role: "assistant", Excerpt: excerpt, SessionID: message.SessionID, ObservedAt: message.Timestamp, Confidence: trait.Confidence})
+			snap.Evidence = append(snap.Evidence, TraitEvidence{SnapshotID: snap.ID, TraitName: trait.Name, Role: roleAssistant, Excerpt: excerpt, SessionID: message.SessionID, ObservedAt: message.Timestamp, Confidence: trait.Confidence})
 			break
 		}
 	}
@@ -750,13 +771,13 @@ func assistantObservations(req CaptureRequest) []ConversationObservation {
 	result := make([]ConversationObservation, 0, len(req.Messages)+len(req.AgentResponses))
 	for _, message := range req.Messages {
 		message.normalize()
-		if message.Role == "assistant" && strings.TrimSpace(message.Content) != "" {
+		if message.Role == roleAssistant && strings.TrimSpace(message.Content) != "" {
 			result = append(result, message)
 		}
 	}
 	for _, response := range req.AgentResponses {
 		if strings.TrimSpace(response) != "" {
-			result = append(result, ConversationObservation{Role: "assistant", Content: response, Timestamp: time.Now().UTC(), SessionID: req.SessionID})
+			result = append(result, ConversationObservation{Role: roleAssistant, Content: response, Timestamp: time.Now().UTC(), SessionID: req.SessionID})
 		}
 	}
 	return result
@@ -775,9 +796,9 @@ func neutralSnapshot(agentID, modelID string, now time.Time) *Snapshot {
 	return &Snapshot{ID: uuid.New(), AgentID: agentID, Version: 1, CreatedAt: now, ModelIdentifier: modelID,
 		PersonalityTraits: []Trait{}, LinkedMiraMemories: []uuid.UUID{}, VoiceProfile: VoiceProfile{
 			FormalityLevel: .5, HumorLevel: .3, EmpathyLevel: .6, TechnicalDepth: .5, EnthusiasmLevel: .5,
-			DirectnessLevel: .6, VocabularyRichness: .6, MetaphorUsage: .3, SentenceStructure: "balanced",
-			ExplanationStyle: "step_by_step", UsesMarkdown: true, AvgSentenceLength: 15,
-		}, CommunicationStyle: CommunicationStyle{Structure: "balanced"}, BehavioralSignature: BehavioralSignature{ResponseLength: "moderate", Initiative: .5, Consistency: .5},
+			DirectnessLevel: .6, VocabularyRichness: .6, MetaphorUsage: .3, SentenceStructure: styleBalanced,
+			ExplanationStyle: styleStepByStep, UsesMarkdown: true, AvgSentenceLength: 15,
+		}, CommunicationStyle: CommunicationStyle{Structure: styleBalanced}, BehavioralSignature: BehavioralSignature{ResponseLength: responseLengthMedium, Initiative: .5, Consistency: .5},
 		ValueSystem: ValueSystem{Values: map[string]float64{}}, EmotionalTone: EmotionalTone{Warmth: .5, Positivity: .5, Energy: .5, Stability: .5}}
 }
 
@@ -799,18 +820,20 @@ type traitRule struct {
 }
 
 var traitRules = []traitRule{
-	{"analytical", "cognitive", []string{"analyze", "analysis", "analyse", "examine", "break down", "décompose", "analyse"}, .8, .6},
-	{"creative", "cognitive", []string{"imagine", "create", "creative", "innovative", "créatif", "imagine"}, .7, .5},
-	{"logical", "cognitive", []string{"therefore", "logically", "consequently", "donc", "logique"}, .8, .6},
-	{"empathetic", "emotional", []string{"i understand", "that sounds", "i hear", "je comprends", "cela semble"}, .8, .7},
-	{"patient", "emotional", []string{"take your time", "no rush", "step by step", "pas à pas", "prends ton temps"}, .7, .6},
-	{"enthusiastic", "emotional", []string{"amazing", "fantastic", "excited", "génial", "formidable", "super"}, .8, .6},
+	//nolint:misspell // French query vocabulary intentionally includes the localized "analyse" spelling.
+	{"analytical", traitCategoryCognitive, []string{"analyze", "analysis", "analyse", "examine", "break down", "décompose", "analyse"}, .8, .6},
+	{"creative", traitCategoryCognitive, []string{"imagine", "create", "creative", "innovative", "créatif", "imagine"}, .7, .5},
+	{"logical", traitCategoryCognitive, []string{"therefore", "logically", "consequently", "donc", "logique"}, .8, .6},
+	{"empathetic", traitCategoryEmotional, []string{"i understand", "that sounds", "i hear", "je comprends", "cela semble"}, .8, .7},
+	{"patient", traitCategoryEmotional, []string{"take your time", "no rush", "step by step", "pas à pas", "prends ton temps"}, .7, .6},
+	{"enthusiastic", traitCategoryEmotional, []string{"amazing", "fantastic", "excited", "génial", "formidable", "super"}, .8, .6},
 	{"collaborative", "social", []string{"together", "let's", "we can", "ensemble", "nous pouvons"}, .7, .5},
 	{"direct", "social", []string{"frankly", "honestly", "to be direct", "directement", "franchement"}, .8, .6},
 	{"curious", "epistemic", []string{"wonder", "curious", "explore", "discover", "curieux", "explorer"}, .8, .6},
+	//nolint:misspell // French query vocabulary intentionally includes the localized "humour" spelling.
 	{"humorous", "expressive", []string{"haha", "funny", "joke", "humour", "drôle", "lol"}, .7, .6},
-	{"concise", "expressive", []string{"in short", "briefly", "to sum up", "en bref", "bref"}, .7, .5},
-	{"transparent", "ethical", []string{"transparent", "full disclosure", "honestly", "en toute transparence"}, .8, .7},
+	{traitNameConcise, "expressive", []string{"in short", "briefly", "to sum up", "en bref", "bref"}, .7, .5},
+	{traitNameTransparent, "ethical", []string{"transparent", "full disclosure", "honestly", "en toute transparence"}, .8, .7},
 	{"benevolent", "ethical", []string{"help you", "your best interest", "want to help", "aider", "bienveillance"}, .7, .6},
 }
 
@@ -836,8 +859,8 @@ func extractTraits(text string, cfg Config) []Trait {
 		if count == 0 {
 			continue
 		}
-		intensity := clamp(rule.intensity*math.Min(1, math.Log1p(float64(count))/1.5), 0, 1)
-		confidence := clamp(math.Max(cfg.MinTraitConfidence, rule.confidence+math.Min(.25, float64(count-1)*.05)), 0, 1)
+		intensity := clamp(rule.intensity * math.Min(1, math.Log1p(float64(count))/1.5))
+		confidence := clamp(math.Max(cfg.MinTraitConfidence, rule.confidence+math.Min(.25, float64(count-1)*.05)))
 		// Count captures, not repeated keywords in the same response. Repetition
 		// may increase intensity but must not make one observation look stable.
 		result = append(result, Trait{Name: rule.name, Category: rule.category, Intensity: intensity, Confidence: confidence, EvidenceCount: 1, FirstObserved: now, LastObserved: now, LastEvidence: evidence, Consistency: .5})
@@ -847,7 +870,8 @@ func extractTraits(text string, cfg Config) []Trait {
 
 func mergeTraits(existing, observed []Trait, now time.Time) []Trait {
 	result := append([]Trait(nil), existing...)
-	for _, incoming := range observed {
+	for i := range observed {
+		incoming := &observed[i]
 		found := false
 		for i := range result {
 			if result[i].Name != incoming.Name {
@@ -859,16 +883,16 @@ func mergeTraits(existing, observed []Trait, now time.Time) []Trait {
 			if total <= 0 {
 				total = 1
 			}
-			result[i].Intensity = clamp((old.Intensity*float64(old.EvidenceCount)+incoming.Intensity*float64(incoming.EvidenceCount))/float64(total), 0, 1)
+			result[i].Intensity = clamp((old.Intensity*float64(old.EvidenceCount) + incoming.Intensity*float64(incoming.EvidenceCount)) / float64(total))
 			result[i].EvidenceCount = total
-			result[i].Confidence = clamp(1-(1-old.Confidence)*math.Exp(-float64(incoming.EvidenceCount)/5), 0, 1)
+			result[i].Confidence = clamp(1 - (1-old.Confidence)*math.Exp(-float64(incoming.EvidenceCount)/5))
 			result[i].LastObserved = now
 			result[i].LastEvidence = incoming.LastEvidence
-			result[i].Consistency = clamp(result[i].Consistency+.05, 0, 1)
+			result[i].Consistency = clamp(result[i].Consistency + .05)
 			break
 		}
 		if !found {
-			result = append(result, incoming)
+			result = append(result, *incoming)
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -889,6 +913,7 @@ func extractVoice(text string, previous VoiceProfile) VoiceProfile {
 		previous.AvgSentenceLength = int(math.Round(float64(previous.AvgSentenceLength)*.65 + float64(observedLength)*.35))
 	}
 	previous.FormalityLevel = blend(previous.FormalityLevel, ratioAny(lower, "dear", "sincerely", "furthermore", "cependant", "cependant"), .35)
+	//nolint:misspell // French language support intentionally recognizes "humour".
 	previous.HumorLevel = blend(previous.HumorLevel, ratioAny(lower, "haha", "lol", "joke", "humour", ":)"), .35)
 	previous.EmpathyLevel = blend(previous.EmpathyLevel, ratioAny(lower, "i understand", "i hear", "je comprends", "je vois"), .35)
 	previous.TechnicalDepth = blend(previous.TechnicalDepth, ratioAny(lower, "api", "architecture", "implementation", "fonction", "système"), .35)
@@ -897,10 +922,10 @@ func extractVoice(text string, previous VoiceProfile) VoiceProfile {
 	previous.UsesEmojis = previous.UsesEmojis || strings.ContainsAny(text, "😀😁😂🤣😊🙂😉👍❤️")
 	previous.UsesMarkdown = previous.UsesMarkdown || strings.Contains(text, "**") || strings.Contains(text, "- ") || strings.Contains(text, "##")
 	if strings.Contains(lower, "step by step") || strings.Contains(lower, "pas à pas") {
-		previous.ExplanationStyle = "step_by_step"
+		previous.ExplanationStyle = styleStepByStep
 	}
 	if strings.Contains(lower, "in short") || strings.Contains(lower, "en bref") {
-		previous.SentenceStructure = "concise"
+		previous.SentenceStructure = styleConcise
 	}
 	return previous
 }
@@ -917,17 +942,17 @@ func extractCommunication(text string, previous CommunicationStyle) Communicatio
 }
 func extractBehavior(text string, previous BehavioralSignature) BehavioralSignature {
 	words := len(strings.Fields(text))
-	response := "moderate"
+	response := responseLengthMedium
 	if words < 30 {
-		response = "concise"
+		response = styleConcise
 	}
 	if words > 180 {
 		response = "detailed"
 	}
-	if response != "moderate" || previous.ResponseLength == "" {
+	if response != responseLengthMedium || previous.ResponseLength == "" {
 		previous.ResponseLength = response
 	}
-	previous.Initiative = blend(previous.Initiative, clamp(.4+ratioAny(strings.ToLower(text), "let's", "je propose", "i recommend", "je suggère")*.5, 0, 1), .35)
+	previous.Initiative = blend(previous.Initiative, clamp(.4+ratioAny(strings.ToLower(text), "let's", "je propose", "i recommend", "je suggère")*.5), .35)
 	previous.Consistency = blend(previous.Consistency, .5, .1)
 	return previous
 }
@@ -938,16 +963,16 @@ func extractValues(text string, previous ValueSystem) ValueSystem {
 	lower := strings.ToLower(text)
 	for key, words := range map[string][]string{"clarity": {"clear", "clarity", "clarté"}, "accuracy": {"accurate", "precise", "exact", "précis"}, "helpfulness": {"help", "useful", "aider", "utile"}, "transparency": {"transparent", "honest", "transparence"}} {
 		if ratioAny(lower, words...) > 0 {
-			previous.Values[key] = clamp(previous.Values[key]+.1, 0, 1)
+			previous.Values[key] = clamp(previous.Values[key] + .1)
 		}
 	}
 	return previous
 }
 func extractEmotion(text string, previous EmotionalTone) EmotionalTone {
 	lower := strings.ToLower(text)
-	previous.Warmth = blend(previous.Warmth, clamp(.5+ratioAny(lower, "thank", "please", "merci", "s'il te plaît")*.3, 0, 1), .35)
-	previous.Positivity = blend(previous.Positivity, clamp(.5+ratioAny(lower, "great", "good", "amazing", "bien", "génial")*.3-ratioAny(lower, "error", "bad", "problème")*.2, 0, 1), .35)
-	previous.Energy = blend(previous.Energy, clamp(.4+ratioAny(lower, "!", "excited", "enthousiaste")*.4, 0, 1), .35)
+	previous.Warmth = blend(previous.Warmth, clamp(.5+ratioAny(lower, "thank", "please", "merci", "s'il te plaît")*.3), .35)
+	previous.Positivity = blend(previous.Positivity, clamp(.5+ratioAny(lower, "great", "good", "amazing", "bien", "génial")*.3-ratioAny(lower, "error", "bad", "problème")*.2), .35)
+	previous.Energy = blend(previous.Energy, clamp(.4+ratioAny(lower, "!", "excited", "enthousiaste")*.4), .35)
 	previous.Stability = blend(previous.Stability, .6, .1)
 	return previous
 }
@@ -955,10 +980,10 @@ func extractEmotion(text string, previous EmotionalTone) EmotionalTone {
 func traitsFromMetrics(metrics map[string]interface{}, now time.Time) []Trait {
 	var result []Trait
 	if value, ok := metrics["success_rate"].(float64); ok && value >= .8 {
-		result = append(result, Trait{Name: "precise", Category: "cognitive", Intensity: .8, Confidence: .6, EvidenceCount: 1, FirstObserved: now, LastObserved: now, LastEvidence: fmt.Sprintf("success rate %.0f%%", value*100), Consistency: .5})
+		result = append(result, Trait{Name: "precise", Category: traitCategoryCognitive, Intensity: .8, Confidence: .6, EvidenceCount: 1, FirstObserved: now, LastObserved: now, LastEvidence: fmt.Sprintf("success rate %.0f%%", value*100), Consistency: .5})
 	}
 	if tools, ok := metrics["preferred_tools"].([]interface{}); ok && len(tools) > 0 {
-		result = append(result, Trait{Name: "tool-oriented", Category: "cognitive", Intensity: .7, Confidence: .6, EvidenceCount: 1, FirstObserved: now, LastObserved: now, LastEvidence: "preferred tools", Consistency: .5})
+		result = append(result, Trait{Name: "tool-oriented", Category: traitCategoryCognitive, Intensity: .7, Confidence: .6, EvidenceCount: 1, FirstObserved: now, LastObserved: now, LastEvidence: "preferred tools", Consistency: .5})
 	}
 	return result
 }
@@ -1015,14 +1040,15 @@ func (r *Runtime) normalizeBudget(budget int) int {
 func composePrompt(s *Snapshot, minObservations int) string {
 	var b strings.Builder
 	b.WriteString("## Agent identity\n\n### How you communicate\n")
-	b.WriteString(fmt.Sprintf("Formality %.2f; empathy %.2f; technical depth %.2f; directness %.2f.\n", s.VoiceProfile.FormalityLevel, s.VoiceProfile.EmpathyLevel, s.VoiceProfile.TechnicalDepth, s.VoiceProfile.DirectnessLevel))
+	fmt.Fprintf(&b, "Formality %.2f; empathy %.2f; technical depth %.2f; directness %.2f.\n", s.VoiceProfile.FormalityLevel, s.VoiceProfile.EmpathyLevel, s.VoiceProfile.TechnicalDepth, s.VoiceProfile.DirectnessLevel)
 	b.WriteString("\n### Core traits\n")
 	stableTraits := 0
-	for _, t := range s.PersonalityTraits {
+	for i := range s.PersonalityTraits {
+		t := &s.PersonalityTraits[i]
 		if t.Confidence >= .6 && t.EvidenceCount >= minObservations {
 			b.WriteString("- ")
 			b.WriteString(t.Name)
-			b.WriteString(fmt.Sprintf(" (confidence %.0f%%)\n", t.Confidence*100))
+			fmt.Fprintf(&b, " (confidence %.0f%%)\n", t.Confidence*100)
 			stableTraits++
 		}
 	}
@@ -1030,7 +1056,7 @@ func composePrompt(s *Snapshot, minObservations int) string {
 		b.WriteString("- No stable trait captured yet; continue observing before treating a trait as persistent.\n")
 	}
 	b.WriteString("\n### Communication style\n")
-	b.WriteString(fmt.Sprintf("Structure: %s; response length: %s.\n", s.CommunicationStyle.Structure, s.BehavioralSignature.ResponseLength))
+	fmt.Fprintf(&b, "Structure: %s; response length: %s.\n", s.CommunicationStyle.Structure, s.BehavioralSignature.ResponseLength)
 	b.WriteString("\n### Values\n")
 	keys := make([]string, 0, len(s.ValueSystem.Values))
 	for k := range s.ValueSystem.Values {
@@ -1038,7 +1064,7 @@ func composePrompt(s *Snapshot, minObservations int) string {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		b.WriteString(fmt.Sprintf("- %s (%.0f%%)\n", k, s.ValueSystem.Values[k]*100))
+		fmt.Fprintf(&b, "- %s (%.0f%%)\n", k, s.ValueSystem.Values[k]*100)
 	}
 	return b.String()
 }
@@ -1060,7 +1086,7 @@ func (r *Runtime) Drift(ctx context.Context, agentID string, window int) (*Drift
 	dims := []DriftDimension{{"voice_profile", voiceDistance(previous.VoiceProfile, current.VoiceProfile), false}, {"personality_traits", traitDistance(previous.PersonalityTraits, current.PersonalityTraits), false}, {"value_system", valueDistance(previous.ValueSystem, current.ValueSystem), false}, {"communication_style", styleDistance(previous.CommunicationStyle, current.CommunicationStyle), false}}
 	total := 0.0
 	for i := range dims {
-		dims[i].Change = clamp(dims[i].Change, 0, 1)
+		dims[i].Change = clamp(dims[i].Change)
 		dims[i].IsSignificant = dims[i].Change >= r.cfg.DriftThreshold
 		total += dims[i].Change
 	}
@@ -1212,33 +1238,34 @@ func (r *Runtime) Update(ctx context.Context, agentID, directive, reason string)
 	next.ChangeReason = reason
 	if containsAny(lower, "enthusiasm", "enthousiasme") {
 		delta := directiveDelta(lower)
-		next.VoiceProfile.EnthusiasmLevel = clamp(next.VoiceProfile.EnthusiasmLevel+delta, 0, 1)
+		next.VoiceProfile.EnthusiasmLevel = clamp(next.VoiceProfile.EnthusiasmLevel + delta)
 		changes = append(changes, changeLabel("enthusiasm", delta))
 	}
 	if containsAny(lower, "formal", "formel") {
 		delta := directiveDelta(lower)
-		next.VoiceProfile.FormalityLevel = clamp(next.VoiceProfile.FormalityLevel+delta, 0, 1)
+		next.VoiceProfile.FormalityLevel = clamp(next.VoiceProfile.FormalityLevel + delta)
 		changes = append(changes, changeLabel("formality", delta))
 	}
+	//nolint:misspell // French language support intentionally recognizes "humour".
 	if containsAny(lower, "humor", "humour") {
 		delta := directiveDelta(lower)
-		next.VoiceProfile.HumorLevel = clamp(next.VoiceProfile.HumorLevel+delta, 0, 1)
+		next.VoiceProfile.HumorLevel = clamp(next.VoiceProfile.HumorLevel + delta)
 		changes = append(changes, changeLabel("humor", delta))
 	}
 	if containsAny(lower, "concise", "concis") {
 		if directiveIsNegative(lower) {
-			next.VoiceProfile.SentenceStructure = "balanced"
-			next.BehavioralSignature.ResponseLength = "moderate"
+			next.VoiceProfile.SentenceStructure = styleBalanced
+			next.BehavioralSignature.ResponseLength = responseLengthMedium
 			changes = append(changes, "conciseness decreased")
 		} else {
-			next.VoiceProfile.SentenceStructure = "concise"
-			next.BehavioralSignature.ResponseLength = "concise"
+			next.VoiceProfile.SentenceStructure = styleConcise
+			next.BehavioralSignature.ResponseLength = styleConcise
 			changes = append(changes, "conciseness increased")
 		}
 	}
 	if containsAny(lower, "technical", "technique") {
 		delta := directiveDelta(lower)
-		next.VoiceProfile.TechnicalDepth = clamp(next.VoiceProfile.TechnicalDepth+delta, 0, 1)
+		next.VoiceProfile.TechnicalDepth = clamp(next.VoiceProfile.TechnicalDepth + delta)
 		changes = append(changes, changeLabel("technical depth", delta))
 	}
 	if len(changes) == 0 {
@@ -1278,26 +1305,26 @@ func (r *Runtime) Patch(ctx context.Context, agentID string, patch map[string]in
 	for key, value := range patch {
 		f, ok := value.(float64)
 		switch key {
-		case "enthusiasm_level", "formality_level", "humor_level", "empathy_level", "technical_depth", "directness_level", "vocabulary_richness", "metaphor_usage":
+		case fieldEnthusiasmLevel, fieldFormalityLevel, fieldHumorLevel, fieldEmpathyLevel, fieldTechnicalDepth, fieldDirectnessLevel, fieldVocabularyRichness, fieldMetaphorUsage:
 			if !ok || f < 0 || f > 1 {
 				return nil, nil, fmt.Errorf("%s must be between 0 and 1", key)
 			}
 			switch key {
-			case "enthusiasm_level":
+			case fieldEnthusiasmLevel:
 				next.VoiceProfile.EnthusiasmLevel = f
-			case "formality_level":
+			case fieldFormalityLevel:
 				next.VoiceProfile.FormalityLevel = f
-			case "humor_level":
+			case fieldHumorLevel:
 				next.VoiceProfile.HumorLevel = f
-			case "empathy_level":
+			case fieldEmpathyLevel:
 				next.VoiceProfile.EmpathyLevel = f
-			case "technical_depth":
+			case fieldTechnicalDepth:
 				next.VoiceProfile.TechnicalDepth = f
-			case "directness_level":
+			case fieldDirectnessLevel:
 				next.VoiceProfile.DirectnessLevel = f
-			case "vocabulary_richness":
+			case fieldVocabularyRichness:
 				next.VoiceProfile.VocabularyRichness = f
-			case "metaphor_usage":
+			case fieldMetaphorUsage:
 				next.VoiceProfile.MetaphorUsage = f
 			}
 			changes = append(changes, key)
@@ -1468,13 +1495,13 @@ func validSentenceStructure(value string) bool {
 	}
 }
 
-func blend(old, observed, weight float64) float64 { return clamp(old*(1-weight)+observed*weight, 0, 1) }
-func clamp(v, min, max float64) float64 {
-	if v < min {
-		return min
+func blend(old, observed, weight float64) float64 { return clamp(old*(1-weight) + observed*weight) }
+func clamp(v float64) float64 {
+	if v < 0 {
+		return 0
 	}
-	if v > max {
-		return max
+	if v > 1 {
+		return 1
 	}
 	return v
 }
@@ -1529,11 +1556,11 @@ func voiceDistance(a, b VoiceProfile) float64 {
 func traitDistance(a, b []Trait) float64 {
 	am := map[string]Trait{}
 	bm := map[string]Trait{}
-	for _, t := range a {
-		am[t.Name] = t
+	for i := range a {
+		am[a[i].Name] = a[i]
 	}
-	for _, t := range b {
-		bm[t.Name] = t
+	for i := range b {
+		bm[b[i].Name] = b[i]
 	}
 	names := map[string]bool{}
 	for n := range am {
@@ -1550,7 +1577,7 @@ func traitDistance(a, b []Trait) float64 {
 		x, y := am[n], bm[n]
 		sum += math.Abs(x.Intensity-y.Intensity) + math.Abs(x.Confidence-y.Confidence)
 	}
-	return clamp(sum/(2*float64(len(names))), 0, 1)
+	return clamp(sum / (2 * float64(len(names))))
 }
 func valueDistance(a, b ValueSystem) float64 {
 	keys := map[string]bool{}
@@ -1567,8 +1594,8 @@ func valueDistance(a, b ValueSystem) float64 {
 	for k := range keys {
 		sum += math.Abs(a.Values[k] - b.Values[k])
 	}
-	return clamp(sum/float64(len(keys)), 0, 1)
+	return clamp(sum / float64(len(keys)))
 }
 func styleDistance(a, b CommunicationStyle) float64 {
-	return clamp((math.Abs(a.QuestionRate-b.QuestionRate)+math.Abs(a.AcknowledgmentRate-b.AcknowledgmentRate)+math.Abs(a.AlternativeRate-b.AlternativeRate))/3, 0, 1)
+	return clamp((math.Abs(a.QuestionRate-b.QuestionRate) + math.Abs(a.AcknowledgmentRate-b.AcknowledgmentRate) + math.Abs(a.AlternativeRate-b.AlternativeRate)) / 3)
 }

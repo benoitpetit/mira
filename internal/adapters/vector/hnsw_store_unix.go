@@ -117,7 +117,7 @@ func (h *HNSWStore) newGraph() *hnsw.Graph[node] {
 	graph.Ml = h.options.Ml
 	graph.EfSearch = h.options.EfSearch
 	graph.Distance = hnsw.DistanceFunc(util.CosineDistance)
-	graph.Rng = mathrand.New(mathrand.NewSource(h.options.Seed))
+	graph.Rng = mathrand.New(mathrand.NewSource(h.options.Seed)) //nolint:gosec // G404: graph construction is seeded to keep index generation reproducible.
 	return graph
 }
 
@@ -320,6 +320,16 @@ func orderCandidatesByIDs(ids []uuid.UUID, candidates []*entities.Candidate) []*
 // batchGetCandidates fetches multiple candidates using the EmbeddingSource interface
 func (h *HNSWStore) batchGetCandidates(ctx context.Context, ids []uuid.UUID, wing, room *string) ([]*entities.Candidate, error) {
 	return h.store.GetCandidatesWithEmbeddings(ctx, ids, wing, room)
+}
+
+// GetCausalCandidates hydrates causal neighbors, including contested evidence
+// intentionally excluded from the active vector graph.
+func (h *HNSWStore) GetCausalCandidates(ctx context.Context, ids []uuid.UUID) ([]*entities.Candidate, error) {
+	hydrator, ok := h.store.(ports.CausalCandidateHydrator)
+	if !ok {
+		return nil, nil
+	}
+	return hydrator.GetCausalCandidates(ctx, ids)
 }
 
 // AddCandidate implements VectorStore
@@ -528,6 +538,8 @@ type hnswNodeData struct {
 	Embedding []float32 // Vecteur
 }
 
+const hnswIndexFormatVersion = "1.0"
+
 // hnswIndexData represents the complete data to persist
 type hnswIndexData struct {
 	Version   string            // Format version
@@ -582,7 +594,7 @@ func (h *HNSWStore) Save() error {
 
 	// Build complete data structure
 	data := hnswIndexData{
-		Version:   "1.0",
+		Version:   hnswIndexFormatVersion,
 		Dimension: h.dimension,
 		ModelHash: h.modelHash,
 		NodeCount: len(nodes),
@@ -628,6 +640,7 @@ func (h *HNSWStore) Save() error {
 	}
 	hash := sha256.Sum256(written)
 	checksumPath := h.indexPath + ".sha256"
+	//nolint:gosec // G703: checksumPath is derived from the configured index path, matching the index file written above.
 	if err := os.WriteFile(checksumPath, []byte(hex.EncodeToString(hash[:])), 0o600); err != nil {
 		return fmt.Errorf("failed to write checksum file: %w", err)
 	}
@@ -660,7 +673,7 @@ func (h *HNSWStore) validateExistingIndexEncryption() error {
 
 func isPlaintextHNSWIndex(raw []byte) bool {
 	var data hnswIndexData
-	if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&data); err == nil && data.Version == "1.0" {
+	if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&data); err == nil && data.Version == hnswIndexFormatVersion {
 		return true
 	}
 	var legacy struct {
@@ -725,7 +738,7 @@ func (h *HNSWStore) Load() error {
 			return fmt.Errorf("failed to decode index: %w", err)
 		}
 		// Migrate from old format
-		data.Version = "1.0"
+		data.Version = hnswIndexFormatVersion
 		data.UUIDToID = oldData.UUIDToID
 		data.NextID = oldData.NextID
 		data.Dimension = h.dimension
@@ -734,7 +747,7 @@ func (h *HNSWStore) Load() error {
 	}
 
 	// Verify version
-	if data.Version != "1.0" {
+	if data.Version != hnswIndexFormatVersion {
 		return fmt.Errorf("unsupported index version: %s", data.Version)
 	}
 

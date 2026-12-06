@@ -65,7 +65,7 @@ For detailed help on any command: mira <command> --help`
 
 func main() {
 	root := &cobra.Command{
-		Use:     "mira",
+		Use:     commandMira,
 		Short:   "MIRA – Memory with Information-theoretic Relevance Allocation",
 		Long:    rootLong,
 		Version: miraVersion,
@@ -114,13 +114,13 @@ func main() {
 // local MIRA stdio server. Keeping this separate makes the command easy to
 // inspect and test without modifying a user's Codex configuration.
 func codexSetupArgs(binaryPath, configPath string) []string {
-	return []string{"mcp", "add", "mira", "--", binaryPath, "--config", configPath, "server"}
+	return []string{"mcp", "add", commandMira, "--", binaryPath, flagConfig, configPath, commandServer}
 }
 
 // claudeCodeSetupArgs follows the official Claude Code MCP CLI syntax. Scope
 // is local by default so a one-click setup stays private to the current project.
 func claudeCodeSetupArgs(binaryPath, configPath, scope string) []string {
-	return []string{"mcp", "add", "mira", "--scope", scope, "--", binaryPath, "--config", configPath, "server"}
+	return []string{"mcp", "add", commandMira, "--scope", scope, "--", binaryPath, flagConfig, configPath, commandServer}
 }
 
 type mcpStdioServerConfig struct {
@@ -157,9 +157,9 @@ func windsurfHooksConfigPath(homeDir string) string {
 // --client-config can still be used on other platforms.
 func claudeDesktopMCPConfigPath(goos, homeDir, appData string) (string, error) {
 	switch goos {
-	case "darwin":
+	case platformDarwin:
 		return filepath.Join(homeDir, "Library", "Application Support", "Claude", "claude_desktop_config.json"), nil
-	case "windows":
+	case platformWindows:
 		if appData == "" {
 			return "", fmt.Errorf("setup: APPDATA is required to locate the Claude Desktop configuration")
 		}
@@ -187,10 +187,10 @@ func configureMCPConfig(path, client, binaryPath, miraConfigPath string, force b
 		}
 		servers = make(map[string]any)
 	}
-	if existing, ok := servers["mira"].(map[string]any); ok && !force {
+	if existing, ok := servers[commandMira].(map[string]any); ok && !force {
 		existingCommand, _ := existing["command"].(string)
 		existingArgs, _ := existing["args"].([]any)
-		wantedArgs := []string{"--config", miraConfigPath, "server"}
+		wantedArgs := []string{flagConfig, miraConfigPath, commandServer}
 		argsMatch := len(existingArgs) == len(wantedArgs)
 		for i, arg := range existingArgs {
 			if argsMatch {
@@ -202,13 +202,13 @@ func configureMCPConfig(path, client, binaryPath, miraConfigPath string, force b
 			return nil, fmt.Errorf("setup: %s already has a different MIRA server in %q; use --force to replace it", client, path)
 		}
 	}
-	entry, _ := servers["mira"].(map[string]any)
+	entry, _ := servers[commandMira].(map[string]any)
 	if entry == nil {
 		entry = make(map[string]any)
 	}
 	entry["command"] = binaryPath
-	entry["args"] = []string{"--config", miraConfigPath, "server"}
-	servers["mira"] = entry
+	entry["args"] = []string{flagConfig, miraConfigPath, commandServer}
+	servers[commandMira] = entry
 	settings["mcpServers"] = servers
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
@@ -231,15 +231,15 @@ func shellQuote(value string) string {
 
 func claudeCodeMemoryHookCommand(binaryPath, miraConfigPath, wing string) string {
 	return strings.Join([]string{
-		shellQuote(binaryPath), "--config", shellQuote(miraConfigPath),
-		"hook", clientClaudeCode, "--wing", shellQuote(wing),
+		shellQuote(binaryPath), flagConfig, shellQuote(miraConfigPath),
+		commandHook, clientClaudeCode, flagWing, shellQuote(wing),
 	}, " ")
 }
 
 func codexMemoryHookCommand(binaryPath, miraConfigPath, wing string) string {
 	return strings.Join([]string{
-		shellQuote(binaryPath), "--config", shellQuote(miraConfigPath),
-		"hook", clientCodex, "--wing", shellQuote(wing),
+		shellQuote(binaryPath), flagConfig, shellQuote(miraConfigPath),
+		commandHook, clientCodex, flagWing, shellQuote(wing),
 	}, " ")
 }
 
@@ -284,15 +284,15 @@ func configureCodexProjectMCP(path, binaryPath, miraConfigPath string, force boo
 		}
 		servers = make(map[string]any)
 	}
-	if existing, ok := servers["mira"].(map[string]any); ok && !force {
+	if existing, ok := servers[commandMira].(map[string]any); ok && !force {
 		command, _ := existing["command"].(string)
 		if command != "" && command != binaryPath {
 			return nil, fmt.Errorf("setup: Codex already has a different MIRA server in %q; use --force to replace it", path)
 		}
 	}
-	servers["mira"] = map[string]any{
-		"command": binaryPath,
-		"args":    []string{"--config", miraConfigPath, "server"},
+	servers[commandMira] = map[string]any{
+		mcpConfigCommandField: binaryPath,
+		mcpConfigArgsField:    []string{flagConfig, miraConfigPath, commandServer},
 	}
 	settings["mcp_servers"] = servers
 	data, err := toml.Marshal(settings)
@@ -402,8 +402,8 @@ func configureMemoryHooks(path, client string, specs ...memoryHookSpec) ([]byte,
 			hooks[spec.event] = append(events, map[string]any{
 				"matcher": "",
 				"hooks": []any{map[string]any{
-					"type":    "command",
-					"command": spec.command,
+					"type":                "command",
+					mcpConfigCommandField: spec.command,
 				}},
 			})
 		}
@@ -425,9 +425,9 @@ func configureCodexMemoryHook(path, binaryPath, miraConfigPath, wing string) ([]
 
 func configureClaudeCodeMemoryHooks(path, binaryPath, miraConfigPath, wing string, includeAssistant bool) ([]byte, error) {
 	command := claudeCodeMemoryHookCommand(binaryPath, miraConfigPath, wing)
-	specs := []memoryHookSpec{{event: "UserPromptSubmit", command: command}}
+	specs := []memoryHookSpec{{event: hookPromptSubmit, command: command}}
 	if includeAssistant {
-		specs = append(specs, memoryHookSpec{event: "Stop", command: command})
+		specs = append(specs, memoryHookSpec{event: hookStop, command: command})
 	}
 	return configureMemoryHooks(path, "Claude Code", specs...)
 }
@@ -445,9 +445,9 @@ func claudeCodeHooksConfigPath(miraConfigPath, scope, homeDir string) string {
 
 func configureCodexMemoryHooks(path, binaryPath, miraConfigPath, wing string, includeAssistant bool) ([]byte, error) {
 	command := codexMemoryHookCommand(binaryPath, miraConfigPath, wing)
-	specs := []memoryHookSpec{{event: "UserPromptSubmit", command: command}}
+	specs := []memoryHookSpec{{event: hookPromptSubmit, command: command}}
 	if includeAssistant {
-		specs = append(specs, memoryHookSpec{event: "Stop", command: command})
+		specs = append(specs, memoryHookSpec{event: hookStop, command: command})
 	}
 	return configureMemoryHooks(path, "Codex", specs...)
 }
@@ -461,8 +461,8 @@ func automaticMemoryCaptureDescription(includeAssistant bool) string {
 
 func windsurfMemoryHookCommand(binaryPath, miraConfigPath, wing string) string {
 	return strings.Join([]string{
-		shellQuote(binaryPath), "--config", shellQuote(miraConfigPath),
-		"hook", clientWindsurf, "--wing", shellQuote(wing),
+		shellQuote(binaryPath), flagConfig, shellQuote(miraConfigPath),
+		commandHook, clientWindsurf, flagWing, shellQuote(wing),
 	}, " ")
 }
 
@@ -500,7 +500,7 @@ func configureWindsurfMemoryHooks(path, binaryPath, miraConfigPath, wing string,
 				return nil
 			}
 		}
-		hooks[event] = append(entries, map[string]any{"command": command})
+		hooks[event] = append(entries, map[string]any{mcpConfigCommandField: command})
 		return nil
 	}
 	if err := addHook("pre_user_prompt"); err != nil {
@@ -608,13 +608,13 @@ Examples:
 			if client != clientCodex && client != clientClaudeCode && client != "cursor" && client != clientWindsurf && client != "claude-desktop" {
 				return fmt.Errorf("unsupported client %q; supported: codex, claude-code, cursor, windsurf, claude-desktop", client)
 			}
-			if client == clientClaudeCode && scope != "local" && scope != defaultProjectWing && scope != hookRoleUser {
+			if client == clientClaudeCode && scope != claudeScopeLocal && scope != defaultProjectWing && scope != hookRoleUser {
 				return fmt.Errorf("invalid --scope %q; supported values: local, project, user", scope)
 			}
 			if automaticMemory && client != clientClaudeCode && client != clientCodex && client != clientWindsurf {
 				return fmt.Errorf("--automatic-memory is currently supported only with --client codex, claude-code, or windsurf")
 			}
-			if includeAssistant && !(automaticMemory && (client == clientCodex || client == clientClaudeCode || client == clientWindsurf)) {
+			if includeAssistant && (!automaticMemory || client != clientCodex && client != clientClaudeCode && client != clientWindsurf) {
 				return fmt.Errorf("--include-assistant requires --automatic-memory with codex, claude-code, or windsurf")
 			}
 			if automaticMemory && (!interactors.WingRoomRe.MatchString(memoryWing) || len([]rune(memoryWing)) > 100) {
@@ -875,7 +875,7 @@ Examples:
 	cmd.Flags().StringVar(&miraConfig, "mira-config", ".mira/config.yaml", "path to the MIRA project configuration")
 	cmd.Flags().StringVar(&binaryPath, "mira-binary", "", "path to the MIRA executable (default: current executable)")
 	cmd.Flags().StringVar(&clientConfig, "client-config", "", "override the target client JSON configuration path (or Codex hook path with --automatic-memory)")
-	cmd.Flags().StringVar(&scope, "scope", "local", "Claude Code scope: local, project, or user")
+	cmd.Flags().StringVar(&scope, "scope", claudeScopeLocal, "Claude Code scope: local, project, or user")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing, different Cursor or Windsurf MIRA configuration")
 	cmd.Flags().BoolVar(&automaticMemory, "automatic-memory", false, "with a supported client, store substantive user prompts through a local hook")
 	cmd.Flags().StringVar(&memoryWing, "memory-wing", defaultProjectWing, "wing used by the automatic-memory hook")
@@ -959,7 +959,7 @@ Examples:
 
 func newServerCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "server",
+		Use:     commandServer,
 		Aliases: []string{"start"},
 		Short:   "Start the MCP memory server",
 		Long: `Starts the MIRA MCP server.
@@ -1199,7 +1199,7 @@ unchanged. The configured model must be available to this running application.`,
 func newDoctorCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "doctor",
+		Use:   commandDoctor,
 		Short: "Check system health and print configuration summary",
 		Long: `Loads the application, queries status, and prints a health report.
 
@@ -1211,7 +1211,7 @@ Use --json for machine-readable output (same data, JSON format).`,
 			}
 			applyStoragePath(cfg)
 			var out *interactors.GetStatusOutput
-			handled, err := runDaemonOperation(cmd.Context(), cfg, "doctor", nil, &out)
+			handled, err := runDaemonOperation(cmd.Context(), cfg, commandDoctor, nil, &out)
 			if err != nil {
 				return fmt.Errorf("doctor: failed to get status: %w", err)
 			}
@@ -1346,7 +1346,7 @@ Use --json for machine-readable output (same data, JSON format).`,
 
 func newStatusCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "status",
+		Use:   commandStatus,
 		Short: "Print system status as JSON",
 		Long: `Queries the application status and prints it as JSON to stdout.
 
@@ -1359,7 +1359,7 @@ For a human-readable report use: mira doctor`,
 			}
 			applyStoragePath(cfg)
 			var out *interactors.GetStatusOutput
-			handled, err := runDaemonOperation(cmd.Context(), cfg, "status", nil, &out)
+			handled, err := runDaemonOperation(cmd.Context(), cfg, commandStatus, nil, &out)
 			if err != nil {
 				return fmt.Errorf("status: %w", err)
 			}
@@ -1794,15 +1794,16 @@ Examples:
 			}
 
 			var data []byte
-			if format == formatMarkdown {
+			switch format {
+			case formatMarkdown:
 				data = []byte(renderMarkdownExport(records))
-			} else if format == formatMem0 {
+			case formatMem0:
 				var marshalErr error
 				data, marshalErr = json.MarshalIndent(renderMem0Export(records), "", "  ")
 				if marshalErr != nil {
 					return fmt.Errorf("export: Mem0 JSON marshal error: %w", marshalErr)
 				}
-			} else {
+			default:
 				var marshalErr error
 				data, marshalErr = json.MarshalIndent(records, "", "  ")
 				if marshalErr != nil {
@@ -2052,14 +2053,14 @@ Examples:
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "path to JSON or MIRA Markdown file to import (required)")
 	cmd.Flags().StringVarP(&wing, "wing", "w", "", "override wing for all imported records")
-	cmd.Flags().StringVar(&format, "format", "auto", "input format: auto, json, or markdown")
+	cmd.Flags().StringVar(&format, "format", clientAuto, "input format: auto, json, or markdown")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "validate and preview without writing")
 	return cmd
 }
 
 func parseImportRecords(data []byte, format string) ([]importRecord, error) {
 	switch format {
-	case "auto":
+	case clientAuto:
 		if json.Valid(data) {
 			format = formatJSON
 		} else {
@@ -2166,10 +2167,10 @@ func parseMarkdownImport(data []byte) ([]importRecord, error) {
 		// strings.Split after the export's final newline.
 		current.Content = strings.TrimSuffix(strings.TrimSuffix(content.String(), "\n"), "\n")
 		if current.Content == "" {
-			return fmt.Errorf("Markdown record has no memory content")
+			return fmt.Errorf("markdown record has no memory content")
 		}
 		if current.Wing == "" {
-			return fmt.Errorf("Markdown record has no wing")
+			return fmt.Errorf("markdown record has no wing")
 		}
 		records = append(records, *current)
 		return nil
@@ -2521,19 +2522,19 @@ Examples:
 
 func redactConfigSecrets(cfg *config.Config) {
 	if cfg.API.AuthToken != "" {
-		cfg.API.AuthToken = "[redacted]"
+		cfg.API.AuthToken = redactedValue
 	}
 	if cfg.MCP.AuthToken != "" {
-		cfg.MCP.AuthToken = "[redacted]"
+		cfg.MCP.AuthToken = redactedValue
 	}
 	if cfg.Metrics.AuthToken != "" {
-		cfg.Metrics.AuthToken = "[redacted]"
+		cfg.Metrics.AuthToken = redactedValue
 	}
 	if cfg.HNSW.EncryptionKey != "" {
-		cfg.HNSW.EncryptionKey = "[redacted]"
+		cfg.HNSW.EncryptionKey = redactedValue
 	}
 	if len(cfg.API.WingTokens) > 0 {
-		cfg.API.WingTokens = map[string][]string{"[redacted]": {"[redacted]"}}
+		cfg.API.WingTokens = map[string][]string{redactedValue: {redactedValue}}
 	}
 }
 

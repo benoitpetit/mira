@@ -30,12 +30,12 @@ import (
 // every asset.
 func assetForPlatform(goos, goarch string) (string, error) {
 	switch goos {
-	case "linux", "darwin":
+	case "linux", platformDarwin:
 		switch goarch {
 		case "amd64", "arm64":
 			return fmt.Sprintf("mira-%s-%s.tar.gz", goos, goarch), nil
 		}
-	case "windows":
+	case platformWindows:
 		switch goarch {
 		case "amd64", "arm64":
 			return fmt.Sprintf("mira-windows-%s.exe.zip", goarch), nil
@@ -105,13 +105,13 @@ func sha256Hex(data []byte) string {
 }
 
 // extractBinary returns the mira executable stored in a release archive. Unix
-// archives use tar.gz with a plain "mira" member or a platform-suffixed name;
+// archives use tar.gz with a plain commandMira member or a platform-suffixed name;
 // Windows archives are zip files containing "mira-windows-<arch>.exe".
 func extractBinary(archive []byte, goos, goarch string) ([]byte, error) {
 	switch goos {
-	case "linux", "darwin":
+	case "linux", platformDarwin:
 		return extractTarGzBinary(archive, goos, goarch)
-	case "windows":
+	case platformWindows:
 		return extractZipBinary(archive, goarch)
 	}
 	return nil, fmt.Errorf("unsupported platform %s", goos)
@@ -139,7 +139,7 @@ func extractTarGzBinary(archive []byte, goos, goarch string) ([]byte, error) {
 		}
 		name := strings.TrimPrefix(header.Name, "./")
 		switch name {
-		case "mira":
+		case commandMira:
 			data, err := io.ReadAll(tr)
 			if err != nil {
 				return nil, fmt.Errorf("read mira binary: %w", err)
@@ -180,11 +180,6 @@ func extractZipBinary(archive []byte, goarch string) ([]byte, error) {
 		return data, nil
 	}
 	return nil, fmt.Errorf("archive does not contain mira-windows-%s.exe", goarch)
-}
-
-// currentPlatformAsset returns the release asset matching the running binary.
-func currentPlatformAsset() (string, error) {
-	return assetForPlatform(runtime.GOOS, runtime.GOARCH)
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +291,7 @@ func installBinary(current string, binary []byte, goos string) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("stage updated binary: %w", err)
 	}
-	if goos == "windows" {
+	if goos == platformWindows {
 		old := current + ".old"
 		_ = os.Remove(old)
 		if err := os.Rename(current, old); err != nil {

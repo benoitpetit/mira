@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestEvaluationVariantsCoversFullNineFactorsAndExpansion(t *testing.T) {
+func TestEvaluationVariantsCoversFullTenFactorsAndExpansion(t *testing.T) {
 	variants, err := EvaluationVariants("all")
 	if err != nil {
 		t.Fatal(err)
@@ -22,6 +22,7 @@ func TestEvaluationVariantsCoversFullNineFactorsAndExpansion(t *testing.T) {
 		"without-session",
 		"without-causal",
 		"without-diversity",
+		"without-need",
 		"without-query-expansion",
 	}
 	got := make([]string, len(variants))

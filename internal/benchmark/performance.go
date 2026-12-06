@@ -46,12 +46,12 @@ func RunPerformanceTrack(ctx context.Context, config PerformanceConfig) (Perform
 		config.Dimension = 384
 	}
 	if config.Backend == "" {
-		config.Backend = "sqlite"
+		config.Backend = backendSQLite
 	}
-	if config.Backend != "sqlite" && config.Backend != "postgres" {
+	if config.Backend != backendSQLite && config.Backend != backendPostgres {
 		return PerformanceTrack{}, fmt.Errorf("unsupported performance backend %q", config.Backend)
 	}
-	if config.Backend == "postgres" {
+	if config.Backend == backendPostgres {
 		if err := ValidateDisposableDatabase(config.DatabaseURL); err != nil {
 			return PerformanceTrack{}, fmt.Errorf("validate PostgreSQL benchmark database URL: %w", err)
 		}
@@ -91,7 +91,7 @@ func RunPerformanceTrack(ctx context.Context, config PerformanceConfig) (Perform
 			return PerformanceTrack{}, fmt.Errorf("verify quality model before full recall measurement: %w", err)
 		}
 		cfg := mira.DefaultConfig()
-		cfg.Storage.Type = "sqlite"
+		cfg.Storage.Type = backendSQLite
 		cfg.Storage.Path = appStorage
 		cfg.Embeddings.CurrentModel = config.ModelLock.ModelID
 		cfg.Embeddings.UseSimpleEmbedder = false
@@ -255,7 +255,7 @@ func RunPerformanceTrack(ctx context.Context, config PerformanceConfig) (Perform
 }
 
 func runPostgresPerformanceTrack(ctx context.Context, config PerformanceConfig) (PerformanceTrack, error) {
-	track := PerformanceTrack{Status: TrackAvailable, Backend: "postgres", Concurrency: 1}
+	track := PerformanceTrack{Status: TrackAvailable, Backend: backendPostgres, Concurrency: 1}
 	sizes := append([]int(nil), config.CorpusSizes...)
 	sort.Ints(sizes)
 	if config.ModelDir == "" {
@@ -279,7 +279,7 @@ func runPostgresPerformanceTrack(ctx context.Context, config PerformanceConfig) 
 	defer os.RemoveAll(workDir)
 
 	for _, size := range sizes {
-		app, err := newBenchmarkApplication(filepath.Join(workDir, fmt.Sprintf("corpus-%d", size)), config.ModelDir, config.ModelLock, "postgres", config.DatabaseURL)
+		app, err := newBenchmarkApplication(filepath.Join(workDir, fmt.Sprintf("corpus-%d", size)), config.ModelDir, config.ModelLock, backendPostgres, config.DatabaseURL)
 		if err != nil {
 			return PerformanceTrack{}, fmt.Errorf("initialize PostgreSQL MIRA application: %w", err)
 		}
@@ -393,12 +393,12 @@ func buildVectorFixture(ctx context.Context, repo *storage.SQLiteRepository, cou
 }
 
 func fixtureVector(seed, index int64, dimension int) []float32 {
-	rng := rand.New(rand.NewSource(seed + index*7919 + 17))
-	vector := make([]float32, dimension)
-	for i := range vector {
-		vector[i] = rng.Float32()*2 - 1
+	rng := rand.New(rand.NewSource(seed + index*7919 + 17)) //nolint:gosec // G404: benchmark inputs must be reproducible, not cryptographic.
+	embedding := make([]float32, dimension)
+	for i := range embedding {
+		embedding[i] = rng.Float32()*2 - 1
 	}
-	return vector
+	return embedding
 }
 
 func makeLatencyCase(name string, samples []float64) LatencyCase {

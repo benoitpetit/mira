@@ -139,7 +139,7 @@ func NewHandler(
 	del DeleteMemoryExecutor,
 	search SearchSemanticExecutor,
 	consolidate ConsolidateMemoriesExecutor,
-	clear ClearMemoryExecutor,
+	clearMemory ClearMemoryExecutor,
 	timeline GetTimelineExecutor,
 	archive ArchiveMemoriesExecutor,
 	causal GetCausalChainExecutor,
@@ -155,7 +155,7 @@ func NewHandler(
 		del:              del,
 		search:           search,
 		consolidate:      consolidate,
-		clear:            clear,
+		clear:            clearMemory,
 		timeline:         timeline,
 		archive:          archive,
 		causal:           causal,
@@ -629,6 +629,8 @@ func (h *Handler) handleRevokeConsolidation(w http.ResponseWriter, r *http.Reque
 }
 
 // DELETE /api/v1/memories  (body: {"mode":"global|room","wing":"...","room":"..."}; "all" is a deprecated global alias)
+//
+//nolint:goconst // Scope names are repeated in the REST compatibility contract and error text.
 func (h *Handler) handleClear(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Mode string  `json:"mode"`

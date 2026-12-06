@@ -21,6 +21,8 @@ type Candidate struct {
 	ValidationFreshness  float64
 	LifecycleFactor      float64
 	BeliefCalibration    float64
+	NeedMatchFactor      float64
+	CausalConflict       bool
 }
 
 // NewCandidate creates a candidate from memory, verbatim and embedding

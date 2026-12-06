@@ -16,6 +16,8 @@ import (
 	mcptypes "github.com/mark3labs/mcp-go/mcp"
 )
 
+const jsonRPCVersion = "2.0"
+
 // Client is a bounded authenticated client for the project-local MIRA daemon.
 type Client struct {
 	endpoint string
@@ -58,7 +60,7 @@ func (c *Client) Request(ctx context.Context, method string, params any, result 
 		ID      uint64 `json:"id"`
 		Method  string `json:"method"`
 		Params  any    `json:"params"`
-	}{"2.0", id, method, params})
+	}{jsonRPCVersion, id, method, params})
 	if err != nil {
 		return fmt.Errorf("encode daemon request: %w", err)
 	}
@@ -95,7 +97,7 @@ func (c *Client) Request(ctx context.Context, method string, params any, result 
 	if err := json.Unmarshal(responseData, &envelope); err != nil {
 		return fmt.Errorf("decode daemon response: %w", err)
 	}
-	if envelope.JSONRPC != "2.0" {
+	if envelope.JSONRPC != jsonRPCVersion {
 		return errors.New("MIRA daemon returned an invalid JSON-RPC response")
 	}
 	if envelope.Error != nil {

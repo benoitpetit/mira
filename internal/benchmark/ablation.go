@@ -18,12 +18,13 @@ var evaluationFactors = []string{
 	"relevance",
 	"density",
 	"recency",
-	"quality",
+	trackQuality,
 	"belief",
 	"overlap",
 	"session",
 	"causal",
 	"diversity",
+	"need",
 }
 
 // EvaluationVariants expands a CLI selection into isolated benchmark runs.
@@ -31,11 +32,11 @@ func EvaluationVariants(selection string) ([]EvaluationVariant, error) {
 	if strings.TrimSpace(selection) != selection || selection == "" {
 		return nil, fmt.Errorf("ablation selection must be full, all, or without-<factor>")
 	}
-	full := EvaluationVariant{Name: "full"}
+	full := EvaluationVariant{Name: evaluationVariantFull}
 	switch selection {
-	case "full":
+	case evaluationVariantFull:
 		return []EvaluationVariant{full}, nil
-	case "all":
+	case trackAll:
 		variants := []EvaluationVariant{full}
 		for _, factor := range evaluationFactors {
 			variants = append(variants, EvaluationVariant{Name: "without-" + factor, Factor: factor})

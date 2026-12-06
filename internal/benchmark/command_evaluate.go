@@ -17,7 +17,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	fs.SetOutput(stderr)
 	datasetName := fs.String("dataset", "", "dataset: locomo, longmemeval, or mira-targeted")
 	dataDir := fs.String("data-dir", "", "local directory containing the dataset file")
-	profile := fs.String("profile", "smoke", "evaluation profile: smoke (default), mini (LongMemEval diagnostic), or full")
+	profile := fs.String("profile", profileSmoke, "evaluation profile: smoke (default), mini (LongMemEval diagnostic), or full")
 	sampleQueries := fs.Int("sample-queries", 1, "queries in the deterministic smoke/mini sample")
 	distractorsPerQuery := fs.Int("distractors-per-query", 8, "non-evidence sessions per query in the mini diagnostic profile")
 	fileName := fs.String("file", "", "dataset filename within data-dir")
@@ -27,7 +27,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	modelDir := fs.String("model-dir", "", "directory containing the locally pinned model")
 	modelLockPath := fs.String("model-lock", "", "model lock JSON path")
 	outputDir := fs.String("out-dir", "", "directory for the text-free evaluation report")
-	ablation := fs.String("ablation", "full", "evaluation profile (currently: full)")
+	ablation := fs.String("ablation", evaluationVariantFull, "evaluation profile (currently: full)")
 	warmups := fs.Int("warmups", 1, "untimed recall warmups per query")
 	repetitions := fs.Int("repetitions", 3, "measured recall repetitions per query")
 	if err := fs.Parse(args); err != nil {
@@ -40,10 +40,10 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	}
 	name := strings.ToLower(strings.TrimSpace(*datasetName))
 	profileName := strings.ToLower(strings.TrimSpace(*profile))
-	if profileName != "full" && profileName != "smoke" && profileName != "mini" {
+	if profileName != evaluationVariantFull && profileName != profileSmoke && profileName != profileMini {
 		return fmt.Errorf("unsupported evaluation profile %q", *profile)
 	}
-	if name != "locomo" && name != "longmemeval" && name != "mira-targeted" {
+	if name != datasetLoCoMo && name != datasetLongMemEval && name != datasetMiraTargeted {
 		return fmt.Errorf("unsupported conversation dataset %q", *datasetName)
 	}
 	if strings.TrimSpace(*dataDir) == "" {
@@ -55,23 +55,23 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	if err := validatePoolDumpOutsideReport(*outputDir); err != nil {
 		return err
 	}
-	if profileName == "mini" && name != "longmemeval" {
+	if profileName == profileMini && name != datasetLongMemEval {
 		return fmt.Errorf("the mini diagnostic profile currently supports only LongMemEval")
 	}
-	if profileName != "mini" && provided["distractors-per-query"] {
+	if profileName != profileMini && provided["distractors-per-query"] {
 		return fmt.Errorf("--distractors-per-query is supported only with --profile mini")
 	}
-	if profileName == "smoke" || profileName == "mini" {
-		if profileName == "mini" && !strings.EqualFold(strings.TrimSpace(*ablation), "full") {
+	if profileName == profileSmoke || profileName == profileMini {
+		if profileName == profileMini && !strings.EqualFold(strings.TrimSpace(*ablation), evaluationVariantFull) {
 			return fmt.Errorf("the %s profile requires --ablation full", profileName)
 		}
-		if profileName == "mini" && !provided["sample-queries"] {
+		if profileName == profileMini && !provided["sample-queries"] {
 			*sampleQueries = 10
 		}
 		if *sampleQueries < 1 {
 			return fmt.Errorf("--sample-queries must be positive")
 		}
-		if profileName == "mini" && *distractorsPerQuery < 0 {
+		if profileName == profileMini && *distractorsPerQuery < 0 {
 			return fmt.Errorf("--distractors-per-query cannot be negative")
 		}
 		if !provided["warmups"] {
@@ -103,11 +103,11 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	}
 	if *fileName == "" {
 		switch name {
-		case "locomo":
+		case datasetLoCoMo:
 			*fileName = "locomo10.json"
-		case "longmemeval":
+		case datasetLongMemEval:
 			*fileName = "longmemeval_s_cleaned.json"
-		case "mira-targeted":
+		case datasetMiraTargeted:
 			*fileName = "mira-targeted-v1.json"
 		}
 	}
@@ -115,7 +115,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	if err != nil {
 		return err
 	}
-	if name == "mira-targeted" {
+	if name == datasetMiraTargeted {
 		if *revision == "" {
 			*revision = "mira-targeted-v1"
 		}
@@ -129,7 +129,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	if err != nil {
 		return err
 	}
-	if name != "mira-targeted" {
+	if name != datasetMiraTargeted {
 		dataset.Version = *revision
 	}
 	sourceQueryCount := len(dataset.Queries)
@@ -137,7 +137,8 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	manifestSeed := int64(0)
 	manifestGenerator := "conversation-adapter-v1"
 	var datasetSample *DatasetSample
-	if profileName == "smoke" {
+	switch profileName {
+	case profileSmoke:
 		const sampleSeed int64 = 42
 		dataset, err = sampleDatasetQueries(dataset, *sampleQueries, sampleSeed)
 		if err != nil {
@@ -153,7 +154,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 			PopulationMemoryCount: populationMemoryCount,
 		}
 		fmt.Fprintf(stdout, "Smoke profile: selected %d of %d eligible queries; memories=%d/population=%d; warmups=%d; repetitions=%d; use --profile full for the full corpus\n", len(dataset.Queries), sourceQueryCount, len(dataset.Memories), populationMemoryCount, *warmups, *repetitions)
-	} else if profileName == "mini" {
+	case profileMini:
 		const sampleSeed int64 = 42
 		var sample DatasetSample
 		dataset, sample, err = sampleLongMemEvalMini(dataset, *sampleQueries, *distractorsPerQuery, sampleSeed)
@@ -218,8 +219,8 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		return fmt.Errorf("measure locked model encoding: %w", err)
 	}
 	runVariants := variants
-	if *ablation != "all" && *ablation != "full" && variants[0].Name != "full" {
-		runVariants = append([]EvaluationVariant{{Name: "full"}}, variants...)
+	if *ablation != trackAll && *ablation != evaluationVariantFull && variants[0].Name != evaluationVariantFull {
+		runVariants = append([]EvaluationVariant{{Name: evaluationVariantFull}}, variants...)
 	}
 	commit, dirty := sourceState(ctx, repoRoot)
 	if commit == "" {
@@ -229,7 +230,7 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 	for _, variant := range runVariants {
 		variantRoot := filepath.Join(workRoot, variant.Name)
 		started := time.Now()
-		application, appErr := newBenchmarkApplicationVariant(variantRoot, evaluationModelDir, lock, "sqlite", "", variant)
+		application, appErr := newBenchmarkApplicationVariant(variantRoot, evaluationModelDir, lock, backendSQLite, "", variant)
 		if appErr != nil {
 			return fmt.Errorf("initialize %s benchmark application: %w", variant.Name, appErr)
 		}
@@ -264,28 +265,30 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 			return fmt.Errorf("close %s benchmark application: %w", variant.Name, closeErr)
 		}
 		if quality.FailedQueries != 0 {
-			for _, result := range quality.Results {
+			for i := range quality.Results {
+				result := &quality.Results[i]
 				if result.Error != "" {
 					return fmt.Errorf("quality query %q failed: %s", result.QueryID, result.Error)
 				}
 			}
 			return fmt.Errorf("quality evaluation had %d failed queries", quality.FailedQueries)
 		}
-		report, buildErr := BuildEvaluationReport(dataset, manifest, lock, quality, collectEnvironment("sqlite", ""), startedAt, *warmups, *repetitions, commit, dirty)
+		report, buildErr := BuildEvaluationReport(dataset, manifest, lock, quality, collectEnvironment(backendSQLite, ""), startedAt, *warmups, *repetitions, commit, dirty)
 		if buildErr != nil {
 			return buildErr
 		}
 		report.Benchmark.Variant = variant.Name
-		if profileName == "smoke" {
+		switch profileName {
+		case profileSmoke:
 			report.Benchmark.Variant += "-smoke"
 			report.Dataset.Sample = datasetSample
-		} else if profileName == "mini" {
+		case profileMini:
 			report.Benchmark.Variant += "-mini-diagnostic"
 			report.Dataset.Sample = datasetSample
 		}
-		report.Run.Track = "all"
+		report.Run.Track = trackAll
 		report.Performance = PerformanceTrack{
-			Status: TrackAvailable, Backend: "sqlite", Concurrency: 1,
+			Status: TrackAvailable, Backend: backendSQLite, Concurrency: 1,
 			Cases: append([]LatencyCase{makeLatencyCase("application_startup", []float64{startupMS})}, encodingCases...),
 		}
 		if memoryErr != nil {
@@ -293,14 +296,14 @@ func evaluateConversationCommand(ctx context.Context, args []string, stdout, std
 		} else {
 			report.Performance.Memory = &ProcessMemoryMeasurement{Status: TrackAvailable, Source: memorySource, ValueBytes: memoryBytes}
 		}
-		if variant.Name == "full" {
-			copy := quality
-			fullQuality = &copy
+		if variant.Name == evaluationVariantFull {
+			fullQualityCopy := quality
+			fullQuality = &fullQualityCopy
 		} else {
 			if fullQuality == nil {
 				return fmt.Errorf("full-profile results are required before ablation %s", variant.Name)
 			}
-			comparison, compareErr := PairedBootstrap(*fullQuality, quality, "full", "", 42, 10000)
+			comparison, compareErr := PairedBootstrap(*fullQuality, quality, evaluationVariantFull, "", 42, 10000)
 			if compareErr != nil {
 				return fmt.Errorf("compare %s with full profile: %w", variant.Name, compareErr)
 			}

@@ -49,6 +49,7 @@ func (r *PostgreSQLRepository) ListActiveConsolidationCandidates(ctx context.Con
 		args = append(args, after.ExtractedAt, after.ExtractedAt, after.FingerprintID)
 	}
 	limitPosition := len(args) + 1
+	//nolint:gosec // G202: only the numeric placeholder index is interpolated; the limit value stays parameterized.
 	query += fmt.Sprintf(` ORDER BY f.extracted_at DESC, f.id DESC LIMIT $%d`, limitPosition)
 	args = append(args, limit+1)
 	rows, err := r.db.QueryContext(ctx, query, args...)

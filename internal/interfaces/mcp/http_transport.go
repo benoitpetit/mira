@@ -13,6 +13,8 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
+const jsonRPCVersion = "2.0"
+
 // MCPServerHandler exposes JSON-RPC requests at POST /mcp.
 type MCPServerHandler struct {
 	mcpServer   server.MCPServer
@@ -64,7 +66,7 @@ func (h *MCPServerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTPRPCError(w, nil, http.StatusBadRequest, -32700, "Parse error")
 		return
 	}
-	if request.JSONRPC != "2.0" || request.Method == "" {
+	if request.JSONRPC != jsonRPCVersion || request.Method == "" {
 		writeHTTPRPCError(w, request.ID, http.StatusBadRequest, -32600, "Invalid Request")
 		return
 	}
@@ -86,7 +88,7 @@ func (h *MCPServerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(server.JSONRPCResponse{
-		JSONRPC: "2.0",
+		JSONRPC: jsonRPCVersion,
 		ID:      request.ID,
 		Result:  result,
 	})
@@ -102,7 +104,7 @@ func writeHTTPRPCError(w http.ResponseWriter, id interface{}, status, code int, 
 			Code    int    `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
-	}{JSONRPC: "2.0", ID: id}
+	}{JSONRPC: jsonRPCVersion, ID: id}
 	response.Error.Code = code
 	response.Error.Message = message
 	_ = json.NewEncoder(w).Encode(response)

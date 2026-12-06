@@ -63,7 +63,7 @@ func TestRecallScoreFullProfileMatchesProductionCandidateFormula(t *testing.T) {
 // TestRecallExtractionConfidenceFactorIsSoftBounded pins the soft bound on
 // the extraction-confidence factor (recall precision analysis §3 K1/§5.2):
 // the heuristic confidence ∈ [0.35, 0.95] used to multiply the score raw, so
-// an entity-poor proof turn (0.35) was penalised ~×2.7 against a rich one
+// an entity-poor proof turn (0.35) was penalized ~×2.7 against a rich one
 // (0.95) on this factor alone — enough to eject a relevant proof from the
 // top-5. The remapped factor 0.5+0.5·confidence keeps the ordering signal
 // but caps the spread at ×2, leaving the other factors untouched.

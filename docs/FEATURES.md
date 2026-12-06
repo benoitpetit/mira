@@ -63,6 +63,16 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 
 ## Retrieval & Ranking
 
+Query wording is classified into composable deterministic facets: negation,
+cause, comparison, obligation, decision, identity, and temporal. Facets are
+used to preserve intent during expansion, apply a bounded need-match ranking
+signal from structured memory fields, and choose directed causal neighbors.
+This signal does not by itself filter candidates. Causal expansion is limited
+to three levels and 24 additional candidates. Conflict rendering can surface
+contradictory or contested evidence; ordinary recall still excludes archived
+and superseded memories. Historical recall can select a validity point with an
+optional RFC3339 `at` value.
+
 | Feature | Description |
 |---------|-------------|
 | Context Budget Allocation (CBA) | Greedy budget heuristic with quality, belief, causal and diversity modifiers; it has no global-optimum guarantee |
@@ -268,5 +278,5 @@ the server.
 
 ---
 
-*Version: 0.9.1*
+*Describes the current source checkout; the latest published core release remains v0.9.1.*
 *Last updated: 2026-11-30*

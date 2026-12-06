@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+//nolint:goconst // Stop words are an explicit lexical set, not reusable code constants.
 var stopWords = map[string]bool{
 	"the": true, "a": true, "an": true, "is": true, "are": true, "was": true, "were": true,
 	"be": true, "been": true, "being": true, "have": true, "has": true, "had": true, "do": true,

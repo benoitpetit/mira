@@ -197,7 +197,8 @@ func summarizePoolDump(records []poolDumpRecord) poolDumpSummary {
 		FinalRankHistogram: emptyRankHistogram(),
 		FusedRankHistogram: emptyRankHistogram(),
 	}
-	for _, record := range records {
+	for i := range records {
+		record := &records[i]
 		if len(record.EvidenceIDs) == 0 {
 			summary.SkippedNoEvidence++
 			continue
@@ -243,9 +244,11 @@ func newPoolDumpCollector(dir string) (*poolDumpCollector, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("%s must be a local directory path", poolDumpEnv)
 	}
+	//nolint:gosec // G703: the user explicitly configures this local diagnostic output directory via environment.
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create %s directory: %w", poolDumpEnv, err)
 	}
+	//nolint:gosec // G703: filename is a fixed constant under the explicitly configured local directory.
 	file, err := os.OpenFile(filepath.Join(dir, poolDumpFilename), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open %s dump: %w", poolDumpEnv, err)

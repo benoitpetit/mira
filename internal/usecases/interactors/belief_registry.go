@@ -51,9 +51,10 @@ func (r *BeliefRegistry) Resolve(subject, predicate string) (*entities.Belief, e
 		if belief.Status != entities.BeliefActive || !strings.EqualFold(belief.Subject, subject) || !strings.EqualFold(belief.Predicate, predicate) {
 			continue
 		}
-		if best == nil || belief.Confidence > best.Confidence || belief.UpdatedAt.After(best.UpdatedAt) {
-			copy := *belief
-			best = &copy
+		if best == nil || belief.Confidence > best.Confidence ||
+			(belief.Confidence == best.Confidence && belief.UpdatedAt.After(best.UpdatedAt)) {
+			snapshot := *belief
+			best = &snapshot
 		}
 	}
 	if best == nil {

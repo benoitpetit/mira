@@ -2204,11 +2204,12 @@ func TestConsolidationRejectsStaleSourcesWithoutGhost(t *testing.T) {
 				ids = append(ids, v.ID)
 			}
 			extract := roundTripExtractor{onSummarize: func() {
-				if mutation == "content" {
+				switch mutation {
+				case "content":
 					_, err = repo.DB().ExecContext(ctx, "UPDATE verbatim SET content=? WHERE id=?", "changed", ids[0][:])
-				} else if mutation == "fingerprint" {
+				case "fingerprint":
 					_, err = repo.DB().ExecContext(ctx, "UPDATE fingerprints SET id=? WHERE verbatim_id=?", uuid.New().String(), ids[0][:])
-				} else {
+				default:
 					other := uuid.New()
 					err = repo.SetVerbatimLifecycle(ctx, ids[0], entities.LifecycleSuperseded, &other)
 				}

@@ -295,6 +295,7 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 	if uc.autoCompressEnabled &&
 		fp.Type == valueobjects.TypeSessionNote &&
 		verbatim.TokenCount >= uc.autoCompressMinTok {
+		//nolint:gosec // G118: persist the derived summary even if the caller disconnects after the memory commit.
 		go func(id uuid.UUID, content string, tokenCount int) {
 			summary := CompressText(content)
 			summaryTokens := EstimateSummaryTokens(summary)

@@ -29,6 +29,7 @@ func PrepareEvaluationModel(workspace, source string, lock EmbeddingModelLock) (
 }
 
 func copyPinnedArtifact(source, target string) error {
+	//nolint:gosec // G703: source is built from a verified model directory and a validated lock-relative path.
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
@@ -44,14 +45,18 @@ func copyPinnedArtifact(source, target string) error {
 	temporaryPath := temporary.Name()
 	if _, err := io.Copy(temporary, input); err != nil {
 		_ = temporary.Close()
+		//nolint:gosec // G703: temporaryPath is returned by os.CreateTemp in the target directory.
 		_ = os.Remove(temporaryPath)
 		return err
 	}
 	if err := temporary.Close(); err != nil {
+		//nolint:gosec // G703: temporaryPath is returned by os.CreateTemp in the target directory.
 		_ = os.Remove(temporaryPath)
 		return err
 	}
+	//nolint:gosec // G703: target is derived from the verified workspace and validated model lock paths.
 	if err := os.Rename(temporaryPath, target); err != nil {
+		//nolint:gosec // G703: temporaryPath is returned by os.CreateTemp in the target directory.
 		_ = os.Remove(temporaryPath)
 		return err
 	}
@@ -63,6 +68,7 @@ func copyPinnedArtifact(source, target string) error {
 // repeated benchmark applications cheap on the same volume; copies are the
 // portable fallback for cross-volume or unsupported filesystems.
 func linkOrCopyModelTree(source, target string) error {
+	//nolint:gosec // G703: target is a caller-selected private workspace directory.
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		return err
 	}
@@ -82,14 +88,17 @@ func linkOrCopyModelTree(source, target string) error {
 		}
 		destination := filepath.Join(target, relative)
 		if entry.IsDir() {
+			//nolint:gosec // G703: relative is obtained from WalkDir under source and cannot escape target.
 			return os.MkdirAll(destination, 0o700)
 		}
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("model tree contains unsupported file type %q", relative)
 		}
+		//nolint:gosec // G703: destination is contained under target using a WalkDir-relative path.
 		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
 			return err
 		}
+		//nolint:gosec // G122: WalkDir rejects symlinks before linking; source is a verified, pinned model tree.
 		if err := os.Link(path, destination); err == nil {
 			return nil
 		}

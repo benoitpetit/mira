@@ -9,6 +9,8 @@ import (
 // fillerReplacements maps verbose phrases to terse equivalents.
 // Applied case-insensitively with word-boundary anchors.
 // Order matters: more specific phrases before subsets.
+//
+//nolint:goconst // Repeated outputs are independent rewrite rules in the compression lexicon.
 var fillerReplacements = []struct{ pattern, replacement string }{
 	// Multi-word fillers — longer/more specific first
 	{`(?i)\bIt is important to note that\b`, ""},

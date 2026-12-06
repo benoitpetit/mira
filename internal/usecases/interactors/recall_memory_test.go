@@ -154,7 +154,7 @@ func TestPruneCandidatesDoesNotUseRelevanceForZeroScore(t *testing.T) {
 // the pool is ejected by construction even when the extraction-confidence
 // distribution is so compressed (IQR width below 0.10) that the signal
 // cannot discriminate anything. A wide distribution keeps the existing
-// quartile-cut behaviour.
+// quartile-cut behavior.
 func TestPruneCandidatesCompressedIQRDistributionIsNotPruned(t *testing.T) {
 	uc := &RecallMemory{thresholdMethod: "iqr", thresholdFloor: 0.15, thresholdCeiling: 0.75}
 
@@ -814,14 +814,13 @@ func TestSelectGreedy(t *testing.T) {
 }
 
 func TestSelectGreedyRecomputesScoresAfterSelection(t *testing.T) {
-	interactor := createTestInteractor(nil)
 	config := DefaultRecallMemoryConfig()
 	config.CausalPenaltyAlpha = 0
 	config.SessionBoostBeta = 0
 	config.SessionBoostMax = 1
 	config.SessionMemoryBoost = 0
 	config.DiversityBoostAlpha = 0
-	interactor = NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{}, &mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
+	interactor := NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{}, &mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
 	now := time.Now()
 	candidates := []*entities.Candidate{
 		selectorCandidate("11111111-1111-1111-1111-111111111111", .99, []float32{1, 0}, now),

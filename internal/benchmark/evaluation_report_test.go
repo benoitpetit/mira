@@ -2,6 +2,9 @@ package benchmark
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -44,8 +47,23 @@ func TestEvaluationReportOmitsConversationText(t *testing.T) {
 	if strings.Contains(output.String(), secret) {
 		t.Fatal("evaluation report contains conversation/query text")
 	}
+	if !strings.Contains(output.String(), `"binary_sha256"`) || !strings.Contains(output.String(), `"need_utility"`) {
+		t.Fatal("evaluation report is missing binary provenance or need-utility fields")
+	}
 	if report.Dataset.SourceRevision != "fixture-v1" || report.Dataset.FileSHA256 != strings.Repeat("a", 64) || report.Dataset.ExcludedQueries != 0 {
 		t.Fatalf("dataset provenance missing from report: %+v", report.Dataset)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(binary)
+	if report.Source.BinarySHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("binary sha256 = %q, want hash of running evaluator", report.Source.BinarySHA256)
 	}
 	if report.Quality.Results[0].Language != "fr" || report.Quality.MetricsByLanguage["fr"].MRR != 1 {
 		t.Fatalf("language metrics missing from report: %+v", report.Quality)

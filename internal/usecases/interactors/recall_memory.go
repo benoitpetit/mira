@@ -27,6 +27,7 @@ var ErrInvalidRecallBudget = errors.New("invalid recall budget")
 
 const userIdentityBudgetShare = 0.20
 const minEffectiveRecallBudget = 32
+const thresholdMethodIQR = "iqr"
 
 // RecallMemoryInput contains the input for recalling memories
 type RecallMemoryInput struct {
@@ -278,7 +279,7 @@ func DefaultRecallMemoryConfig() RecallMemoryConfig {
 		DensitySigmoidK:               2.0,
 		DensitySigmoidMu:              0.3,
 		EmbeddingCacheSize:            1000,
-		ThresholdMethod:               "iqr",
+		ThresholdMethod:               thresholdMethodIQR,
 		ThresholdFloor:                0.15,
 		ThresholdCeiling:              0.75,
 		EnableFTS5:                    true,
@@ -401,6 +402,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	if input.At != nil {
 		asOf = input.At.UTC()
 	}
+	intent := ClassifyQueryIntent(input.Query)
 
 	// Dynamic semantic budget adjustment based on query complexity
 	queryTokens := len(strings.Fields(input.Query))
@@ -504,6 +506,19 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			addRetrievalSource(candidate, "dense")
 		}
 	}
+	if hydrator, ok := uc.vectorStore.(ports.CausalCandidateHydrator); ok {
+		causalCandidates, causalErr := expandCausalCandidates(ctx, uc.causalGraph, hydrator, candidates, intent)
+		if causalErr != nil {
+			if uc.logger != nil {
+				uc.logger.Warn("causal recall expansion failed; continuing with direct results", "error", causalErr)
+			}
+		} else {
+			for _, candidate := range causalCandidates {
+				addRetrievalSource(candidate, "causal")
+			}
+			candidates = append(candidates, causalCandidates...)
+		}
+	}
 	if diagnostics != nil {
 		diagnostics.FusedIDs = recallPoolIDs(candidates)
 	}
@@ -516,6 +531,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	// Score and apply semantic filtering before clustering. Representatives must
 	// be selected using the actual query score, not an unscored density proxy.
 	tagBoostIDs := uc.getTagBoostIDs(ctx, input.Query)
+	applyNeedMatch(candidates, intent)
 	scored := uc.scoreCandidatesAt(candidates, queryVec, tagBoostIDs, asOf)
 	if uc.searchTimeClusteringEnabled {
 		scored = selectClusterRepresentatives(clusterCandidates(scored, uc.searchTimeClusteringThreshold))
@@ -543,6 +559,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			broadCandidates = excludeCandidates(broadCandidates, input.ExcludeMemoryIDs)
 			broadCandidates = filterCandidatesValidAt(broadCandidates, asOf)
 			broadCandidates = filterCandidatesByKind(broadCandidates, input.Kind)
+			applyNeedMatch(broadCandidates, intent)
 			broadCandidates = uc.scoreCandidatesAt(broadCandidates, queryVec, tagBoostIDs, asOf)
 			if uc.searchTimeClusteringEnabled {
 				broadCandidates = selectClusterRepresentatives(clusterCandidates(broadCandidates, uc.searchTimeClusteringThreshold))
@@ -583,6 +600,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 			fbCandidates = excludeCandidates(fbCandidates, input.ExcludeMemoryIDs)
 			fbCandidates = filterCandidatesValidAt(fbCandidates, asOf)
 			fbCandidates = filterCandidatesByKind(fbCandidates, input.Kind)
+			applyNeedMatch(fbCandidates, intent)
 			fbCandidates = uc.scoreCandidatesAt(fbCandidates, queryVec, tagBoostIDs, asOf)
 			if uc.searchTimeClusteringEnabled {
 				fbCandidates = selectClusterRepresentatives(clusterCandidates(fbCandidates, uc.searchTimeClusteringThreshold))
@@ -610,6 +628,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	if len(generalCandidates) > 0 {
 		generalCandidates = excludeCandidates(generalCandidates, input.ExcludeMemoryIDs)
 		generalCandidates = filterCandidatesValidAt(generalCandidates, asOf)
+		applyNeedMatch(generalCandidates, intent)
 		generalCandidates = uc.scoreCandidatesAt(generalCandidates, queryVec, tagBoostIDs, asOf)
 		preferenceCandidates := uc.pruneCandidatesWithOptions(generalCandidates, input.IncludeLowConfidence)
 		if uc.rerankerEnabled && len(preferenceCandidates) > 0 {
@@ -645,10 +664,15 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 
 	// 6. Greedy selection starts with the reserved memories so cross-wing overlap,
 	// causal links, and the single hard budget still apply across the full result.
+	causalCandidatesForScoring := append(append([]*entities.Candidate(nil), pruned...), generalCandidates...)
+	causalRelations, relationErr := uc.readCausalRelations(ctx, causalCandidatesForScoring)
+	if relationErr != nil && uc.logger != nil {
+		uc.logger.Warn("batch causal relation read failed; continuing without causal scoring", "error", relationErr)
+	}
 	relevanceSelected, relevanceCandidates := uc.relevanceSeeds(pruned, budget)
 	seeds := append(append([]*valueobjects.SelectedMemory(nil), relevanceSelected...), preferenceSelected...)
 	seedCandidates := append(append([]*entities.Candidate(nil), relevanceCandidates...), preferenceSeeds...)
-	selected := uc.selectGreedyWithSeed(ctx, pruned, budget, input.SessionID, seeds, seedCandidates)
+	selected := uc.selectGreedyWithSeedForIntent(ctx, pruned, budget, input.SessionID, seeds, seedCandidates, causalRelations, intent)
 	uc.rescoreSelectedSeeds(selected, seeds, pruned)
 	// The allocator inserts by marginal score per token. Callers consume the
 	// result as a ranked list, so expose the final relevance order instead of
@@ -752,7 +776,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 
 // relevanceSlotBudgetShare is the part of the budget reserved for the
 // highest-scoring candidates whose verbatim rendering fits that share. The
-// greedy packer otherwise favours short memories; longer ones stay in the
+// greedy packer otherwise favors short memories; longer ones stay in the
 // general pool and can still use the full budget.
 const relevanceSlotBudgetShare = 0.15
 
@@ -1033,8 +1057,15 @@ func (uc *RecallMemory) scoreCandidatesAt(candidates []*entities.Candidate, quer
 	now := at
 	for _, c := range candidates {
 		c.LifecycleFactor = 1
-		if c.Verbatim != nil && c.Verbatim.LifecycleState != "" && c.Verbatim.LifecycleState != entities.LifecycleActive {
-			c.LifecycleFactor = 0
+		if c.Verbatim != nil {
+			switch c.Verbatim.LifecycleState {
+			case entities.LifecycleContested:
+				c.LifecycleFactor = 0.65
+			case "", entities.LifecycleActive:
+				c.LifecycleFactor = 1
+			default:
+				c.LifecycleFactor = 0
+			}
 		}
 		c.BeliefCalibration = 1
 		if uc.beliefCalibration != nil && c.Verbatim != nil {
@@ -1144,15 +1175,19 @@ func recallCandidateBaseScore(candidate *entities.Candidate, ablation string) fl
 	}
 	// Soft-bound the heuristic extraction confidence (recall precision
 	// analysis §3 K1/§5.2): the heuristic ∈ [0.35, 0.95] used to multiply
-	// the score raw, so an entity-poor proof turn (0.35) was penalised
+	// the score raw, so an entity-poor proof turn (0.35) was penalized
 	// ~×2.7 against a rich one (0.95) on this factor alone — enough to
 	// eject a relevant proof from the top-5 on a weak extraction alone.
 	// Remapping to 0.5+0.5·confidence keeps the ordering signal but caps
-	// the spread at ×2; a "quality" ablation still neutralises the factor
+	// the spread at ×2; a "quality" ablation still neutralizes the factor
 	// (0.5+0.5·1 = 1). The other multiplicative factors are untouched.
 	extractionConfidence = 0.5 + 0.5*extractionConfidence
 	beliefCalibration := ablatedFactor(candidate.BeliefCalibration, "belief", ablation)
-	return clampRecallScore(relevance * density * recency * extractionConfidence * validationFreshness * candidate.LifecycleFactor * beliefCalibration)
+	needMatch := ablatedFactor(candidate.NeedMatchFactor, "need", ablation)
+	if needMatch <= 0 {
+		needMatch = 1
+	}
+	return clampRecallScore(relevance * density * recency * extractionConfidence * validationFreshness * candidate.LifecycleFactor * beliefCalibration * needMatch)
 }
 
 func recallCandidateScore(candidate *entities.Candidate, ablation string, sessionMemoryBoost float64, isSessionMemory bool, diversityBoost float64) float64 {
@@ -1309,7 +1344,7 @@ func adaptiveThresholdElbow(scores []float64) float64 {
 func (uc *RecallMemory) adaptiveThreshold(scores []float64) float64 {
 	var threshold float64
 	switch uc.thresholdMethod {
-	case "iqr":
+	case thresholdMethodIQR:
 		threshold = adaptiveThresholdIQR(scores)
 	case "elbow":
 		threshold = adaptiveThresholdElbow(scores)
@@ -1342,7 +1377,7 @@ func (uc *RecallMemory) pruneCandidatesWithOptions(candidates []*entities.Candid
 	// signal: cutting its first quartile would only discard candidates
 	// indiscriminately, so leave the pool untouched in that case. The
 	// override bypasses the floor/ceiling clamps, like includeLowConfidence.
-	if uc.thresholdMethod == "iqr" {
+	if uc.thresholdMethod == thresholdMethodIQR {
 		if width, ok := iqrSpread(confidenceScores); ok && width < iqrMinWidth {
 			threshold = 0
 		}
@@ -1414,7 +1449,15 @@ func (uc *RecallMemory) selectGreedy(ctx context.Context, candidates []*entities
 	return uc.selectGreedyWithSeed(ctx, candidates, budget, sessionID, nil, nil)
 }
 
-func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*entities.Candidate, budget int, sessionID *string, seeds []*valueobjects.SelectedMemory, seedCandidates []*entities.Candidate) []*valueobjects.SelectedMemory {
+func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*entities.Candidate, budget int, sessionID *string, seeds []*valueobjects.SelectedMemory, seedCandidates []*entities.Candidate, preloadedRelations ...map[string]valueobjects.RelationType) []*valueobjects.SelectedMemory {
+	var relations map[string]valueobjects.RelationType
+	if len(preloadedRelations) > 0 {
+		relations = preloadedRelations[0]
+	}
+	return uc.selectGreedyWithSeedForIntent(ctx, candidates, budget, sessionID, seeds, seedCandidates, relations, QueryIntentLexical)
+}
+
+func (uc *RecallMemory) selectGreedyWithSeedForIntent(ctx context.Context, candidates []*entities.Candidate, budget int, sessionID *string, seeds []*valueobjects.SelectedMemory, seedCandidates []*entities.Candidate, preloadedRelations map[string]valueobjects.RelationType, intent QueryIntent) []*valueobjects.SelectedMemory {
 	selected := append([]*valueobjects.SelectedMemory(nil), seeds...)
 	selectedEmbeddings := make([][]float32, len(seeds))
 	selectedTimes := make([]time.Time, len(seeds))
@@ -1493,43 +1536,16 @@ func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*
 
 	// Load causal edges once when the adapter supports batching. An adapter error
 	// is best-effort: it disables causal adjustments for this selection pass.
-	causalRelations := make(map[string]valueobjects.RelationType)
-	batchRelationReader, hasBatchReader := uc.causalGraph.(ports.CausalRelationBatchReader)
-	if hasBatchReader {
-		ids := make([]uuid.UUID, 0, len(remaining)+len(seedCandidates))
-		for _, candidate := range remaining {
-			ids = append(ids, candidate.ID())
-		}
-		for _, candidate := range seedCandidates {
-			if candidate != nil {
-				ids = append(ids, candidate.ID())
-			}
-		}
-		edges, err := batchRelationReader.GetRelationsBetween(ctx, ids)
-		if err != nil {
-			if uc.logger != nil {
-				uc.logger.Warn("batch causal relation read failed; continuing without causal scoring", "error", err)
-			}
-		} else {
-			type relationChoice struct {
-				relation   valueobjects.RelationType
-				confidence float64
-			}
-			choices := make(map[string]relationChoice)
-			for _, edge := range edges {
-				if edge == nil || (edge.Status != "" && edge.Status != "confirmed") {
-					continue
-				}
-				key := unorderedCandidatePair(edge.FromID, edge.ToID)
-				current, exists := choices[key]
-				if !exists || edge.Confidence > current.confidence ||
-					(edge.Confidence == current.confidence && string(edge.Relation) < string(current.relation)) {
-					choices[key] = relationChoice{relation: edge.Relation, confidence: edge.Confidence}
-				}
-			}
-			for key, choice := range choices {
-				causalRelations[key] = choice.relation
-			}
+	var causalRelations map[string]valueobjects.RelationType
+	_, hasBatchReader := uc.causalGraph.(ports.CausalRelationBatchReader)
+	if preloadedRelations != nil {
+		causalRelations = preloadedRelations
+	} else {
+		allCandidates := append(append([]*entities.Candidate(nil), remaining...), seedCandidates...)
+		var err error
+		causalRelations, err = uc.readCausalRelations(ctx, allCandidates)
+		if err != nil && uc.logger != nil {
+			uc.logger.Warn("batch causal relation read failed; continuing without causal scoring", "error", err)
 		}
 	}
 	legacyRelationReader, hasLegacyReader := uc.causalGraph.(ports.CausalRelationReader)
@@ -1574,13 +1590,26 @@ func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*
 			causalFactor := 1.0
 			for _, selectedMemory := range selected {
 				if hasBatchReader {
-					if relation, found := causalRelations[unorderedCandidatePair(candidate.ID(), selectedMemory.CandidateID)]; found {
-						causalFactor = math.Max(causalFactor, causalRelationFactor(relation, uc.causalPenaltyAlpha))
+					candidateToSelected := causalRelations[directedCandidatePair(candidate.ID(), selectedMemory.CandidateID)]
+					selectedToCandidate := causalRelations[directedCandidatePair(selectedMemory.CandidateID, candidate.ID())]
+					if candidateToSelected == valueobjects.RelContradicts || selectedToCandidate == valueobjects.RelContradicts {
+						causalFactor = math.Max(causalFactor, causalRelationFactor(valueobjects.RelContradicts, uc.causalPenaltyAlpha))
+					} else if intent.Has(QueryIntentCause) && candidateToSelected != "" {
+						causalFactor = math.Max(causalFactor, causalRelationFactor(candidateToSelected, uc.causalPenaltyAlpha))
+					} else if (intent.Has(QueryIntentDecision) || intent.Has(QueryIntentObligation)) && selectedToCandidate != "" {
+						causalFactor = math.Max(causalFactor, causalRelationFactor(selectedToCandidate, uc.causalPenaltyAlpha))
+					} else {
+						if candidateToSelected != "" {
+							causalFactor = math.Max(causalFactor, causalRelationFactor(candidateToSelected, uc.causalPenaltyAlpha))
+						}
+						if selectedToCandidate != "" {
+							causalFactor = math.Max(causalFactor, causalRelationFactor(selectedToCandidate, uc.causalPenaltyAlpha))
+						}
 					}
 				} else if hasLegacyReader {
-					if relation, found := legacyRelationReader.RelationBetween(ctx, selectedMemory.CandidateID, candidate.ID()); found {
-						causalFactor = math.Max(causalFactor, causalRelationFactor(relation, uc.causalPenaltyAlpha))
-					}
+					causalFactor = math.Max(causalFactor, legacyCausalRelationFactor(
+						ctx, legacyRelationReader, candidate.ID(), selectedMemory.CandidateID, intent, uc.causalPenaltyAlpha,
+					))
 				}
 			}
 			candidate.CausalPenalty = causalFactor
@@ -1615,6 +1644,11 @@ func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*
 		var rendered string
 		var tokenCost int
 		bestGainPerCost := -1.0
+		bestConflictIndex := -1
+		var conflictMode valueobjects.RenderMode
+		var conflictRendered string
+		var conflictCost int
+		bestConflictGain := -1.0
 		for i, candidate := range remaining {
 			if selectedIDs[candidate.ID()] {
 				continue
@@ -1629,6 +1663,24 @@ func (uc *RecallMemory) selectGreedyWithSeed(ctx context.Context, candidates []*
 				bestGainPerCost = gainPerCost
 				mode, rendered, tokenCost = candidateMode, candidateRendered, candidateCost
 			}
+			isConflictCompanion := false
+			for _, selectedMemory := range selected {
+				if causalRelations[directedCandidatePair(candidate.ID(), selectedMemory.CandidateID)] == valueobjects.RelContradicts ||
+					causalRelations[directedCandidatePair(selectedMemory.CandidateID, candidate.ID())] == valueobjects.RelContradicts {
+					isConflictCompanion = true
+					break
+				}
+			}
+			if isConflictCompanion && (gainPerCost > bestConflictGain ||
+				(gainPerCost == bestConflictGain && (bestConflictIndex < 0 || candidate.ID().String() < remaining[bestConflictIndex].ID().String()))) {
+				bestConflictIndex = i
+				bestConflictGain = gainPerCost
+				conflictMode, conflictRendered, conflictCost = candidateMode, candidateRendered, candidateCost
+			}
+		}
+		if bestConflictIndex >= 0 {
+			bestIndex = bestConflictIndex
+			mode, rendered, tokenCost = conflictMode, conflictRendered, conflictCost
 		}
 		if bestIndex < 0 {
 			break
@@ -1697,21 +1749,33 @@ func (uc *RecallMemory) fitRenderedMode(c *entities.Candidate, preferred valueob
 }
 
 func (uc *RecallMemory) render(c *entities.Candidate, mode valueobjects.RenderMode) string {
+	var rendered string
 	switch mode {
 	case valueobjects.ModeHeader:
-		return uc.renderer.RenderHeader(c)
+		rendered = uc.renderer.RenderHeader(c)
 	case valueobjects.ModeFingerprint:
-		return uc.renderer.RenderFingerprint(c)
+		rendered = uc.renderer.RenderFingerprint(c)
 	case valueobjects.ModeCompressed:
 		if c.Verbatim.Summary != nil {
-			return *c.Verbatim.Summary
+			rendered = *c.Verbatim.Summary
+		} else {
+			rendered = c.Verbatim.Content // fallback if summary absent
 		}
-		return c.Verbatim.Content // fallback if summary absent
 	case valueobjects.ModeVerbatim:
-		return c.Verbatim.Content
+		rendered = c.Verbatim.Content
 	default:
 		return ""
 	}
+	if c.Verbatim != nil && c.Verbatim.LifecycleState == entities.LifecycleContested && c.CausalConflict {
+		return "[CONTESTED CONFLICT] " + rendered
+	}
+	if c.Verbatim != nil && c.Verbatim.LifecycleState == entities.LifecycleContested {
+		return "[CONTESTED] " + rendered
+	}
+	if c.CausalConflict {
+		return "[ACTIVE CONFLICT] " + rendered
+	}
+	return rendered
 }
 
 // cleanupSessionCache removes expired session cache entries.

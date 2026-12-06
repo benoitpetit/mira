@@ -147,7 +147,8 @@ func parseConsolidationSourceIDs(value any) ([]uuid.UUID, error) {
 		result = append(result, id)
 		return nil
 	}
-	if values, ok := value.([]any); ok {
+	switch values := value.(type) {
+	case []any:
 		for _, item := range values {
 			raw, ok := item.(string)
 			if !ok {
@@ -157,13 +158,13 @@ func parseConsolidationSourceIDs(value any) ([]uuid.UUID, error) {
 				return nil, err
 			}
 		}
-	} else if values, ok := value.([]string); ok {
+	case []string:
 		for _, item := range values {
 			if err := parse(item); err != nil {
 				return nil, err
 			}
 		}
-	} else {
+	default:
 		return nil, fmt.Errorf("source list has type %T, want string array", value)
 	}
 	return result, nil

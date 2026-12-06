@@ -181,10 +181,6 @@ func ingestQualityMemoriesProgress(ctx context.Context, app qualityMemoryStore, 
 	return stableIDs, nil
 }
 
-func ingestQualityMemoriesWithProvenance(ctx context.Context, app qualityMemoryStore, memories []Memory) (map[string]string, error) {
-	return ingestQualityMemoriesWithProvenanceProgress(ctx, app, memories, nil)
-}
-
 func ingestQualityMemoriesWithProvenanceProgress(ctx context.Context, app qualityMemoryStore, memories []Memory, progress QualityProgressFunc) (map[string]string, error) {
 	stableIDs := make(map[string]string, len(memories))
 	if progress != nil {

@@ -15,7 +15,7 @@ func CompareEvaluationReports(baseline, candidate Report, seed int64, resamples 
 	if err := ValidateReport(candidate); err != nil {
 		return Report{}, fmt.Errorf("validate candidate report: %w", err)
 	}
-	if baseline.Benchmark.Name != "mira-conversation-quality" || candidate.Benchmark.Name != baseline.Benchmark.Name || baseline.Benchmark.Variant != "full" || candidate.Benchmark.Variant != "full" {
+	if baseline.Benchmark.Name != "mira-conversation-quality" || candidate.Benchmark.Name != baseline.Benchmark.Name || baseline.Benchmark.Variant != evaluationVariantFull || candidate.Benchmark.Variant != evaluationVariantFull {
 		return Report{}, fmt.Errorf("model comparison requires full-profile conversation-quality reports")
 	}
 	if baseline.Dataset != candidate.Dataset {
@@ -33,7 +33,7 @@ func CompareEvaluationReports(baseline, candidate Report, seed int64, resamples 
 	if baseline.Model.Name == candidate.Model.Name && baseline.Model.SHA256 == candidate.Model.SHA256 {
 		return Report{}, fmt.Errorf("model comparison requires distinct model artifacts")
 	}
-	comparison, err := PairedBootstrap(baseline.Quality, candidate.Quality, "full", baseline.Model.Name, seed, resamples)
+	comparison, err := PairedBootstrap(baseline.Quality, candidate.Quality, evaluationVariantFull, baseline.Model.Name, seed, resamples)
 	if err != nil {
 		return Report{}, fmt.Errorf("bootstrap paired model comparison: %w", err)
 	}

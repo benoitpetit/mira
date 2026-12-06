@@ -20,9 +20,11 @@ const (
 	TransportStdio                    = "stdio"
 	TransportSSE                      = "sse"
 	TransportHTTP                     = "http"
+	StoragePostgres                   = "postgres"
 	CurrentVersion                    = "0.9.1"
 	EmbeddingProviderCybertron        = "cybertron"
 	EmbeddingProviderOpenAICompatible = "openai-compatible"
+	ToolProfileFull                   = "full"
 )
 
 // Config represents complete configuration
@@ -383,15 +385,15 @@ func Default() *Config {
 			},
 		},
 		DecayRates: map[string]float64{
-			"decision":     0.001,
-			"fact":         0.005,
-			"preference":   0.01,
-			"session_note": 0.1,
-			"debug_log":    0.5,
+			"decision":                           0.001,
+			"fact":                               0.005,
+			"preference":                         0.01,
+			string(valueobjects.TypeSessionNote): 0.1,
+			string(valueobjects.TypeDebugLog):    0.5,
 		},
 		ArchiveThresholds: map[string]float64{
-			"session_note": 30,
-			"debug_log":    7,
+			string(valueobjects.TypeSessionNote): 30,
+			string(valueobjects.TypeDebugLog):    7,
 		},
 		Extraction: ExtractionConfig{
 			MinEntityLength: 2,
@@ -413,7 +415,7 @@ func Default() *Config {
 			Name:             "mira",
 			Version:          CurrentVersion,
 			Transport:        TransportStdio,
-			ToolProfile:      "full",
+			ToolProfile:      ToolProfileFull,
 			TimeoutSeconds:   30,
 			Address:          "localhost:3001",
 			AuthToken:        "",
@@ -840,10 +842,10 @@ func (c *Config) Validate() error {
 		c.MCP.Transport = TransportStdio
 	}
 	if c.MCP.ToolProfile == "" {
-		c.MCP.ToolProfile = "full"
+		c.MCP.ToolProfile = ToolProfileFull
 	}
 	switch c.MCP.ToolProfile {
-	case "full", "minimal":
+	case ToolProfileFull, "minimal":
 	default:
 		return fmt.Errorf("mcp.tool_profile must be full or minimal, got %q", c.MCP.ToolProfile)
 	}

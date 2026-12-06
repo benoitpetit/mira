@@ -73,7 +73,7 @@ func sampleDatasetQueries(dataset Dataset, limit int, seed int64) (Dataset, erro
 // selected query keeps its complete judged evidence sessions plus a stable
 // sample of unrelated sessions from that query's original haystack.
 func sampleLongMemEvalMini(dataset Dataset, queryLimit, distractorsPerQuery int, seed int64) (Dataset, DatasetSample, error) {
-	if dataset.Name != "longmemeval" {
+	if dataset.Name != datasetLongMemEval {
 		return Dataset{}, DatasetSample{}, fmt.Errorf("mini diagnostic profile requires the LongMemEval dataset")
 	}
 	if queryLimit < 1 {

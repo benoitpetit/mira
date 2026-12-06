@@ -66,6 +66,11 @@ func (h *HNSWStore) AddCandidate(ctx context.Context, c *entities.Candidate) err
 	return errors.New("HNSW vector store is not supported on Windows")
 }
 
+// GetCausalCandidates is not supported on Windows.
+func (h *HNSWStore) GetCausalCandidates(context.Context, []uuid.UUID) ([]*entities.Candidate, error) {
+	return nil, errors.New("HNSW vector store is not supported on Windows")
+}
+
 // Delete removes a vector from the index (not supported on Windows)
 func (h *HNSWStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return errors.New("HNSW vector store is not supported on Windows")

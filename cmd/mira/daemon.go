@@ -53,7 +53,7 @@ func newDaemonCmd() *cobra.Command {
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use:   "status",
+		Use:   commandStatus,
 		Short: "Show whether the project-local MIRA daemon is running",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig()
@@ -211,7 +211,7 @@ func ensureDaemon(ctx context.Context, cfg *config.Config) (daemon.State, string
 		return daemon.State{}, "", fmt.Errorf("resolve MIRA data directory: %w", err)
 	}
 	cfg.Storage.Path = storagePath
-	if err := os.MkdirAll(storagePath, 0700); err != nil {
+	if err := os.MkdirAll(storagePath, 0o700); err != nil {
 		return daemon.State{}, "", fmt.Errorf("create MIRA data directory: %w", err)
 	}
 	token, err := daemonToken(cfg, true)
@@ -336,7 +336,7 @@ func startDaemonChild(configPath, storagePath string) (<-chan error, error) {
 		return nil, fmt.Errorf("locate MIRA executable: %w", err)
 	}
 	logPath := filepath.Join(storagePath, "daemon.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open daemon log: %w", err)
 	}
@@ -344,7 +344,7 @@ func startDaemonChild(configPath, storagePath string) (<-chan error, error) {
 	if err := config.SecureLocalFile(logPath); err != nil {
 		return nil, fmt.Errorf("secure daemon log: %w", err)
 	}
-	child := exec.Command(executable, "--config", configPath, "--storage-path", storagePath, "daemon", "run")
+	child := exec.Command(executable, flagConfig, configPath, "--storage-path", storagePath, "daemon", "run")
 	child.Stdout, child.Stderr = logFile, logFile
 	setDaemonProcessAttrs(child)
 	if err := child.Start(); err != nil {
@@ -405,7 +405,11 @@ func runDaemonProcess(cmd *cobra.Command, _ []string) error {
 	if err := daemon.WriteState(statePath, daemon.State{Address: listener.Addr().String(), PID: os.Getpid()}); err != nil {
 		return err
 	}
-	defer daemon.RemoveState(statePath, os.Getpid())
+	defer func() {
+		if err := daemon.RemoveState(statePath, os.Getpid()); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: remove MIRA daemon state: %v\n", err)
+		}
+	}()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpServer.Serve(listener) }()
 	select {
@@ -464,7 +468,7 @@ func daemonOperationHandler(application *app.Application) daemon.OperationHandle
 				return application.ArchiveMemoriesUC().Execute(ctx)
 			}
 			return application.ArchiveMemoriesUC().Preview(ctx)
-		case "status", "doctor":
+		case commandStatus, commandDoctor:
 			return application.GetStatus(ctx)
 		case "query":
 			var input interactors.RecallMemoryInput

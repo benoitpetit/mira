@@ -31,7 +31,7 @@ identity service remains registered in the server.
 |------|-------------|-----------|
 | `mira_store` | Store a memory with T0/T1/T2 extraction | `content` (required), `wing` (required), `room`, `type`, `kind`, `valid_from`, `valid_until` (optional RFC3339 bounds) |
 | `mira_ingest` | Extract history memories from structured conversation messages | `messages` and `wing` (required), `room`, `include_assistant`, `min_chars`, `dry_run` (optional) |
-| `mira_recall` | Retrieve a greedily allocated context within an estimated-token budget via the multi-stage pipeline. Supports multi-turn session injection | `query` (required), `budget` (optional), `wing` (optional), `room` (optional), `kind` (optional), `fallback_wings` (optional), `include_global` (optional), `session_id`, `exclude_memory_ids`, `include_low_confidence` (optional) |
+| `mira_recall` | Retrieve a greedily allocated context within an estimated-token budget via the multi-stage pipeline. Supports multi-turn session injection and historical validity views | `query` (required), `budget` (optional), `wing` (optional), `room` (optional), `kind` (optional), `fallback_wings` (optional), `include_global` (optional), `session_id`, `exclude_memory_ids`, `include_low_confidence`, `at` (optional RFC3339 timestamp) |
 | `mira_load` | Load full verbatim by ID | `id` (required) |
 | `mira_causal_chain` | Trace causal chain | `id` (required), `max_depth` (optional), `include_consequences` (optional) |
 | `mira_timeline` | Chronological reconstruction | `wing` (required), `room` (optional), `since` (optional), `until` (optional), `type` (optional) |
@@ -1406,5 +1406,5 @@ recall:
 | `search_time_clustering.enabled` | `true` | Deduplicate results at search time |
 | `reranker.enabled` | `false` | Enable heuristic lexical reranking |
 
-*Last updated: 2026-11-30*
-*Version: 0.9.1*
+*Last updated: 2026-12-06*
+*Tool contracts reflect the current source checkout. The latest published core release remains v0.9.1.*

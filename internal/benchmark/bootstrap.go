@@ -19,8 +19,9 @@ func PairedBootstrap(reference, candidate QualityTrack, referenceVariant, refere
 	if referenceVariant == "" || len(reference.Results) == 0 || len(reference.Results) != len(candidate.Results) {
 		return PairedComparison{}, fmt.Errorf("paired bootstrap requires the same query IDs in both quality tracks")
 	}
-	refByID := make(map[string]QueryResult, len(reference.Results))
-	for _, result := range reference.Results {
+	refByID := make(map[string]*QueryResult, len(reference.Results))
+	for i := range reference.Results {
+		result := &reference.Results[i]
 		if result.QueryID == "" || result.Error != "" {
 			return PairedComparison{}, fmt.Errorf("reference quality results contain a missing query ID or error")
 		}
@@ -32,7 +33,8 @@ func PairedBootstrap(reference, candidate QualityTrack, referenceVariant, refere
 
 	byLanguage := make(map[string][]pairedMetricRow)
 	all := make([]pairedMetricRow, 0, len(candidate.Results))
-	for _, result := range candidate.Results {
+	for i := range candidate.Results {
+		result := &candidate.Results[i]
 		ref, exists := refByID[result.QueryID]
 		if !exists || result.Error != "" || ref.Language != result.Language {
 			return PairedComparison{}, fmt.Errorf("paired bootstrap requires the same query IDs and languages in both quality tracks")
@@ -105,7 +107,7 @@ func bootstrapMetrics(rows []pairedMetricRow, scope string, seed int64, resample
 func seedFor(seed int64, label string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(label))
-	return int64(uint64(seed) ^ h.Sum64())
+	return int64(uint64(seed) ^ h.Sum64()) //nolint:gosec // G115: intentional bit-preserving seed mixing.
 }
 
 func bootstrapInterval(values []float64, seed int64, resamples int) BootstrapInterval {
@@ -117,7 +119,7 @@ func bootstrapInterval(values []float64, seed int64, resamples int) BootstrapInt
 		mean += value
 	}
 	mean /= float64(len(values))
-	rng := rand.New(rand.NewSource(seed))
+	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: deterministic resampling is required for reproducible benchmark intervals.
 	samples := make([]float64, resamples)
 	for i := range samples {
 		sum := 0.0

@@ -18,6 +18,7 @@ func validReport() Report {
 		Model:         ModelIdentity{Name: "sentence-transformers/all-MiniLM-L6-v2", Revision: "0123456789abcdef0123456789abcdef01234567", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 		Protocol:      Protocol{Warmups: 2, Repetitions: 5, Concurrency: 1, SetupExcluded: true},
 		Quality:       QualityTrack{Status: TrackAvailable, QueryCount: 6, Results: []QueryResult{{QueryID: "q1", RankedIDs: []string{"m1"}, Metrics: QualityMetrics{RecallAt5: 1, RecallAt10: 1, RecallAt20: 1, MRR: 1, NDCGAt10: 1}}, {QueryID: "q2"}, {QueryID: "q3"}, {QueryID: "q4"}, {QueryID: "q5"}, {QueryID: "q6"}}},
+		NeedUtility:   NeedUtilityTrack{Status: TrackUnavailable, UnavailableReason: "fixture has no need annotations"},
 		Performance:   PerformanceTrack{Status: TrackAvailable, Backend: "sqlite", Concurrency: 1, Cases: []LatencyCase{{Name: "sqlite_full_recall_100", Status: TrackAvailable, Unit: "ms", Repetitions: 5, Samples: []float64{1, 2, 3, 4, 5}, Summary: LatencySummary{P50: 3, P95: 4.8, P99: 4.96, Median: 3, Spread: 4}}}},
 	}
 }
@@ -33,6 +34,7 @@ func TestValidateReport(t *testing.T) {
 	}{
 		{"schema", func(r *Report) { r.SchemaVersion = "9" }},
 		{"missing source commit", func(r *Report) { r.Source.Commit = "" }},
+		{"invalid binary hash", func(r *Report) { r.Source.BinarySHA256 = "not-a-hash" }},
 		{"non-finite metric", func(r *Report) { r.Quality.Results[0].Metrics.MRR = math.NaN() }},
 		{"missing query result", func(r *Report) { r.Quality.Results = nil }},
 		{"sample mismatch", func(r *Report) { r.Performance.Cases[0].Samples = nil }},

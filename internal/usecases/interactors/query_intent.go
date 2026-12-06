@@ -5,24 +5,53 @@ import (
 )
 
 // QueryIntent is a deterministic retrieval intent inferred from query wording.
-type QueryIntent string
+type QueryIntent uint16
 
 const (
-	QueryIntentLexical    QueryIntent = "lexical"
-	QueryIntentNegation   QueryIntent = "negation"
-	QueryIntentCause      QueryIntent = "cause"
-	QueryIntentComparison QueryIntent = "comparison"
-	QueryIntentObligation QueryIntent = "obligation"
-	QueryIntentDecision   QueryIntent = "decision"
-	QueryIntentIdentity   QueryIntent = "identity"
-	QueryIntentTemporal   QueryIntent = "temporal"
+	QueryIntentLexical  QueryIntent = 0
+	QueryIntentNegation QueryIntent = 1 << (iota - 1)
+	QueryIntentCause
+	QueryIntentComparison
+	QueryIntentObligation
+	QueryIntentDecision
+	QueryIntentIdentity
+	QueryIntentTemporal
 )
 
-// ClassifyQueryIntent applies a small, deterministic keyword/phrase classifier.
-// Higher-risk operators are tested first so expansion cannot silently change
-// their meaning.
+func (i QueryIntent) Has(facet QueryIntent) bool { return i&facet != 0 }
+
+func (i QueryIntent) String() string {
+	names := make([]string, 0, 7)
+	for _, facet := range []struct {
+		intent QueryIntent
+		name   string
+	}{
+		{QueryIntentNegation, "negation"},
+		{QueryIntentCause, "cause"},
+		{QueryIntentComparison, "comparison"},
+		{QueryIntentObligation, "obligation"},
+		{QueryIntentDecision, "decision"},
+		{QueryIntentIdentity, "identity"},
+		{QueryIntentTemporal, "temporal"},
+	} {
+		if i.Has(facet.intent) {
+			names = append(names, facet.name)
+		}
+	}
+	if len(names) == 0 {
+		return "lexical"
+	}
+	return strings.Join(names, "+")
+}
+
+// ClassifyQueryIntent detects independent deterministic facets of a query.
 func ClassifyQueryIntent(query string) QueryIntent {
-	lower := strings.ToLower(query)
+	lower := strings.ToLower(strings.NewReplacer(
+		"é", "e", "è", "e", "ê", "e", "ë", "e",
+		"à", "a", "â", "a", "ù", "u", "û", "u",
+		"ô", "o", "î", "i", "ï", "i", "ç", "c",
+		"œ", "oe", "’", "'",
+	).Replace(query))
 	clean := punctuationRe.ReplaceAllString(lower, " ")
 	clean = whitespaceRe.ReplaceAllString(clean, " ")
 	clean = " " + strings.TrimSpace(clean) + " "
@@ -43,28 +72,37 @@ func ClassifyQueryIntent(query string) QueryIntent {
 		return false
 	}
 
-	switch {
-	case contains("not", "never", "no", "without", "neither", "nor", "cannot", "cant", "didnt", "doesnt", "isnt", "wasnt"):
-		return QueryIntentNegation
-	case phrase("who am i", "what is my", "what's my", "who are we", "what do i prefer", "what do i like"):
-		return QueryIntentIdentity
-	case contains("why", "because", "cause", "reason", "result"):
-		return QueryIntentCause
-	case contains("compare", "versus", "vs", "difference", "differences", "better", "worse"):
-		return QueryIntentComparison
-	case contains("must", "should", "obligation", "responsible", "deadline", "due", "todo"):
-		return QueryIntentObligation
-	case contains("decide", "decided", "decision", "choose", "chose", "chosen", "selected", "agreed"):
-		return QueryIntentDecision
-	case contains("when", "where", "before", "after", "history", "historical", "timeline", "earlier", "later", "quand", "où"):
-		return QueryIntentTemporal
-	default:
-		return QueryIntentLexical
+	var intent QueryIntent
+	if contains("not", "never", "no", "without", "neither", "nor", "cannot", "cant", "didnt", "doesnt", "isnt", "wasnt",
+		"pas", "jamais", "aucun", "aucune", "sans", "ni", "n") {
+		intent |= QueryIntentNegation
 	}
+	if contains("why", "because", "cause", "reason", "result", "pourquoi", "parce", "raison", "cause") {
+		intent |= QueryIntentCause
+	}
+	if contains("compare", "versus", "vs", "difference", "differences", "better", "worse", "compar", "contre") {
+		intent |= QueryIntentComparison
+	}
+	//nolint:misspell // French query terms are intentional classifier vocabulary.
+	if contains("must", "should", "obligation", "responsible", "deadline", "due", "todo", "doit", "doivent", "devrait", "responsable", "echeance", "delai") {
+		intent |= QueryIntentObligation
+	}
+	if contains("decide", "decided", "decision", "choose", "chose", "chosen", "selected", "agreed", "choisi", "choisir", "convenu") {
+		intent |= QueryIntentDecision
+	}
+	//nolint:misspell // French query terms are intentional classifier vocabulary.
+	if phrase("who am i", "what is my", "what's my", "who are we", "what do i prefer", "what do i like", "qui suis je", "qui sommes nous") ||
+		contains("prefere", "aime", "identite") {
+		intent |= QueryIntentIdentity
+	}
+	if contains("when", "where", "before", "after", "history", "historical", "timeline", "earlier", "later", "quand", "ou", "avant", "apres", "hier", "aujourd'hui", "date", "historique") {
+		intent |= QueryIntentTemporal
+	}
+	return intent
 }
 
 func expandQueryWithIntent(query string, numVariants int, intent QueryIntent) []string {
-	if intent == QueryIntentNegation {
+	if intent.Has(QueryIntentNegation) {
 		return []string{strings.TrimSpace(query)}
 	}
 	variants := expandQuery(query, numVariants)
@@ -73,7 +111,7 @@ func expandQueryWithIntent(query string, numVariants int, intent QueryIntent) []
 	}
 	preserved := make([]string, 0, len(variants))
 	for _, variant := range variants {
-		if variant == strings.TrimSpace(query) || ClassifyQueryIntent(variant) == intent {
+		if variant == strings.TrimSpace(query) || ClassifyQueryIntent(variant)&intent == intent {
 			preserved = append(preserved, variant)
 		}
 	}

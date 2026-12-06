@@ -25,6 +25,11 @@
 > see [NOTICE.md](NOTICE.md), [docs/LICENSING.md](docs/LICENSING.md) and
 > [BRAND_POLICY.md](BRAND_POLICY.md). This is not an OSI Open Source license.
 
+> **Source and release status:** the version badge and downloadable installer refer
+> to the latest published core release, v0.9.1. The checked-out source may contain
+> later, unreleased changes; source documentation describes that checkout unless
+> it explicitly names a release. No release is implied by those changes.
+
 ---
 
 ## Table of Contents
@@ -266,12 +271,17 @@ configured quality threshold.
 ## Enhanced Recall Pipeline
 
 ```
-Query → Expansion → Dense (HNSW) + Lexical (SQL) → RRF Fusion → Clustering → Tag Boost → Adaptive Threshold → CBA Greedy Selection
+Query → Intent facets → Intent-aware expansion → Dense (HNSW) + Lexical (SQL) → RRF → Clustering → Confidence filter → Need-aware CBA → Adaptive rendering
 ```
 
 ### 1. Query Expansion
 
-MIRA generates query variants (cleaned text, stopword-filtered text, and key terms) and averages their embeddings. This can improve matching when wording differs; cross-language retrieval depends on the configured embedding model and is not guaranteed.
+MIRA deterministically classifies independent facets such as negation, cause,
+comparison, obligation, decision, identity, and time. It generates cleaned and
+keyword-focused variants and averages their embeddings. Negated queries keep
+their original wording; other variants are retained only when they preserve
+the detected facets. Cross-language retrieval depends on the configured
+embedding model and is not guaranteed.
 
 ### 2. Hybrid Search (Dense + Lexical)
 
@@ -302,7 +312,17 @@ than three confidence values, the threshold is 0.3. If all candidates are
 filtered, recall can return no memories; `include_low_confidence` is an
 explicit exploratory option.
 
-### 6. Heuristic Reranker (Optional)
+### Need-aware and causal recall
+
+The detected facets guide a bounded score adjustment using structured memory
+fields (for example reasons for causal questions, rejected alternatives for
+comparisons, and validity dates for temporal questions). This is a ranking
+signal, not a hard filter. For causal, decision, and obligation queries, recall
+can expand up to three graph levels, with a limit of 24 additional candidates.
+Contradictory or contested evidence can be returned with explicit conflict
+context; archived and superseded memories remain excluded from ordinary recall.
+
+### 7. Heuristic Reranker (Optional)
 
 A lightweight pure-Go reranker blends semantic and lexical signals:
 
@@ -312,11 +332,11 @@ A lightweight pure-Go reranker blends semantic and lexical signals:
 
 Blend: `0.7 × semantic + 0.3 × rerank`
 
-### 7. Fallback Vector Store
+### 8. Fallback Vector Store
 
 If HNSW is not ready (e.g., rebuilding from scratch), a transparent fallback wrapper routes vector searches through an exhaustive scan of the configured SQL repository (SQLite or PostgreSQL). Windows uses this scan because HNSW is unavailable there. Recall remains available, with cost that grows with the number of memories.
 
-### 8. Context Compression
+### 9. Context Compression
 
 Rule-based context compression for `session_note` verbatims. Summarised text is stored alongside the original and surfaced by the recall engine when the token budget is too tight for full verbatim.
 

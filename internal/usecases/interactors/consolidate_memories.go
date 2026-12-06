@@ -36,15 +36,6 @@ type ConsolidateMemories struct {
 	extractor   ports.Extractor //nolint:staticcheck // extractor methods are consumed together by consolidation
 }
 
-type lifecycleWriter interface {
-	SetVerbatimLifecycle(ctx context.Context, id uuid.UUID, state string, supersededBy *uuid.UUID) error
-}
-
-type transactionalLifecycleWriter interface {
-	lifecycleWriter
-	SetVerbatimLifecycleTx(ctx context.Context, tx *sql.Tx, id uuid.UUID, state string, supersededBy *uuid.UUID) error
-}
-
 type consolidationSourceClaimer interface {
 	SupersedeConsolidationSourceTx(context.Context, *sql.Tx, *entities.Verbatim, uuid.UUID, uuid.UUID, time.Time) error
 }

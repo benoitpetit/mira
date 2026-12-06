@@ -446,7 +446,9 @@ func newDaemonIntegrationFixture(t *testing.T, backend string) daemonIntegration
 	go func() { serveDone <- httpServer.Serve(listener) }()
 	t.Cleanup(func() {
 		_ = httpServer.Close()
-		<-serveDone
+		if err := <-serveDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("daemon HTTP server: %v", err)
+		}
 		if backend == "postgres" {
 			release := application.BeginOperation()
 			if _, err := application.ClearMemoryUC().Execute(context.Background(), interactors.ClearMemoryInput{Mode: "room", Wing: wing}); err != nil {

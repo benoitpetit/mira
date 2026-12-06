@@ -48,7 +48,11 @@ func testIdentityBackfill(t *testing.T, db *sql.DB, pg bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil {
+			t.Errorf("rollback identity migration test: %v", err)
+		}
+	}()
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := tx.Exec(q, args...); err != nil {
@@ -154,7 +158,7 @@ func testConcurrentClaims(t *testing.T, first, second ports.Repository) {
 		if err != nil {
 			return uuid.Nil, err
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }() // Ignore ErrTxDone after the successful commit below.
 		hit, err := r.ClaimMemoryTx(ctx, tx, v, fp, ports.CaptureMemory)
 		if err != nil {
 			return uuid.Nil, err

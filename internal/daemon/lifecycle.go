@@ -25,18 +25,18 @@ func WriteState(path string, state State) error {
 	if state.PID <= 0 || !isLoopbackAddress(state.Address) {
 		return errors.New("daemon state must contain a process ID and loopback address")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create daemon state directory: %w", err)
 	}
 	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("encode daemon state: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("create daemon state: %w", err)
 	}
-	if err := f.Chmod(0600); err != nil {
+	if err := f.Chmod(0o600); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("secure daemon state: %w", err)
 	}

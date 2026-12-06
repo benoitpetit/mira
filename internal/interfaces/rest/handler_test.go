@@ -831,9 +831,9 @@ func TestOpenAPITransportScopeAndMinCharsContracts(t *testing.T) {
 	if !strings.Contains(search["wing"].Description, "Required unless global") || !strings.Contains(search["global"].Description, "Explicitly search") {
 		t.Errorf("search scope schema does not explain explicit wing/global scope: %#v", search)
 	}
-	clear := document.Components.Schemas["ClearMemoriesRequest"].Properties
-	if !strings.Contains(clear["mode"].Description, "Required") || !strings.Contains(clear["mode"].Description, "global") {
-		t.Errorf("clear scope schema does not require explicit global mode: %#v", clear["mode"])
+	clearProperties := document.Components.Schemas["ClearMemoriesRequest"].Properties
+	if !strings.Contains(clearProperties["mode"].Description, "Required") || !strings.Contains(clearProperties["mode"].Description, "global") {
+		t.Errorf("clear scope schema does not require explicit global mode: %#v", clearProperties["mode"])
 	}
 	if got := document.Components.Schemas["ClearMemoriesRequest"].Required; len(got) != 1 || got[0] != "mode" {
 		t.Errorf("clear schema required fields = %#v, want [mode]", got)

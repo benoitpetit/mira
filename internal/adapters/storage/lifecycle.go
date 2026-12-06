@@ -90,15 +90,12 @@ func updateLifecycle(ctx context.Context, execer lifecycleSQL, id uuid.UUID, sta
 	if err != nil {
 		return err
 	}
-	query := `UPDATE verbatim SET metadata=$1 WHERE id=$2`
-	args := []any{payload, id}
-	if !postgres {
-		query, args = `UPDATE verbatim SET metadata=? WHERE id=?`, []any{string(payload), id[:]}
-	}
 	supersededByValue := any(nil)
 	if supersededBy != nil {
 		supersededByValue = supersededBy.String()
 	}
+	var query string
+	var args []any
 	if postgres {
 		query = `UPDATE verbatim SET metadata=$1, lifecycle_state=$2, superseded_by=$3 WHERE id=$4`
 		args = []any{payload, state, supersededByValue, id}
@@ -238,7 +235,7 @@ func claimConsolidationRevocationTx(ctx context.Context, tx *sql.Tx, synthesis *
 	}
 	var state string
 	var raw []byte
-	if err = tx.QueryRowContext(ctx, query, id).Scan(&state, &raw); err != nil {
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&state, &raw); err != nil {
 		return false, err
 	}
 	var metadata map[string]any
@@ -276,7 +273,7 @@ func claimConsolidationRevocationTx(ctx context.Context, tx *sql.Tx, synthesis *
 	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
 		return false, err
 	}
-	if err = updateLifecycle(ctx, tx, synthesis.ID, entities.LifecycleContested, nil, postgres); err != nil {
+	if err := updateLifecycle(ctx, tx, synthesis.ID, entities.LifecycleContested, nil, postgres); err != nil {
 		return false, err
 	}
 	return false, nil
