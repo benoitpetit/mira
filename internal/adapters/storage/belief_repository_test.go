@@ -60,6 +60,62 @@ func TestSQLiteBeliefRepositoryPersistsResolvesAndCalibrates(t *testing.T) {
 	}
 }
 
+func TestSQLiteRetractedBeliefNoLongerCalibratesItsSources(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	source := entities.NewVerbatim("source", "belief-calibration", nil)
+	if err := repo.StoreVerbatim(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	belief := &entities.Belief{
+		ID: uuid.New(), Subject: "Mira", Predicate: "prefers", Value: "tea",
+		Confidence: .8, Sources: []uuid.UUID{source.ID}, Status: entities.BeliefActive, UpdatedAt: now,
+	}
+	if err := repo.UpsertBelief(ctx, belief); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecordBeliefFeedback(ctx, belief.ID, entities.FeedbackUseful); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.CalibrationForSource(source.ID); got <= 1 {
+		t.Fatalf("calibration before retraction = %.2f, want > 1", got)
+	}
+
+	if err := repo.RetractBelief(ctx, belief.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.CalibrationForSource(source.ID); got != 1 {
+		t.Errorf("calibration after retraction = %.2f, want neutral 1", got)
+	}
+	retracted, err := repo.ResolveBelief(ctx, "Mira", "prefers", now)
+	if err == nil {
+		t.Errorf("retracted belief still resolves: %+v", retracted)
+	}
+	var projection string
+	if err := repo.DB().QueryRowContext(ctx, `SELECT sources FROM beliefs WHERE id=?`, belief.ID.String()).Scan(&projection); err != nil {
+		t.Fatal(err)
+	}
+	if projection != "[]" {
+		t.Errorf("retracted belief source projection = %s, want []", projection)
+	}
+	var activeSupports int
+	if err := repo.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM belief_sources WHERE belief_id=? AND active=1`, belief.ID.String()).Scan(&activeSupports); err != nil {
+		t.Fatal(err)
+	}
+	if activeSupports != 0 {
+		t.Errorf("active support rows after retraction = %d, want 0", activeSupports)
+	}
+	var status string
+	if err := repo.DB().QueryRowContext(ctx, `SELECT status FROM beliefs WHERE id=?`, belief.ID.String()).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(entities.BeliefContested) {
+		t.Errorf("retracted belief status = %q, want contested", status)
+	}
+}
+
 func TestSQLiteBeliefSupportTracksOnlyActiveSourcesAndCanBeReactivated(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
