@@ -154,6 +154,12 @@ type CausalRelationBatchReader interface {
 	GetRelationsBetween(ctx context.Context, candidateIDs []uuid.UUID) ([]*entities.CausalEdge, error)
 }
 
+// CausalCandidateHydrator retrieves causal neighbors that may not be in the
+// active vector index, including contested evidence.
+type CausalCandidateHydrator interface {
+	GetCausalCandidates(ctx context.Context, ids []uuid.UUID) ([]*entities.Candidate, error)
+}
+
 // Extractor combines all extraction capabilities into a single interface.
 // This is provided for backward compatibility and convenience.
 //

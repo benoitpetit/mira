@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Composable query-intent facets, need-aware recall ranking, and bounded multi-hop causal candidate expansion; benchmark reports can measure need utility without publishing conversation text.
+- `mira update` installs the latest GitHub release with SHA-256 verification against the published SHA256SUMS file, replaces the running binary atomically on Unix (rename-aside on Windows), and restarts the project-local daemon when one is running (`--check`, `--version` and `--repo` flags).
+- `mira_revoke_consolidation` MCP tool and the `POST /api/v1/memories/revoke-consolidation` REST route revoke a synthesis, restore its sources in one conditional transaction, and stay idempotent on retry.
+- After a consolidation commit the vector index is rebuilt from SQL under the graph lock; `mira reindex` is the documented recovery path when that rebuild fails.
+
+### Changed
+- Recall uses detected negation, cause, comparison, obligation, decision, identity, and temporal intent to preserve query meaning, direct causal traversal, and surface relevant conflict context.
+- Structured diagnostics go to stderr so MCP stdio, `mira query --json` and daemon transports keep machine-readable outputs.
+- Consolidation only accepts sources valid at the same reference time; future-dated and expired notes are never eligible as synthesis support.
+- Webhook delivery status is documented as having no application producer yet; the local GCC 16 CGO build workaround is recorded for affected toolchains.
+
+### Fixed
+- Persisted malformed vectors now fail candidate hydration explicitly; embedding-repository copies use a rooted source directory, and belief recency only breaks equal-confidence ties.
+- Import dry-runs validate record types and kinds without writing; real imports report partial failures with a non-zero exit status.
+- Clarify content-transfer exports versus full SQL-aware backups, and align retrieval documentation with top-200 candidates and up to two cluster representatives.
+- Deleting a memory by verbatim UUID or fingerprint propagates SQL errors, reports unknown IDs as not found, and keeps the vector index synchronized.
+- Concurrent exact stores, including MCP, agent captures and imports, reuse the active memory ID and append provenance. Identity includes redacted content, wing, effective room, type, kind and validity bounds. Existing duplicates and their evidence are preserved.
+- MiniLM/BERT encoders no longer race on released inference tensors under concurrent use; full-vector and real-chunk regressions are covered by tests.
+- Persisted HNSW indexes with stale vectors are rejected at load, and a failed rebuild marks the index not-ready so recall falls back to SQL instead of serving an outdated graph.
+
 ## [0.9.1] - 2026-12-01
 
 ### Changed
@@ -23,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Production configuration defaults now match the experimental candidate depth.
 
 ### Benchmarks
-- Full LoCoMo retrieval-only run: recall@5 0.205, recall@10 0.302, MRR 0.150, nDCG@10 0.173 on 1,976 queries (baseline v0.9.0: 0.033 / 0.063 / 0.035 / 0.029).
+- Full LoCoMo retrieval-only run: recall@5 0.205, recall@10 0.299, MRR 0.150, nDCG@10 0.172 on 1,976 queries (baseline v0.9.0: 0.033 / 0.063 / 0.035 / 0.029).
 - Eleven-variant ablation on a 30-question subset; only relevance, density and belief calibration have bootstrap 95% intervals excluding zero for MRR.
 - Reports are text-free and validated; latency from the concurrent run is explicitly not published as a performance figure.
 

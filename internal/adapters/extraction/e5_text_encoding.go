@@ -12,7 +12,6 @@ import (
 	"github.com/nlpodyssey/cybertron/pkg/models/bert"
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
 	"github.com/nlpodyssey/cybertron/pkg/tokenizers/sentencepiece"
-	"github.com/nlpodyssey/spago/ag"
 	"github.com/nlpodyssey/spago/embeddings/store/diskstore"
 	"github.com/nlpodyssey/spago/mat"
 	"github.com/nlpodyssey/spago/nn"
@@ -193,7 +192,8 @@ func (e *e5TextEncoding) Encode(ctx context.Context, text string, poolingStrateg
 	if err != nil {
 		return textencoding.Response{}, err
 	}
-	defer ag.ReleaseGraph(encoded)
+	// Spago publishes Value before its forward goroutine has finished; leave
+	// inference graph matrices to the GC rather than releasing them early.
 	vector := append([]float64(nil), encoded.Value().Data().F64()...)
 	return textencoding.Response{Vector: mat.NewVecDense[float64](vector)}, nil
 }

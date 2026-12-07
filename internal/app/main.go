@@ -144,7 +144,7 @@ func (a *Application) initHTTPAuth() error {
 		return err
 	}
 	a.mcpAuthToken, a.restAuthToken, a.metricsAuthToken = a.config.MCP.AuthToken, a.config.API.AuthToken, a.config.Metrics.AuthToken
-	needToken := ((a.config.MCP.Transport == "http" || a.config.MCP.Transport == "sse") && a.config.MCP.AuthToken == "") || (a.config.API.Enabled && a.config.API.AuthToken == "" && len(a.config.API.WingTokens) == 0) || (a.config.Metrics.Enabled && a.config.Metrics.PrometheusAddr != "" && a.config.Metrics.AuthToken == "")
+	needToken := ((a.config.MCP.Transport == config.TransportHTTP || a.config.MCP.Transport == config.TransportSSE) && a.config.MCP.AuthToken == "") || (a.config.API.Enabled && a.config.API.AuthToken == "" && len(a.config.API.WingTokens) == 0) || (a.config.Metrics.Enabled && a.config.Metrics.PrometheusAddr != "" && a.config.Metrics.AuthToken == "")
 	if needToken {
 		token, tokenErr := config.EnsureLocalAuthToken(a.config.Storage.Path)
 		if tokenErr != nil {
@@ -165,7 +165,7 @@ func (a *Application) initHTTPAuth() error {
 
 // initStorage creates the data directory and opens the repository based on config type.
 func (a *Application) initStorage(dbPath string) error {
-	if a.config.Storage.Type == "postgres" {
+	if a.config.Storage.Type == config.StoragePostgres {
 		return a.initPostgresStorage()
 	}
 
@@ -672,7 +672,7 @@ func (a *Application) initUseCases() {
 			MaxRoomLength:    cfg.MCP.MaxRoomLength,
 			MaxQueryLength:   cfg.MCP.MaxQueryLength,
 		},
-	)
+	).WithRevokeConsolidation(interactors.NewRevokeConsolidation(repo, a.vectorStore))
 }
 
 // initRestAPI builds the optional REST HTTP server if enabled in config.
@@ -707,6 +707,7 @@ func (a *Application) initRestAPI() {
 	)
 	h.SetMaxContentLength(a.config.MCP.MaxContentLength)
 	h.SetOperationLock(a.BeginOperation)
+	h.WithRevokeConsolidation(interactors.NewRevokeConsolidation(a.repository, a.vectorStore))
 	readTimeout := time.Duration(a.config.API.ReadTimeout) * time.Second
 	writeTimeout := time.Duration(a.config.API.WriteTimeout) * time.Second
 	a.restServer = restserver.NewServer(h, a.config.API.Address, a.restAuthToken, a.config.API.WingTokens, readTimeout, writeTimeout)
@@ -845,7 +846,7 @@ func (a *Application) ReembedAll(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	memories, err := readEmbeddingMigrationMemories(ctx, a.repository.DB(), a.config.Storage.Type == "postgres")
+	memories, err := readEmbeddingMigrationMemories(ctx, a.repository.DB(), a.config.Storage.Type == config.StoragePostgres)
 	if err != nil {
 		return 0, err
 	}
@@ -863,7 +864,7 @@ func (a *Application) ReembedAll(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("begin atomic embedding promotion: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after commit
-	if err := promoteEmbeddingMigration(ctx, tx, a.config.Storage.Type == "postgres", memories, embeddings); err != nil {
+	if err := promoteEmbeddingMigration(ctx, tx, a.config.Storage.Type == config.StoragePostgres, memories, embeddings); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -967,10 +968,10 @@ func (a *Application) runWithSignals(sigChan <-chan os.Signal, shutdownTimeout t
 	errChan := make(chan error, 1)
 	var sseServer *mcpserver.SSEServer
 	var httpHandler *mcpserver.MCPServerHandler
-	if a.config.MCP.Transport == "sse" {
+	if a.config.MCP.Transport == config.TransportSSE {
 		sseServer = mcpserver.NewSSEServer(s, a.config.MCP.Address, a.mcpAuthToken)
 	}
-	if a.config.MCP.Transport == "http" {
+	if a.config.MCP.Transport == config.TransportHTTP {
 		httpHandler = mcpserver.NewMCPServerHandlerWithAuth(s, a.mcpAuthToken)
 	}
 	go func() {
@@ -993,6 +994,7 @@ func (a *Application) runWithSignals(sigChan <-chan os.Signal, shutdownTimeout t
 	}()
 	shutdownForSignal := func(sig os.Signal) error {
 		slog.Info("received shutdown signal", "signal", sig)
+		//nolint:gosec // G118: cancellation is registered by the deferred cleanup below after CloseContext completes.
 		shutdownCtx, shutdownCancel = context.WithTimeout(context.Background(), shutdownTimeout)
 		if sseServer != nil {
 			if err := sseServer.Shutdown(shutdownCtx); err != nil {

@@ -29,6 +29,7 @@ type Report struct {
 	Model         ModelIdentity      `json:"model"`
 	Protocol      Protocol           `json:"protocol"`
 	Quality       QualityTrack       `json:"quality"`
+	NeedUtility   NeedUtilityTrack   `json:"need_utility"`
 	Performance   PerformanceTrack   `json:"performance"`
 }
 
@@ -43,8 +44,9 @@ type RunIdentity struct {
 	Track        string    `json:"track"`
 }
 type SourceIdentity struct {
-	Commit string `json:"commit"`
-	Dirty  bool   `json:"dirty"`
+	Commit       string `json:"commit"`
+	Dirty        bool   `json:"dirty"`
+	BinarySHA256 string `json:"binary_sha256,omitempty"`
 }
 type DatasetIdentity struct {
 	Name            string         `json:"name"`
@@ -180,11 +182,14 @@ func ValidateReport(r Report) error {
 	if strings.TrimSpace(r.Run.ID) == "" || r.Run.StartedAtUTC.IsZero() {
 		return fmt.Errorf("run id and started_at_utc are required")
 	}
-	if r.Run.Track != "all" && r.Run.Track != "quality" && r.Run.Track != "performance" {
+	if r.Run.Track != trackAll && r.Run.Track != trackQuality && r.Run.Track != trackPerformance {
 		return fmt.Errorf("run.track must be all, quality, or performance")
 	}
 	if !commitPattern.MatchString(r.Source.Commit) {
 		return fmt.Errorf("source.commit must be a 40-character git SHA")
+	}
+	if r.Source.BinarySHA256 != "" && !isSHA256(r.Source.BinarySHA256) {
+		return fmt.Errorf("source.binary_sha256 must be a SHA-256 checksum")
 	}
 	if strings.TrimSpace(r.Dataset.Name) == "" || strings.TrimSpace(r.Dataset.Version) == "" || !isSHA256(r.Dataset.SHA256) {
 		return fmt.Errorf("dataset name, version, and sha256 are required")
@@ -239,8 +244,67 @@ func ValidateReport(r Report) error {
 	if err := validateQualityTrack(r.Quality); err != nil {
 		return fmt.Errorf("quality: %w", err)
 	}
+	if err := validateNeedUtilityTrack(r.NeedUtility); err != nil {
+		return fmt.Errorf("need_utility: %w", err)
+	}
 	if err := validatePerformanceTrack(r.Performance); err != nil {
 		return fmt.Errorf("performance: %w", err)
+	}
+	return nil
+}
+
+func validateNeedUtilityTrack(track NeedUtilityTrack) error {
+	if track.Status == "" && track.ScenarioCount == 0 && track.UnavailableReason == "" &&
+		track.NeedTypeAccuracy == 0 && track.MultiHopCompleteness == 0 &&
+		track.ContradictionVisibility == 0 && track.CostPerUsefulHit == 0 &&
+		len(track.RenderedModeCounts) == 0 && track.Repetitions == 0 &&
+		track.UsefulHits == 0 && track.Baseline == nil {
+		return nil // legacy v1 report without the optional need-utility extension
+	}
+	if track.Status != TrackAvailable && track.Status != TrackUnavailable {
+		return fmt.Errorf("status must be available or unavailable")
+	}
+	if track.Status == TrackUnavailable {
+		if strings.TrimSpace(track.UnavailableReason) == "" || track.ScenarioCount != 0 ||
+			track.Baseline != nil || track.Repetitions != 0 || track.UsefulHits != 0 {
+			return fmt.Errorf("unavailable track requires a reason and no scenarios")
+		}
+		return nil
+	}
+	if strings.TrimSpace(track.UnavailableReason) != "" || track.ScenarioCount < 1 || track.Repetitions < 0 || track.UsefulHits < 0 {
+		return fmt.Errorf("available track requires scenarios and no unavailable reason")
+	}
+	for name, value := range map[string]float64{
+		"need_type_accuracy":       track.NeedTypeAccuracy,
+		"multi_hop_completeness":   track.MultiHopCompleteness,
+		"contradiction_visibility": track.ContradictionVisibility,
+	} {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1 {
+			return fmt.Errorf("%s must be between 0 and 1", name)
+		}
+	}
+	if math.IsNaN(track.CostPerUsefulHit) || math.IsInf(track.CostPerUsefulHit, 0) || track.CostPerUsefulHit < 0 {
+		return fmt.Errorf("cost_per_useful_hit must be non-negative")
+	}
+	if track.Baseline != nil {
+		for name, value := range map[string]float64{
+			"baseline.need_type_accuracy":       track.Baseline.NeedTypeAccuracy,
+			"baseline.multi_hop_completeness":   track.Baseline.MultiHopCompleteness,
+			"baseline.contradiction_visibility": track.Baseline.ContradictionVisibility,
+		} {
+			if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1 {
+				return fmt.Errorf("%s must be between 0 and 1", name)
+			}
+		}
+		if track.Baseline.UsefulHits < 0 || math.IsNaN(track.Baseline.CostPerUsefulHit) ||
+			math.IsInf(track.Baseline.CostPerUsefulHit, 0) || track.Baseline.CostPerUsefulHit < 0 {
+			return fmt.Errorf("baseline useful-hit metrics are invalid")
+		}
+	}
+	for mode, count := range track.RenderedModeCounts {
+		if strings.TrimSpace(mode) == "" || count < 0 {
+			return fmt.Errorf("rendered mode counts are invalid")
+		}
 	}
 	return nil
 }
@@ -255,7 +319,7 @@ func ValidateOfficialRun(r Report) error {
 	if r.Source.Dirty {
 		return fmt.Errorf("official run requires a clean source tree")
 	}
-	if r.Dataset.Name != "mira-synthetic" || r.Dataset.Version != "1.0.0" || r.Dataset.SHA256 != syntheticV1SHA256 {
+	if r.Dataset.Name != "mira-synthetic" || r.Dataset.Version != datasetVersionV1 || r.Dataset.SHA256 != syntheticV1SHA256 {
 		return fmt.Errorf("official run dataset identity does not match checked-in synthetic-v1 fixture")
 	}
 	if r.Environment.Host == "" || r.Environment.CPUModel == "" {
@@ -277,7 +341,8 @@ func ValidateOfficialRun(r Report) error {
 		if len(r.Performance.Cases) == 0 {
 			return fmt.Errorf("official performance track requires measured cases")
 		}
-		for _, c := range r.Performance.Cases {
+		for i := range r.Performance.Cases {
+			c := &r.Performance.Cases[i]
 			if c.Status == TrackUnavailable {
 				continue
 			}
@@ -347,7 +412,8 @@ func validateQualityTrack(t QualityTrack) error {
 		}
 	}
 	seen := map[string]bool{}
-	for _, result := range t.Results {
+	for i := range t.Results {
+		result := &t.Results[i]
 		if result.QueryID == "" || seen[result.QueryID] {
 			return fmt.Errorf("query result IDs must be non-empty and unique")
 		}
@@ -383,7 +449,8 @@ func validatePairedComparison(comparison PairedComparison, track QualityTrack) e
 	}
 	for language, metrics := range comparison.ByLanguage {
 		queryCount := 0
-		for _, result := range track.Results {
+		for i := range track.Results {
+			result := &track.Results[i]
 			if result.Language == language && result.Error == "" {
 				queryCount++
 			}
@@ -439,7 +506,8 @@ func validatePerformanceTrack(t PerformanceTrack) error {
 		}
 	}
 	seen := map[string]bool{}
-	for _, c := range t.Cases {
+	for i := range t.Cases {
+		c := &t.Cases[i]
 		if c.Name == "" || seen[c.Name] {
 			return fmt.Errorf("case names must be non-empty and unique")
 		}

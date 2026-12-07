@@ -48,8 +48,8 @@ func (contractArchive) Execute(context.Context) (*interactors.ArchiveMemoriesOut
 	}}, nil
 }
 
-func contractHandler(store *contractStore, search *contractSearch, clear *contractClear) http.Handler {
-	h := NewHandler(store, nil, nil, nil, nil, search, nil, clear, nil, nil, nil, nil, nil, nil)
+func contractHandler(store *contractStore, search *contractSearch, clearExecutor *contractClear) http.Handler {
+	h := NewHandler(store, nil, nil, nil, nil, search, nil, clearExecutor, nil, nil, nil, nil, nil, nil)
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 	return mux
@@ -82,19 +82,19 @@ func TestRESTIngestMinCharsOmittedVersusZero(t *testing.T) {
 }
 
 func TestRESTClearRequiresExplicitGlobalOptIn(t *testing.T) {
-	clear := &contractClear{}
-	h := contractHandler(nil, nil, clear)
+	clearExecutor := &contractClear{}
+	h := contractHandler(nil, nil, clearExecutor)
 	w := contractRequest(h, http.MethodDelete, "/api/v1/memories", "{}")
-	if w.Code != http.StatusUnprocessableEntity || len(clear.inputs) != 0 {
-		t.Fatalf("missing clear mode must fail closed; status=%d inputs=%#v", w.Code, clear.inputs)
+	if w.Code != http.StatusUnprocessableEntity || len(clearExecutor.inputs) != 0 {
+		t.Fatalf("missing clear mode must fail closed; status=%d inputs=%#v", w.Code, clearExecutor.inputs)
 	}
 	w = contractRequest(h, http.MethodDelete, "/api/v1/memories", `{"mode":"global"}`)
-	if w.Code != http.StatusOK || len(clear.inputs) != 1 || clear.inputs[0].Mode != "global" {
-		t.Fatalf("explicit global clear was not forwarded; status=%d inputs=%#v", w.Code, clear.inputs)
+	if w.Code != http.StatusOK || len(clearExecutor.inputs) != 1 || clearExecutor.inputs[0].Mode != "global" {
+		t.Fatalf("explicit global clear was not forwarded; status=%d inputs=%#v", w.Code, clearExecutor.inputs)
 	}
 	w = contractRequest(h, http.MethodDelete, "/api/v1/memories", `{"mode":"all"}`)
-	if w.Code != http.StatusOK || len(clear.inputs) != 2 || clear.inputs[1].Mode != "global" {
-		t.Fatalf("legacy explicit all alias should map to global; status=%d inputs=%#v", w.Code, clear.inputs)
+	if w.Code != http.StatusOK || len(clearExecutor.inputs) != 2 || clearExecutor.inputs[1].Mode != "global" {
+		t.Fatalf("legacy explicit all alias should map to global; status=%d inputs=%#v", w.Code, clearExecutor.inputs)
 	}
 }
 

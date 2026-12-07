@@ -148,3 +148,51 @@ func TestDeleteMemory_VectorReceivesCorrectID(t *testing.T) {
 // compile-time interface checks
 var _ ports.Repository = (*mockDeleteRepo)(nil)
 var _ ports.VectorStore = (*mockDeleteVectorStore)(nil)
+
+func TestDeleteMemory_ResolvesFingerprintID(t *testing.T) {
+	ctx := context.Background()
+	repo := &mockDeleteRepo{mockStoreRepository: newMockStoreRepository()}
+	vID, fpID := uuid.New(), uuid.New()
+	repo.verbatims[vID] = &entities.Verbatim{ID: vID}
+	repo.fingerprints[fpID] = &entities.Fingerprint{ID: fpID, VerbatimID: vID}
+	var deleted uuid.UUID
+	vs := &mockDeleteVectorStore{deleteFunc: func(_ context.Context, id uuid.UUID) error { deleted = id; return nil }}
+	if err := NewDeleteMemory(repo, vs).Execute(ctx, DeleteMemoryInput{ID: fpID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := repo.verbatims[vID]; ok {
+		t.Fatal("verbatim remains")
+	}
+	if deleted != vID {
+		t.Fatalf("index deleted %s, want %s", deleted, vID)
+	}
+}
+
+type deleteFingerprintErrorRepo struct {
+	*mockDeleteRepo
+	err error
+}
+
+func (r *deleteFingerprintErrorRepo) GetFingerprintByID(context.Context, uuid.UUID) (*entities.Fingerprint, error) {
+	return nil, r.err
+}
+
+func TestDeleteMemory_FingerprintLookupFailureDoesNotDelete(t *testing.T) {
+	want := errors.New("fingerprint database unavailable")
+	repo := &deleteFingerprintErrorRepo{mockDeleteRepo: &mockDeleteRepo{mockStoreRepository: newMockStoreRepository()}, err: want}
+	called := false
+	repo.deleteFunc = func(context.Context, uuid.UUID) error { called = true; return nil }
+	err := NewDeleteMemory(repo, &mockDeleteVectorStore{}).Execute(context.Background(), DeleteMemoryInput{ID: uuid.New()})
+	if !errors.Is(err, want) || called {
+		t.Fatalf("error=%v deleted=%v", err, called)
+	}
+}
+
+func TestDeleteMemory_VerbatimIDDoesNotRequireFingerprintLookup(t *testing.T) {
+	repo := &deleteFingerprintErrorRepo{mockDeleteRepo: &mockDeleteRepo{mockStoreRepository: newMockStoreRepository()}, err: errors.New("lookup failed")}
+	id := uuid.New()
+	repo.verbatims[id] = &entities.Verbatim{ID: id}
+	if err := NewDeleteMemory(repo, &mockDeleteVectorStore{}).Execute(context.Background(), DeleteMemoryInput{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+}

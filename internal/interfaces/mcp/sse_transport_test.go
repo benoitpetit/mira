@@ -15,7 +15,11 @@ func TestSSESecurityAndExchange(t *testing.T) {
 	s := NewSSEServer(server.NewDefaultServer("test", "1"), "127.0.0.1:9999", "secret")
 	ts := httptest.NewServer(s)
 	defer ts.Close()
-	defer s.Shutdown(context.Background())
+	defer func() {
+		if err := s.Shutdown(context.Background()); err != nil {
+			t.Errorf("shut down SSE server: %v", err)
+		}
+	}()
 	for _, tc := range []struct {
 		host, origin, token string
 		want                int

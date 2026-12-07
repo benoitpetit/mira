@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/adapters/vector"
+	"github.com/google/uuid"
 )
 
 const (
@@ -17,6 +18,8 @@ const (
 	statusHealthy   = "healthy"
 	statusDegraded  = "degraded"
 	statusFail      = "fail"
+	statusPass      = "pass"
+	statusWarn      = "warn"
 	statusNotInit   = "not_initialized"
 	typeHNSW        = "hnsw"
 )
@@ -68,22 +71,22 @@ func (h *HealthChecker) Check(ctx context.Context) HealthStatus {
 	}
 
 	// Check vector store
-	vectorCheck := h.checkVectorStore()
+	vectorCheck := h.checkVectorStore(ctx)
 	status.Checks["vector_store"] = vectorCheck
-	if vectorCheck.Status != "pass" && status.Status == statusHealthy {
+	if vectorCheck.Status != statusPass && status.Status == statusHealthy {
 		status.Status = statusDegraded
 	}
 
 	// Check embedder
 	embedderCheck := h.checkEmbedder(ctx)
 	status.Checks["embedder"] = embedderCheck
-	if embedderCheck.Status != "pass" && status.Status == statusHealthy {
+	if embedderCheck.Status != statusPass && status.Status == statusHealthy {
 		status.Status = statusDegraded
 	}
 
 	compatibilityCheck := h.checkEmbeddingCompatibility()
 	status.Checks["embedding_compatibility"] = compatibilityCheck
-	if compatibilityCheck.Status != "pass" && status.Status == statusHealthy {
+	if compatibilityCheck.Status != statusPass && status.Status == statusHealthy {
 		status.Status = statusDegraded
 	}
 
@@ -93,44 +96,53 @@ func (h *HealthChecker) Check(ctx context.Context) HealthStatus {
 func (h *HealthChecker) checkEmbeddingCompatibility() HealthCheck {
 	compatibility := h.app.EmbeddingCompatibility()
 	if compatibility.Compatible && compatibility.State == embeddingStateCompatible {
-		return HealthCheck{Status: "pass", Message: "persisted embeddings match the configured model"}
+		return HealthCheck{Status: statusPass, Message: "persisted embeddings match the configured model"}
 	}
 	message := compatibility.Message
 	if message == "" {
 		message = "persisted embedding compatibility has not been verified"
 	}
 	return HealthCheck{
-		Status:  "warn",
+		Status:  statusWarn,
 		Message: fmt.Sprintf("%s: %s", compatibility.State, message),
 	}
 }
 
 func (h *HealthChecker) checkDatabase(ctx context.Context) HealthCheck {
 	if h.app.repository == nil {
-		return HealthCheck{Status: "fail", Message: "repository not initialized"}
+		return HealthCheck{Status: statusFail, Message: "repository not initialized"}
 	}
 
 	// Try to get stats
 	_, err := h.app.repository.GetStats(ctx)
 	if err != nil {
-		return HealthCheck{Status: "fail", Message: err.Error()}
+		return HealthCheck{Status: statusFail, Message: err.Error()}
 	}
 
-	return HealthCheck{Status: "pass"}
+	return HealthCheck{Status: statusPass}
 }
 
-func (h *HealthChecker) checkVectorStore() HealthCheck {
+func (h *HealthChecker) checkVectorStore(ctx context.Context) HealthCheck {
 	if h.app.vectorStore == nil {
-		return HealthCheck{Status: "fail", Message: "vector store not initialized"}
+		return HealthCheck{Status: statusFail, Message: "vector store not initialized"}
 	}
 
 	// Check if HNSW is ready (if it's an HNSWStore)
 	if h.app.hnswIndex != nil && !h.app.hnswIndex.IsReady() {
-		return HealthCheck{Status: "warn", Message: "HNSW index not ready"}
+		return HealthCheck{Status: statusWarn, Message: "HNSW index not ready"}
 	}
 	if h.app.hnswIndex != nil {
-		if stats, err := h.app.repository.GetStats(context.Background()); err == nil && h.app.hnswIndex.Stats() != stats.EmbeddingCount {
-			return HealthCheck{Status: "warn", Message: "HNSW index differs from the authoritative embedding store"}
+		embeddings, err := h.app.repository.GetAllEmbeddings(ctx)
+		if err != nil {
+			return HealthCheck{Status: statusWarn, Message: fmt.Sprintf("cannot verify HNSW index against authoritative embeddings: %v", err)}
+		}
+		ids := make([]uuid.UUID, 0, len(embeddings))
+		for _, embedding := range embeddings {
+			ids = append(ids, embedding.ID)
+		}
+		missing, orphaned := h.app.hnswIndex.CompareEmbeddingIDs(ids)
+		if missing != 0 || orphaned != 0 {
+			return HealthCheck{Status: statusWarn, Message: fmt.Sprintf("HNSW index integrity mismatch: missing=%d orphaned=%d", missing, orphaned)}
 		}
 	}
 
@@ -248,16 +260,15 @@ func (a *Application) GetVectorStoreStats() map[string]interface{} {
 		stats["type"] = typeHNSW
 		stats["ready"] = a.hnswIndex.IsReady()
 		stats["count"] = a.hnswIndex.Stats()
-		if authoritative, err := a.repository.GetStats(context.Background()); err == nil {
-			stats["authoritative_count"] = authoritative.EmbeddingCount
-			delta := authoritative.EmbeddingCount - a.hnswIndex.Stats()
-			if delta >= 0 {
-				stats["missing_from_index"] = delta
-				stats["orphaned_in_index"] = 0
-			} else {
-				stats["missing_from_index"] = 0
-				stats["orphaned_in_index"] = -delta
+		if authoritative, err := a.repository.GetAllEmbeddings(context.Background()); err == nil {
+			ids := make([]uuid.UUID, 0, len(authoritative))
+			for _, embedding := range authoritative {
+				ids = append(ids, embedding.ID)
 			}
+			missing, orphaned := a.hnswIndex.CompareEmbeddingIDs(ids)
+			stats["authoritative_count"] = len(authoritative)
+			stats["missing_from_index"] = missing
+			stats["orphaned_in_index"] = orphaned
 		}
 	} else {
 		stats["type"] = "brute_force"

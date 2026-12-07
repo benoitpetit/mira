@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
@@ -35,6 +36,8 @@ type mockConsolidateRepository struct {
 	getEmbeddingFunc                func(ctx context.Context, id uuid.UUID) (*entities.Embedding, error)
 	clearByIDsFunc                  func(ctx context.Context, ids []uuid.UUID) (int, error)
 	transactionalLifecycleCalls     int
+	claimOrder                      []uuid.UUID
+	restoreOrder                    []uuid.UUID
 	rejectNonTransactionalLifecycle bool
 }
 
@@ -87,6 +90,41 @@ func (m *mockConsolidateRepository) SetVerbatimLifecycleTx(_ context.Context, _ 
 	m.transactionalLifecycleCalls++
 	m.applyLifecycle(id, state, supersededBy)
 	return nil
+}
+
+func (m *mockConsolidateRepository) SupersedeConsolidationSourceTx(ctx context.Context, tx *sql.Tx, source *entities.Verbatim, _ uuid.UUID, id uuid.UUID, _ time.Time) error {
+	m.claimOrder = append(m.claimOrder, source.ID)
+	return m.SetVerbatimLifecycleTx(ctx, tx, source.ID, entities.LifecycleSuperseded, &id)
+}
+
+func (m *mockConsolidateRepository) ClaimConsolidationRevocationTx(ctx context.Context, tx *sql.Tx, synthesis *entities.Verbatim) (bool, error) {
+	if synthesis.LifecycleState == entities.LifecycleContested {
+		if synthesis.Metadata["consolidation_revoked"] == true {
+			return true, nil
+		}
+		return false, errors.New("unrelated contested synthesis")
+	}
+	if synthesis.LifecycleState != entities.LifecycleActive {
+		return false, errors.New("synthesis not active")
+	}
+	synthesis.Metadata["consolidation_revoked"] = true
+	return false, m.SetVerbatimLifecycleTx(ctx, tx, synthesis.ID, entities.LifecycleContested, nil)
+}
+
+func (m *mockConsolidateRepository) RestoreConsolidationSourceTx(ctx context.Context, tx *sql.Tx, id, synthesisID uuid.UUID) error {
+	m.restoreOrder = append(m.restoreOrder, id)
+	v, err := m.GetVerbatimByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	synthesis, err := m.GetVerbatimByID(ctx, synthesisID)
+	if err != nil {
+		return err
+	}
+	if (v.LifecycleState != entities.LifecycleSuperseded || v.SupersededBy == nil || *v.SupersededBy != synthesisID) && (v.LifecycleState != entities.LifecycleActive || synthesis.LifecycleState != entities.LifecycleContested) {
+		return errors.New("source no longer belongs to synthesis")
+	}
+	return m.SetVerbatimLifecycleTx(ctx, tx, id, entities.LifecycleActive, nil)
 }
 
 func (m *mockConsolidateRepository) SyncBeliefSourceTx(context.Context, *sql.Tx, uuid.UUID, *entities.Belief) error {
@@ -163,9 +201,10 @@ func buildConsolidateNote(id uuid.UUID, content string, emb []float32) (
 	item *valueobjects.TimelineItem, verbatim *entities.Verbatim, embedding *entities.Embedding,
 ) {
 	item = &valueobjects.TimelineItem{
-		ID:      id.String(),
-		Summary: "summary of " + content,
-		Type:    valueobjects.TypeSessionNote,
+		ID:       id.String(),
+		CursorID: uuid.NewString(),
+		Summary:  "summary of " + content,
+		Type:     valueobjects.TypeSessionNote,
 	}
 	verbatim = &entities.Verbatim{
 		ID:      id,
@@ -203,7 +242,7 @@ func TestConsolidate_FewerThanTwoNotes(t *testing.T) {
 		},
 	}
 
-	uc := NewConsolidateMemories(repo, &mockStoreVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
+	uc := NewConsolidateMemories(repo, &mockConsolidateVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
 	out, err := uc.Execute(ctx, ConsolidateMemoriesInput{Wing: "test-wing"})
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
@@ -221,11 +260,16 @@ func TestConsolidate_FewerThanTwoNotes(t *testing.T) {
 func TestConsolidate_SimilarNotesAreMerged(t *testing.T) {
 	ctx := context.Background()
 
-	id1, id2 := uuid.New(), uuid.New()
+	id1, id2 := uuid.MustParse("ffffffff-ffff-4fff-8fff-ffffffffffff"), uuid.MustParse("00000000-0000-4000-8000-000000000001")
 	// Both notes have the same embedding direction → cosine similarity = 1.0
 	sameVec := []float32{1, 0, 0, 0}
 	item1, v1, e1 := buildConsolidateNote(id1, "first similar note", sameVec)
 	item2, v2, e2 := buildConsolidateNote(id2, "second similar note", sameVec)
+	now := time.Now()
+	early, late := now.Add(-2*time.Hour), now.Add(-time.Hour)
+	soon, later := now.Add(time.Hour), now.Add(2*time.Hour)
+	v1.ValidFrom, v1.ValidUntil = &early, &soon
+	v2.ValidFrom, v2.ValidUntil = &late, &later
 
 	verbatims := map[uuid.UUID]*entities.Verbatim{id1: v1, id2: v2}
 	embeddings := map[uuid.UUID]*entities.Embedding{id1: e1, id2: e2}
@@ -284,8 +328,13 @@ func TestConsolidate_SimilarNotesAreMerged(t *testing.T) {
 	if out.RemovedCount != 2 {
 		t.Errorf("RemovedCount: want 2, got %d", out.RemovedCount)
 	}
-	if !addCandidateCalled {
-		t.Error("AddCandidate should have been called on vector store")
+	for _, synthesis := range repo.verbatims {
+		if synthesis.ValidFrom == nil || !synthesis.ValidFrom.Equal(late) || synthesis.ValidUntil == nil || !synthesis.ValidUntil.Equal(soon) {
+			t.Errorf("synthesis validity = %v to %v, want %v to %v", synthesis.ValidFrom, synthesis.ValidUntil, late, soon)
+		}
+	}
+	if addCandidateCalled || len(deletedFromIndex) != 0 || capturingVS.rebuildCalls != 1 {
+		t.Errorf("consolidation must rebuild without stale deltas: add=%t deletes=%d rebuilds=%d", addCandidateCalled, len(deletedFromIndex), capturingVS.rebuildCalls)
 	}
 	if len(removedIDs) != 0 {
 		t.Errorf("source rows must not be destructively removed, got %d IDs", len(removedIDs))
@@ -293,12 +342,13 @@ func TestConsolidate_SimilarNotesAreMerged(t *testing.T) {
 	if repo.transactionalLifecycleCalls != 2 {
 		t.Errorf("expected 2 transactional lifecycle transitions, got %d", repo.transactionalLifecycleCalls)
 	}
+	if len(repo.claimOrder) != 2 || repo.claimOrder[0] != id2 || repo.claimOrder[1] != id1 {
+		t.Errorf("claim order = %v", repo.claimOrder)
+	}
 	if v1.LifecycleState != entities.LifecycleSuperseded || v2.LifecycleState != entities.LifecycleSuperseded {
 		t.Errorf("source lifecycle states = %q/%q, want superseded/superseded", v1.LifecycleState, v2.LifecycleState)
 	}
-	if !deletedFromIndex[id1] || !deletedFromIndex[id2] {
-		t.Error("source note vectors should be removed after consolidation")
-	}
+
 }
 
 // TestConsolidate_DissimilarNotesAreNotMerged verifies that orthogonal notes
@@ -333,7 +383,7 @@ func TestConsolidate_DissimilarNotesAreNotMerged(t *testing.T) {
 		},
 	}
 
-	uc := NewConsolidateMemories(repo, &mockStoreVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
+	uc := NewConsolidateMemories(repo, &mockConsolidateVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
 	out, err := uc.Execute(ctx, ConsolidateMemoriesInput{Wing: "test-wing"})
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
@@ -412,7 +462,7 @@ func TestConsolidate_GetTimelineError(t *testing.T) {
 		},
 	}
 
-	uc := NewConsolidateMemories(repo, &mockStoreVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
+	uc := NewConsolidateMemories(repo, &mockConsolidateVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
 	_, err := uc.Execute(ctx, ConsolidateMemoriesInput{Wing: "test-wing"})
 	if err == nil {
 		t.Fatal("expected error when GetTimeline fails")
@@ -453,7 +503,7 @@ func TestConsolidate_CustomThreshold(t *testing.T) {
 		},
 	}
 
-	ucLow := NewConsolidateMemories(repo, &mockStoreVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
+	ucLow := NewConsolidateMemories(repo, &mockConsolidateVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
 	outLow, err := ucLow.Execute(ctx, ConsolidateMemoriesInput{Wing: "test-wing", SimilarityThreshold: 0.5})
 	if err != nil {
 		t.Fatalf("Execute (low threshold) failed: %v", err)
@@ -463,7 +513,7 @@ func TestConsolidate_CustomThreshold(t *testing.T) {
 		t.Errorf("threshold=0.5: ConsolidatedCount want 1, got %d", outLow.ConsolidatedCount)
 	}
 
-	ucHigh := NewConsolidateMemories(repo, &mockStoreVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
+	ucHigh := NewConsolidateMemories(repo, &mockConsolidateVectorStore{}, nil, &mockConsolidateFingerprintExtractor{})
 	outHigh, err := ucHigh.Execute(ctx, ConsolidateMemoriesInput{Wing: "test-wing", SimilarityThreshold: 0.99})
 	if err != nil {
 		t.Fatalf("Execute (high threshold) failed: %v", err)
@@ -518,7 +568,7 @@ func TestRevokeConsolidationUsesAtomicLifecycleTransaction(t *testing.T) {
 	ctx := context.Background()
 	sourceID := uuid.New()
 	synthesisID := uuid.New()
-	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded}
+	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded, SupersededBy: &synthesisID}
 	synthesis := &entities.Verbatim{
 		ID:             synthesisID,
 		LifecycleState: entities.LifecycleActive,
@@ -549,8 +599,8 @@ func TestRevokeConsolidationUsesAtomicLifecycleTransaction(t *testing.T) {
 	if err := NewRevokeConsolidation(repo, vectorStore).Execute(ctx, synthesisID); err != nil {
 		t.Fatalf("second revoke should be idempotent: %v", err)
 	}
-	if repo.transactionalLifecycleCalls != 4 {
-		t.Errorf("transactional lifecycle calls = %d, want 4", repo.transactionalLifecycleCalls)
+	if repo.transactionalLifecycleCalls != 2 {
+		t.Errorf("transactional lifecycle calls = %d, want 2", repo.transactionalLifecycleCalls)
 	}
 	if source.LifecycleState != entities.LifecycleActive {
 		t.Errorf("source lifecycle = %q, want active", source.LifecycleState)
@@ -595,7 +645,7 @@ func TestRevokeConsolidationReportsCommittedRepairFailure(t *testing.T) {
 	ctx := context.Background()
 	sourceID := uuid.New()
 	synthesisID := uuid.New()
-	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded}
+	source := &entities.Verbatim{ID: sourceID, LifecycleState: entities.LifecycleSuperseded, SupersededBy: &synthesisID}
 	synthesis := &entities.Verbatim{ID: synthesisID, LifecycleState: entities.LifecycleActive, Metadata: map[string]any{"consolidated_from": []string{sourceID.String()}}}
 	repo := &mockConsolidateRepository{
 		mockStoreRepository: newMockStoreRepository(),
@@ -612,7 +662,7 @@ func TestRevokeConsolidationReportsCommittedRepairFailure(t *testing.T) {
 	repo.verbatims[sourceID] = source
 	repo.fingerprints[uuid.New()] = entities.NewFingerprint(sourceID, valueobjects.TypeFact, "test-model")
 	vectorStore := &mockConsolidateVectorStore{rebuildFunc: func(context.Context) error { return errors.New("rebuild failed") }}
-	if err := NewRevokeConsolidation(repo, vectorStore).Execute(ctx, synthesisID); err == nil || !strings.Contains(err.Error(), "committed") {
+	if err := NewRevokeConsolidation(repo, vectorStore).Execute(ctx, synthesisID); err == nil || !strings.Contains(err.Error(), "committed") || !strings.Contains(err.Error(), "retry") || !strings.Contains(err.Error(), sourceID.String()) {
 		t.Fatalf("expected truthful committed repair error, got %v", err)
 	}
 	if source.LifecycleState != entities.LifecycleActive || synthesis.LifecycleState != entities.LifecycleContested {
@@ -622,4 +672,60 @@ func TestRevokeConsolidationReportsCommittedRepairFailure(t *testing.T) {
 	if err := NewRevokeConsolidation(repo, vectorStore).Execute(ctx, synthesisID); err != nil {
 		t.Fatalf("retry after repair failure failed: %v", err)
 	}
+}
+
+func TestConsolidateExcludesTemporallyInvalidSources(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name        string
+		from, until *time.Time
+	}{
+		{name: "future", from: func() *time.Time { v := now.Add(time.Hour); return &v }()},
+		{name: "expired", until: func() *time.Time { v := now.Add(-time.Hour); return &v }()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id1, id2 := uuid.New(), uuid.New()
+			item1, v1, e1 := buildConsolidateNote(id1, "current", []float32{1, 0})
+			item2, v2, e2 := buildConsolidateNote(id2, "invalid", []float32{1, 0})
+			v2.ValidFrom, v2.ValidUntil = tc.from, tc.until
+			vs := map[uuid.UUID]*entities.Verbatim{id1: v1, id2: v2}
+			es := map[uuid.UUID]*entities.Embedding{id1: e1, id2: e2}
+			repo := &mockConsolidateRepository{mockStoreRepository: newMockStoreRepository(),
+				getTimelineFunc: func(context.Context, string, *string, *valueobjects.MemoryType, *string, *string, int, *string) ([]*valueobjects.TimelineItem, error) {
+					return []*valueobjects.TimelineItem{item1, item2}, nil
+				},
+				getVerbatimFunc:  func(_ context.Context, id uuid.UUID) (*entities.Verbatim, error) { return vs[id], nil },
+				getEmbeddingFunc: func(_ context.Context, id uuid.UUID) (*entities.Embedding, error) { return es[id], nil },
+			}
+			out, err := NewConsolidateMemories(repo, &mockConsolidateVectorStore{}, nil, &mockConsolidateFingerprintExtractor{}).Execute(context.Background(), ConsolidateMemoriesInput{Wing: "test-wing"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.ConsolidatedCount != 0 {
+				t.Fatalf("invalid source consolidated: %+v", out)
+			}
+		})
+	}
+}
+
+func TestRevocationLocksSourcesInUUIDOrder(t *testing.T) {
+	ctx := context.Background()
+	low := uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	high := uuid.MustParse("ffffffff-ffff-4fff-8fff-ffffffffffff")
+	synthID := uuid.New()
+	synth := &entities.Verbatim{ID: synthID, LifecycleState: entities.LifecycleActive, Metadata: map[string]any{"consolidated_from": []string{high.String(), low.String()}}}
+	a := &entities.Verbatim{ID: low, LifecycleState: entities.LifecycleSuperseded, SupersededBy: &synthID}
+	b := &entities.Verbatim{ID: high, LifecycleState: entities.LifecycleSuperseded, SupersededBy: &synthID}
+	values := map[uuid.UUID]*entities.Verbatim{low: a, high: b, synthID: synth}
+	repo := &mockConsolidateRepository{mockStoreRepository: newMockStoreRepository(), getVerbatimFunc: func(_ context.Context, id uuid.UUID) (*entities.Verbatim, error) { return values[id], nil }}
+	if err := NewRevokeConsolidation(repo, &mockConsolidateVectorStore{}).Execute(ctx, synthID); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.restoreOrder) != 2 || repo.restoreOrder[0] != low || repo.restoreOrder[1] != high {
+		t.Fatalf("restore order = %v", repo.restoreOrder)
+	}
+}
+
+func (*mockConsolidateRepository) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint, ports.ClaimMode) (*ports.StoredMemory, error) {
+	return nil, nil
 }

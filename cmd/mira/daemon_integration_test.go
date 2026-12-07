@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +102,201 @@ func TestDaemonMCPClientsShareCommittedMemoriesAndHookRecall(t *testing.T) {
 				t.Fatalf("hook did not recall memory committed by MCP: %#v", hookResult)
 			}
 		})
+	}
+}
+
+func TestProcessQueryJSONAndMCPStdioKeepDiagnosticsOffStdout(t *testing.T) {
+	binName := "mira"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	bin := filepath.Join(t.TempDir(), binName)
+	build := exec.Command("go", "build", "-tags", "fts5", "-o", bin, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, output)
+	}
+
+	cfg := config.Default()
+	cfg.Storage.Path = filepath.Join(t.TempDir(), "data")
+	cfg.Embeddings.UseSimpleEmbedder = true
+	cfg.Metrics.Enabled = false
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := cfg.Save(configPath); err != nil {
+		t.Fatal(err)
+	}
+	userDataPath := filepath.Join(t.TempDir(), "must-not-be-used")
+	t.Setenv("MIRA_DATA_PATH", userDataPath)
+	t.Setenv("MIRA_STORAGE_TYPE", "postgres")
+	t.Setenv("MIRA_POSTGRES_URL", "postgres://example@localhost/mira")
+	t.Setenv("MIRA_REQUIRE_POSTGRES", "1")
+	t.Setenv("MIRA_SQLITE_KEY", "test-key-placeholder")
+	childEnv := processEnvWithoutStorageOverrides(os.Environ())
+
+	queryCtx, cancelQuery := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelQuery()
+	query := exec.CommandContext(queryCtx, bin, "--config", configPath, "query", "-q", "process JSON protocol diagnostic test", "--json")
+	query.Env = childEnv
+	var diagnostics bytes.Buffer
+	query.Stderr = &diagnostics
+	queryOut, err := query.Output()
+	if err != nil {
+		t.Fatalf("query process: %v; stderr: %s", err, diagnostics.String())
+	}
+	var object map[string]any
+	if err := json.Unmarshal(queryOut, &object); err != nil {
+		t.Fatalf("query stdout must be exactly one JSON object: %v\n%s", err, queryOut)
+	}
+	if len(object) == 0 {
+		t.Fatalf("query returned empty JSON object: %s", queryOut)
+	}
+	if !strings.Contains(diagnostics.String(), "RecallMemory") {
+		t.Fatalf("recall diagnostics should remain observable on stderr: %s", diagnostics.String())
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	mcp := exec.CommandContext(ctx, bin, "--config", configPath, "server", "--standalone")
+	mcp.Env = childEnv
+	var mcpDiagnostics bytes.Buffer
+	mcp.Stderr = &mcpDiagnostics
+	var stdin io.WriteCloser
+	started, waited := false, false
+	t.Cleanup(func() {
+		cancel()
+		if !started || waited {
+			return
+		}
+		if stdin != nil {
+			_ = stdin.Close()
+		}
+		_ = mcp.Process.Kill()
+		_ = mcp.Wait()
+		waited = true
+	})
+	stdin, err = mcp.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := mcp.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mcp.Start(); err != nil {
+		t.Fatalf("start MCP stdio process: %v", err)
+	}
+	started = true
+	reader := bufio.NewReader(stdout)
+	readRPC := func(wantID int) map[string]any {
+		t.Helper()
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read JSON-RPC response %d: %v", wantID, err)
+		}
+		var message map[string]any
+		if err := json.Unmarshal([]byte(line), &message); err != nil {
+			t.Fatalf("stdout line must be JSON-RPC, got %q: %v", line, err)
+		}
+		if message["jsonrpc"] != "2.0" {
+			t.Fatalf("stdout line is not JSON-RPC 2.0: %s", line)
+		}
+		if message["id"] != float64(wantID) {
+			t.Fatalf("JSON-RPC response id = %v, want %d: %s", message["id"], wantID, line)
+		}
+		return message
+	}
+	writeRPC := func(message string) {
+		t.Helper()
+		if _, err := io.WriteString(stdin, message+"\n"); err != nil {
+			t.Fatalf("write MCP request: %v", err)
+		}
+	}
+	writeRPC(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"process-test","version":"1"}}}`)
+	readRPC(1)
+	writeRPC(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	writeRPC(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mira_recall","arguments":{"query":"process protocol diagnostic test","wing":"process-test"}}}`)
+	readRPC(2)
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	trailing, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read remaining MCP stdout: %v", err)
+	}
+	if len(bytes.TrimSpace(trailing)) != 0 {
+		t.Fatalf("unexpected extra MCP stdout lines after the two responses: %q", trailing)
+	}
+	waitErr := mcp.Wait()
+	waited = true
+	if waitErr != nil {
+		t.Fatalf("MCP stdio process: %v; stderr: %s", waitErr, mcpDiagnostics.String())
+	}
+	if !strings.Contains(mcpDiagnostics.String(), `"msg":"Recall completed"`) {
+		t.Fatalf("mira_recall diagnostic should remain observable on stderr: %s", mcpDiagnostics.String())
+	}
+	if _, err := os.Stat(userDataPath); !os.IsNotExist(err) {
+		t.Fatalf("subprocess touched user override data path %q (stat err: %v)", userDataPath, err)
+	}
+}
+
+func processEnvWithoutStorageOverrides(env []string) []string {
+	storageOverrides := map[string]struct{}{
+		strings.ToLower("MIRA_DATA_PATH"):        {},
+		strings.ToLower("MIRA_STORAGE_TYPE"):     {},
+		strings.ToLower("MIRA_POSTGRES_URL"):     {},
+		strings.ToLower("MIRA_REQUIRE_POSTGRES"): {},
+		strings.ToLower("MIRA_SQLITE_KEY"):       {},
+	}
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if _, overridden := storageOverrides[strings.ToLower(name)]; overridden {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
+}
+
+func TestProcessEnvWithoutStorageOverrides(t *testing.T) {
+	for key, value := range map[string]string{
+		"MIRA_DATA_PATH":        filepath.Join(t.TempDir(), "user-data"),
+		"MIRA_STORAGE_TYPE":     "postgres",
+		"MIRA_POSTGRES_URL":     "postgres://example@localhost/mira",
+		"MIRA_REQUIRE_POSTGRES": "1",
+		"MIRA_SQLITE_KEY":       "test-key-placeholder",
+		"MIRA_REQUIRE_SQLITE":   "1",
+	} {
+		t.Setenv(key, value)
+	}
+	filtered := processEnvWithoutStorageOverrides(os.Environ())
+	for _, entry := range filtered {
+		if strings.HasPrefix(entry, "MIRA_DATA_PATH=") || strings.HasPrefix(entry, "MIRA_STORAGE_TYPE=") ||
+			strings.HasPrefix(entry, "MIRA_POSTGRES_URL=") || strings.HasPrefix(entry, "MIRA_REQUIRE_POSTGRES=") ||
+			strings.HasPrefix(entry, "MIRA_SQLITE_KEY=") {
+			t.Fatalf("storage override leaked into subprocess environment: %s", entry)
+		}
+	}
+	foundSQLiteRequirement := false
+	for _, entry := range filtered {
+		if entry == "MIRA_REQUIRE_SQLITE=1" {
+			foundSQLiteRequirement = true
+		}
+	}
+	if !foundSQLiteRequirement {
+		t.Fatal("MIRA_REQUIRE_SQLITE should be preserved for SQLite test requirements")
+	}
+}
+
+func TestProcessEnvWithoutStorageOverridesIgnoresVariableNameCase(t *testing.T) {
+	filtered := processEnvWithoutStorageOverrides([]string{
+		"mira_data_path=/user/data",
+		"mira_storage_type=postgres",
+		"mira_postgres_url=postgres://example@localhost/mira",
+		"mira_require_postgres=1",
+		"mira_sqlite_key=test-key-placeholder",
+		"MIRA_REQUIRE_SQLITE=1",
+	})
+	if len(filtered) != 1 || filtered[0] != "MIRA_REQUIRE_SQLITE=1" {
+		t.Fatalf("filtered environment = %#v, want only preserved MIRA_REQUIRE_SQLITE", filtered)
 	}
 }
 
@@ -246,7 +446,9 @@ func newDaemonIntegrationFixture(t *testing.T, backend string) daemonIntegration
 	go func() { serveDone <- httpServer.Serve(listener) }()
 	t.Cleanup(func() {
 		_ = httpServer.Close()
-		<-serveDone
+		if err := <-serveDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("daemon HTTP server: %v", err)
+		}
 		if backend == "postgres" {
 			release := application.BeginOperation()
 			if _, err := application.ClearMemoryUC().Execute(context.Background(), interactors.ClearMemoryInput{Mode: "room", Wing: wing}); err != nil {

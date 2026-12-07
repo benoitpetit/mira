@@ -32,7 +32,7 @@ const (
 )
 
 func newHookCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "hook", Hidden: true, Short: "Internal client hook commands"}
+	cmd := &cobra.Command{Use: commandHook, Hidden: true, Short: "Internal client hook commands"}
 	cmd.AddCommand(newClaudeCodeHookCmd())
 	cmd.AddCommand(newCodexHookCmd())
 	cmd.AddCommand(newWindsurfHookCmd())
@@ -128,7 +128,7 @@ func newPromptHookCmd(client, source string) *cobra.Command {
 }
 
 func promptHookMessage(event *claudeCodeHookInput) (role, content string) {
-	if event.HookEventName == "Stop" {
+	if event.HookEventName == hookStop {
 		return hookRoleAssistant, event.LastAssistantMessage
 	}
 	content = event.Prompt

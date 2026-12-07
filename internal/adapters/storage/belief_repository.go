@@ -370,8 +370,7 @@ func (r *SQLiteRepository) RetractBelief(ctx context.Context, id uuid.UUID, cont
 	if contested {
 		status = entities.BeliefContested
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE beliefs SET status=?, updated_at=? WHERE id=?`, status, time.Now().UTC().Format(time.RFC3339Nano), id.String())
-	return err
+	return retractBelief(ctx, r.db, id, status, false)
 }
 
 func (r *SQLiteRepository) RecordBeliefFeedback(ctx context.Context, id uuid.UUID, feedback entities.BeliefFeedback) error {
@@ -384,7 +383,7 @@ func (r *SQLiteRepository) RecordBeliefFeedback(ctx context.Context, id uuid.UUI
 }
 
 func (r *SQLiteRepository) CalibrationForSource(sourceID uuid.UUID) float64 {
-	rows, err := r.db.Query(`SELECT bf.feedback, bf.count FROM beliefs b JOIN json_each(b.sources) s ON s.value=? JOIN belief_feedback bf ON bf.belief_id=b.id`, sourceID.String())
+	rows, err := r.db.Query(`SELECT bf.feedback, bf.count FROM beliefs b JOIN json_each(b.sources) s ON s.value=? JOIN belief_feedback bf ON bf.belief_id=b.id WHERE b.status='active'`, sourceID.String())
 	if err != nil {
 		return 1
 	}
@@ -447,8 +446,7 @@ func (r *PostgreSQLRepository) RetractBelief(ctx context.Context, id uuid.UUID, 
 	if contested {
 		status = entities.BeliefContested
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE beliefs SET status=$1, updated_at=$2 WHERE id=$3`, status, time.Now().UTC(), id)
-	return err
+	return retractBelief(ctx, r.db, id, status, true)
 }
 
 func (r *PostgreSQLRepository) RecordBeliefFeedback(ctx context.Context, id uuid.UUID, feedback entities.BeliefFeedback) error {
@@ -462,7 +460,7 @@ func (r *PostgreSQLRepository) RecordBeliefFeedback(ctx context.Context, id uuid
 
 func (r *PostgreSQLRepository) CalibrationForSource(sourceID uuid.UUID) float64 {
 	rows, err := r.db.Query(`SELECT bf.feedback, bf.count FROM beliefs b CROSS JOIN LATERAL jsonb_array_elements_text(b.sources) s(value)
- JOIN belief_feedback bf ON bf.belief_id=b.id WHERE s.value=$1`, sourceID.String())
+	 JOIN belief_feedback bf ON bf.belief_id=b.id WHERE s.value=$1 AND b.status='active'`, sourceID.String())
 	if err != nil {
 		return 1
 	}
@@ -476,6 +474,33 @@ func (r *PostgreSQLRepository) CalibrationForSource(sourceID uuid.UUID) float64 
 		}
 	}
 	return beliefCalibration(counts)
+}
+
+func retractBelief(ctx context.Context, db *sql.DB, id uuid.UUID, status entities.BeliefStatus, postgres bool) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	now := time.Now().UTC()
+	deactivateQuery := `UPDATE belief_sources SET active=0 WHERE belief_id=?`
+	updateQuery := `UPDATE beliefs SET sources='[]', status=?, updated_at=? WHERE id=?`
+	deactivateArgs := []any{id.String()}
+	updateArgs := []any{status, now.Format(time.RFC3339Nano), id.String()}
+	if postgres {
+		deactivateQuery = `UPDATE belief_sources SET active=FALSE WHERE belief_id=$1`
+		updateQuery = `UPDATE beliefs SET sources='[]'::jsonb, status=$1, updated_at=$2 WHERE id=$3`
+		deactivateArgs = []any{id}
+		updateArgs = []any{status, now, id}
+	}
+	if _, err := tx.ExecContext(ctx, deactivateQuery, deactivateArgs...); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, updateQuery, updateArgs...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 var _ interface {

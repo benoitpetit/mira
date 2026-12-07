@@ -124,54 +124,38 @@ func (uc *UpdateMemory) Execute(ctx context.Context, input UpdateMemoryInput) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	if tx != nil {
-		if err := uc.repo.DeleteVerbatimByIDTx(ctx, tx, input.ID); err != nil {
-			_ = tx.Rollback()
-			return nil, fmt.Errorf("failed to delete old verbatim: %w", err)
+	if tx == nil {
+		return nil, fmt.Errorf("replacement requires a database transaction")
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	if err := uc.repo.DeleteVerbatimByIDTx(ctx, tx, input.ID); err != nil {
+		return nil, fmt.Errorf("failed to delete old verbatim: %w", err)
+	}
+	// Deletion releases the old claim. Reserve the replacement before T0 is
+	// recreated, so a concurrent store either wins or reuses this ID.
+	if _, err := uc.repo.ClaimMemoryTx(ctx, tx, verbatim, fp, ports.ReplaceMemory); err != nil {
+		return nil, fmt.Errorf("failed to claim replacement identity: %w", err)
+	}
+	if err := uc.repo.StoreVerbatimTx(ctx, tx, verbatim); err != nil {
+		return nil, fmt.Errorf("failed to store verbatim: %w", err)
+	}
+	if err := uc.repo.StoreFingerprintTx(ctx, tx, fp); err != nil {
+		return nil, fmt.Errorf("failed to store fingerprint: %w", err)
+	}
+	if err := uc.repo.StoreEmbeddingTx(ctx, tx, emb); err != nil {
+		return nil, fmt.Errorf("failed to store embedding: %w", err)
+	}
+	if beliefRepo, ok := uc.repo.(ports.BeliefSourceRepository); ok {
+		if err := beliefRepo.SyncBeliefSourceTx(ctx, tx, input.ID, deriveBeliefFromFingerprint(fp, verbatim)); err != nil {
+			return nil, fmt.Errorf("failed to reconcile belief support: %w", err)
 		}
-		if err := uc.repo.StoreVerbatimTx(ctx, tx, verbatim); err != nil {
-			_ = tx.Rollback()
-			return nil, fmt.Errorf("failed to store verbatim: %w", err)
-		}
-		if err := uc.repo.StoreFingerprintTx(ctx, tx, fp); err != nil {
-			_ = tx.Rollback()
-			return nil, fmt.Errorf("failed to store fingerprint: %w", err)
-		}
-		if err := uc.repo.StoreEmbeddingTx(ctx, tx, emb); err != nil {
-			_ = tx.Rollback()
-			return nil, fmt.Errorf("failed to store embedding: %w", err)
-		}
-		if beliefRepo, ok := uc.repo.(ports.BeliefSourceRepository); ok {
-			if err := beliefRepo.SyncBeliefSourceTx(ctx, tx, input.ID, deriveBeliefFromFingerprint(fp, verbatim)); err != nil {
-				_ = tx.Rollback()
-				return nil, fmt.Errorf("failed to reconcile belief support: %w", err)
-			}
-		}
-		if err := applyCausalLifecycleChanges(ctx, tx, uc.repo, verbatim, fp, recentFingerprints, causalEdges); err != nil {
-			_ = tx.Rollback()
-			return nil, fmt.Errorf("failed to apply causal lifecycle changes: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, fmt.Errorf("failed to commit transaction: %w", err)
-		}
-	} else {
-		if err := applyCausalLifecycleChanges(ctx, nil, uc.repo, verbatim, fp, recentFingerprints, causalEdges); err != nil {
-			return nil, fmt.Errorf("failed to apply causal lifecycle changes: %w", err)
-		}
-		// Fallback path (no transaction support): surface each write failure so a
-		// partial replacement cannot be reported as a successful update.
-		if err := uc.repo.DeleteVerbatimByID(ctx, input.ID); err != nil {
-			return nil, fmt.Errorf("failed to delete old verbatim: %w", err)
-		}
-		if err := uc.repo.StoreVerbatim(ctx, verbatim); err != nil {
-			return nil, fmt.Errorf("failed to store updated verbatim: %w", err)
-		}
-		if err := uc.repo.StoreFingerprint(ctx, fp); err != nil {
-			return nil, fmt.Errorf("failed to store updated fingerprint: %w", err)
-		}
-		if err := uc.repo.StoreEmbedding(ctx, emb); err != nil {
-			return nil, fmt.Errorf("failed to store updated embedding: %w", err)
-		}
+	}
+	if err := applyCausalLifecycleChanges(ctx, tx, uc.repo, verbatim, fp, recentFingerprints, causalEdges); err != nil {
+		return nil, fmt.Errorf("failed to apply causal lifecycle changes: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
 	// 5. Update vector store (outside the DB transaction — it is a separate store).

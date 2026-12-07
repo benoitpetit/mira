@@ -1,5 +1,12 @@
 package storage
 
+const (
+	resourceVerbatim    = "verbatim"
+	resourceFingerprint = "fingerprint"
+	causalEdgeFromID    = "e.from_id"
+	causalEdgeToID      = "e.to_id"
+)
+
 // NotFoundError identifies a missing persisted resource while preserving a
 // stable contract for HTTP and MCP adapters through error wrapping.
 type NotFoundError struct {

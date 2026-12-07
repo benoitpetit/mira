@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
+	"github.com/benoitpetit/mira/internal/usecases/interactors"
 )
 
 type gcArchiveFake struct {

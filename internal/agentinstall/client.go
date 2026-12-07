@@ -2,6 +2,8 @@ package agentinstall
 
 import "sort"
 
+const clientCodex = "codex"
+
 // IntegrationMode describes how a client receives MIRA recall or capture.
 // It is persisted in the manifest so status and doctor report what is actually
 // available rather than inferring from the selected policy alone.
@@ -30,7 +32,7 @@ type Client struct {
 }
 
 var clients = map[string]Client{
-	"codex":          {ID: "codex", Executable: "codex", RecallMode: IntegrationHook, CaptureMode: IntegrationHook, ProjectScope: true, UserScope: true, NativeSkill: true, SessionStartHook: true, AssistantHook: true},
+	clientCodex:      {ID: clientCodex, Executable: clientCodex, RecallMode: IntegrationHook, CaptureMode: IntegrationHook, ProjectScope: true, UserScope: true, NativeSkill: true, SessionStartHook: true, AssistantHook: true},
 	"claude-code":    {ID: "claude-code", Executable: "claude", RecallMode: IntegrationHook, CaptureMode: IntegrationHook, ProjectScope: true, UserScope: true, NativeSkill: true, SessionStartHook: true, AssistantHook: true},
 	"windsurf":       {ID: "windsurf", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationHook, ProjectScope: true, UserScope: true, NativeSkill: true, AssistantHook: true},
 	"cursor":         {ID: "cursor", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationNone, ProjectScope: true, UserScope: true, NativeSkill: true},

@@ -148,6 +148,42 @@ func TestPruneCandidatesDoesNotUseRelevanceForZeroScore(t *testing.T) {
 	}
 }
 
+// TestPruneCandidatesCompressedIQRDistributionIsNotPruned pins the
+// non-discriminative guard on the adaptive IQR threshold (recall precision
+// analysis §3 K2/§5.2): the IQR method cuts the first quartile, so ~25% of
+// the pool is ejected by construction even when the extraction-confidence
+// distribution is so compressed (IQR width below 0.10) that the signal
+// cannot discriminate anything. A wide distribution keeps the existing
+// quartile-cut behavior.
+func TestPruneCandidatesCompressedIQRDistributionIsNotPruned(t *testing.T) {
+	uc := &RecallMemory{thresholdMethod: "iqr", thresholdFloor: 0.15, thresholdCeiling: 0.75}
+
+	t.Run("compressed distribution keeps every candidate", func(t *testing.T) {
+		var candidates []*entities.Candidate
+		for i := 0; i < 20; i++ {
+			c := createTestCandidateWithScore("compressed", time.Now(), 0.9, 50)
+			c.ExtractionConfidence = 0.60 + 0.001*float64(i) // IQR width ≈ 0.014 < 0.10
+			candidates = append(candidates, c)
+		}
+		if got := uc.pruneCandidates(candidates); len(got) != len(candidates) {
+			t.Fatalf("compressed IQR distribution pruned %d of %d candidates, want none", len(candidates)-len(got), len(candidates))
+		}
+	})
+
+	t.Run("wide distribution still prunes the bottom quartile", func(t *testing.T) {
+		var candidates []*entities.Candidate
+		for i := 0; i < 20; i++ {
+			c := createTestCandidateWithScore("wide", time.Now(), 0.9, 50)
+			c.ExtractionConfidence = 0.10 + 0.0447368421*float64(i) // IQR width ≈ 0.45 ≥ 0.10
+			candidates = append(candidates, c)
+		}
+		// Q1 of this spread is 0.3125: the five lowest confidences fall below it.
+		if got := uc.pruneCandidates(candidates); len(got) != 15 {
+			t.Fatalf("wide IQR distribution kept %d of 20 candidates, want the 15 above Q1", len(got))
+		}
+	})
+}
+
 func TestSelectGreedyDoesNotPruneCausalBoostFromLazyScoring(t *testing.T) {
 	config := DefaultRecallMemoryConfig()
 	config.ThresholdFloor = 0.75
@@ -230,7 +266,7 @@ func TestSelectGreedyDowngradesOversizedCompressedRendering(t *testing.T) {
 		wantMode valueobjects.RenderMode
 		wantText string
 	}{
-		{name: "fingerprint fits", renderer: &mockRecallRenderer{}, wantMode: valueobjects.ModeFingerprint, wantText: "Fingerprint:"},
+		{name: "header fits before fingerprint", renderer: &mockRecallRenderer{}, wantMode: valueobjects.ModeHeader, wantText: "Header:"},
 		{name: "fingerprint too large", renderer: oversizedFingerprintRenderer{}, wantMode: valueobjects.ModeHeader, wantText: "short header"},
 	}
 	for _, tt := range tests {
@@ -282,11 +318,37 @@ func TestFitRenderedModeCanStartAtCompressed(t *testing.T) {
 	if !ok {
 		t.Fatal("failed to select a smaller rendered mode")
 	}
-	if mode != valueobjects.ModeFingerprint {
-		t.Fatalf("mode = %v, want fingerprint after compressed payload exceeds budget", mode)
+	if mode != valueobjects.ModeHeader {
+		t.Fatalf("mode = %v, want informative header before opaque fingerprint", mode)
 	}
 	if rendered == *candidate.Verbatim.Summary || cost != EstimateBudgetCost(rendered) || cost > 1500 {
 		t.Fatalf("rendered mode cost = %d, estimated text cost = %d, budget = 1500", cost, EstimateBudgetCost(rendered))
+	}
+}
+
+type informativeHeaderRenderer struct{}
+
+func (informativeHeaderRenderer) RenderHeader(*entities.Candidate) string {
+	return "Decision from yesterday: use SQLite"
+}
+
+func (informativeHeaderRenderer) RenderFingerprint(*entities.Candidate) string {
+	return "Fingerprint: 11111111-1111-1111-1111-111111111111"
+}
+
+func TestFitRenderedModePrefersInformativeHeaderOverFingerprint(t *testing.T) {
+	candidate := createTestCandidateWithScore("header-first", time.Now(), .9, 20)
+	long := strings.Repeat("long summary ", 100)
+	candidate.Verbatim.Summary = &long
+	uc := NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{},
+		&mockRecallEmbedder{}, informativeHeaderRenderer{}, DefaultRecallMemoryConfig(), nil, nil)
+
+	mode, rendered, _, ok := uc.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 100)
+	if !ok {
+		t.Fatal("expected a short rendering to fit")
+	}
+	if mode != valueobjects.ModeHeader || rendered != "Decision from yesterday: use SQLite" {
+		t.Fatalf("rendering = (%v, %q), want useful header before fingerprint", mode, rendered)
 	}
 }
 
@@ -594,6 +656,41 @@ func TestScoreCandidatesDetailed(t *testing.T) {
 	}
 }
 
+// TestScoreCandidatesFactFreeMemoryGetsNeutralDensity pins the neutral
+// density for memories with no usable extraction counts (recall precision
+// analysis §4.6/K1): FactCount=0 used to receive Density=1.0 — better than
+// nearly every real density (with the default sigmoid K=2, μ=0.3, real
+// conversational densities stay below ~0.73) — inverting the "neutral"
+// intent. The neutral value of the model is the sigmoid evaluated at its
+// midpoint μ, i.e. 0.5, computed through the same formula as a real density.
+func TestScoreCandidatesFactFreeMemoryGetsNeutralDensity(t *testing.T) {
+	uc := createTestInteractor(nil)
+	neutral := 1.0 / (1.0 + math.Exp(-uc.densitySigmoidK*(uc.densitySigmoidMu-uc.densitySigmoidMu)))
+
+	t.Run("known zero fact count", func(t *testing.T) {
+		candidate := createTestCandidateWithScore("fact-free", time.Now(), 0.5, 100)
+		candidate.Memory.FactCount = 0
+		scored := uc.scoreCandidates([]*entities.Candidate{candidate}, createQueryVector(0.5), nil)
+		if len(scored) != 1 {
+			t.Fatalf("expected 1 scored candidate, got %d", len(scored))
+		}
+		if scored[0].Density != neutral {
+			t.Errorf("FactCount=0 density = %v, want neutral sigmoid value %v", scored[0].Density, neutral)
+		}
+	})
+
+	t.Run("unknown token count cannot compute a density", func(t *testing.T) {
+		candidate := createTestCandidateWithScore("token-free", time.Now(), 0.5, 0)
+		scored := uc.scoreCandidates([]*entities.Candidate{candidate}, createQueryVector(0.5), nil)
+		if len(scored) != 1 {
+			t.Fatalf("expected 1 scored candidate, got %d", len(scored))
+		}
+		if scored[0].Density != neutral {
+			t.Errorf("TokenCount=0 density = %v, want neutral sigmoid value %v", scored[0].Density, neutral)
+		}
+	})
+}
+
 // TestSelectGreedy tests the greedy selection algorithm
 func TestSelectGreedy(t *testing.T) {
 	interactor := createTestInteractor(nil)
@@ -717,14 +814,13 @@ func TestSelectGreedy(t *testing.T) {
 }
 
 func TestSelectGreedyRecomputesScoresAfterSelection(t *testing.T) {
-	interactor := createTestInteractor(nil)
 	config := DefaultRecallMemoryConfig()
 	config.CausalPenaltyAlpha = 0
 	config.SessionBoostBeta = 0
 	config.SessionBoostMax = 1
 	config.SessionMemoryBoost = 0
 	config.DiversityBoostAlpha = 0
-	interactor = NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{}, &mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
+	interactor := NewRecallMemory(&mockRecallVectorStore{}, &mockRecallOverlapCache{}, &mockRecallCausalGraph{}, &mockRecallEmbedder{}, &mockRecallRenderer{}, config, nil, nil)
 	now := time.Now()
 	candidates := []*entities.Candidate{
 		selectorCandidate("11111111-1111-1111-1111-111111111111", .99, []float32{1, 0}, now),
@@ -1116,7 +1212,7 @@ func TestAdaptiveThreshold(t *testing.T) {
 	}
 }
 
-// TestPruneCandidates tests the early pruning logic
+// TestPruneCandidates tests the adaptive confidence pruning
 func TestPruneCandidates(t *testing.T) {
 	interactor := createTestInteractor(nil)
 	interactor.earlyPruningThreshold = 0.5
@@ -1154,7 +1250,7 @@ func TestExecute_ExtremeBudgets(t *testing.T) {
 		expectZero bool
 	}{
 		{"budget zero uses default", 0, false},
-		{"budget one too small", 1, true},
+		{"budget one gets compact effective floor", 1, false},
 		{"budget fits a compact reference", 40, false},
 	}
 
@@ -1194,11 +1290,11 @@ func TestExecuteRecallBudgetRangeAndNormalization(t *testing.T) {
 		wantMax    int
 		wantMemory bool
 	}{
-		{name: "configured default for zero", query: "one two three four five", budget: 0, wantUsed: 14, wantMax: 100, wantMemory: true},
-		{name: "short query reduction", query: "short query", budget: 100, wantUsed: 17.5, wantMax: 100, wantMemory: true},
-		{name: "long query cannot increase request", query: strings.Repeat("word ", 51), budget: 100, wantUsed: 14, wantMax: 100, wantMemory: true},
-		{name: "minimum floor cannot raise request", query: "short query", budget: 1, wantUsed: 0, wantMax: 1, wantMemory: false},
-		{name: "maximum is accepted", query: "one two three four five", budget: 100000, wantUsed: .014, wantMax: 100000, wantMemory: true},
+		{name: "configured default for zero", query: "one two three four five", budget: 0, wantUsed: 13, wantMax: 100, wantMemory: true},
+		{name: "short query reduction", query: "short query", budget: 100, wantUsed: 16.25, wantMax: 100, wantMemory: true},
+		{name: "long query cannot increase request", query: strings.Repeat("word ", 51), budget: 100, wantUsed: 13, wantMax: 100, wantMemory: true},
+		{name: "minimum effective floor keeps compact recall possible", query: "short query", budget: 1, wantUsed: 40.625, wantMax: 32, wantMemory: true},
+		{name: "maximum is accepted", query: "one two three four five", budget: 100000, wantUsed: .013, wantMax: 100000, wantMemory: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1219,6 +1315,26 @@ func TestExecuteRecallBudgetRangeAndNormalization(t *testing.T) {
 				t.Fatalf("BudgetUsed = %.3f, want %.3f", out.BudgetUsed, tt.wantUsed)
 			}
 		})
+	}
+}
+
+func TestExecuteBudgetFloorKeepsSeedWithinReducedEffectiveBudget(t *testing.T) {
+	candidate := createTestCandidateWithScore("minimum-seed", time.Now(), .9, 20)
+	candidate.Verbatim.Content = "x"
+	interactor := createTestInteractor([]*entities.Candidate{candidate})
+
+	out, err := interactor.Execute(context.Background(), RecallMemoryInput{Query: "short query", Budget: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Memories) != 1 {
+		t.Fatalf("selected %d memories, want one compact seed", len(out.Memories))
+	}
+	if out.TotalTokens > 32 {
+		t.Fatalf("seed cost %d exceeds minimum effective budget 32", out.TotalTokens)
+	}
+	if out.Memories[0].Mode != valueobjects.ModeVerbatim {
+		t.Fatalf("selected mode = %v, want the fitting verbatim seed", out.Memories[0].Mode)
 	}
 }
 
@@ -1294,8 +1410,8 @@ func TestFitRenderedModeUsesAvailableBudget(t *testing.T) {
 	candidate := createTestCandidateWithScore("mode-by-fit", time.Now(), .9, 500)
 	candidate.Verbatim.Content = strings.TrimSpace(strings.Repeat("full memory evidence ", 100))
 	mode, _, cost, fits := interactor.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 50)
-	if !fits || mode != valueobjects.ModeFingerprint || cost > 50 {
-		t.Fatalf("mode under 50 estimated tokens = %v, cost %d, fits %v; want fitting fingerprint", mode, cost, fits)
+	if !fits || mode != valueobjects.ModeHeader || cost > 50 {
+		t.Fatalf("mode under 50 estimated tokens = %v, cost %d, fits %v; want informative header", mode, cost, fits)
 	}
 	mode, _, cost, fits = interactor.fitRenderedMode(candidate, valueobjects.ModeVerbatim, 2000)
 	if !fits || mode != valueobjects.ModeVerbatim || cost > 2000 {
@@ -2241,6 +2357,34 @@ func TestFilterCandidatesValidAtDoesNotMutateInputSlice(t *testing.T) {
 	}
 	if input[0] != expired || input[1] != valid {
 		t.Fatalf("input slice was mutated: got [%v, %v]", input[0].ID(), input[1].ID())
+	}
+}
+
+func TestExecuteUsesCallerSuppliedHistoricalValidityTime(t *testing.T) {
+	now := time.Now().UTC()
+	then := now.Add(-48 * time.Hour)
+	candidate := createTestCandidateWithScore("historical-validity", now.Add(-72*time.Hour), .9, 20)
+	validFrom := now.Add(-60 * time.Hour)
+	validUntil := now.Add(-36 * time.Hour)
+	candidate.Verbatim.ValidFrom = &validFrom
+	candidate.Verbatim.ValidUntil = &validUntil
+	interactor := createTestInteractor([]*entities.Candidate{candidate})
+
+	out, err := interactor.Execute(context.Background(), RecallMemoryInput{
+		Query: "what was valid then", Budget: 200, At: &then,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Memories) != 1 || out.Memories[0].VerbatimID != candidate.Verbatim.ID {
+		t.Fatalf("historical recall returned %#v, want the memory valid at %s", out.Memories, then)
+	}
+	current, err := interactor.Execute(context.Background(), RecallMemoryInput{Query: "what was valid then", Budget: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Memories) != 0 {
+		t.Fatalf("current-time recall returned expired memory: %#v", current.Memories)
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 
 // EnsureLocalAuthToken persists a shared random token for local HTTP listeners.
 func EnsureLocalAuthToken(configDir string) (string, error) {
-	if err := os.MkdirAll(configDir, 0700); err != nil {
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
 		return "", fmt.Errorf("create local auth directory: %w", err)
 	}
 	path := filepath.Join(configDir, "local-auth-token")

@@ -41,7 +41,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | Embedding LRU Cache | 1000-entry thread-safe cache for query embeddings |
 | Cross-Layer Validation | Soft T0/T1 coherence checks: entity presence, type/data alignment, token ratio sanity |
 | Negation Detection | EN/FR regex patterns (`not`, `pas`, `jamais`…) set `negated=true` on fingerprints |
-| Exact Deduplication | Content-hash exact-match via `SearchExact` prevents storing identical verbatims twice |
+| Exact Deduplication | Stores reuse the active memory with the same redacted content, wing, effective room, kind, type and validity bounds (stored to the second). Each capture appends a provenance event; the scalar metadata keeps the first origin. Updating a memory to an identity held by another active memory fails and leaves both intact. |
 
 ---
 
@@ -62,6 +62,16 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 ---
 
 ## Retrieval & Ranking
+
+Query wording is classified into composable deterministic facets: negation,
+cause, comparison, obligation, decision, identity, and temporal. Facets are
+used to preserve intent during expansion, apply a bounded need-match ranking
+signal from structured memory fields, and choose directed causal neighbors.
+This signal does not by itself filter candidates. Causal expansion is limited
+to three levels and 24 additional candidates. Conflict rendering can surface
+contradictory or contested evidence; ordinary recall still excludes archived
+and superseded memories. Historical recall can select a validity point with an
+optional RFC3339 `at` value.
 
 | Feature | Description |
 |---------|-------------|
@@ -89,7 +99,7 @@ calibrates source reliability inside the bounded `[0.75, 1.20]` interval.
 | Fallback Vector Store | Transparent HNSW → portable SQL brute-force fallback when index is not ready |
 | Persistent Session Cache | Selected memory IDs survive restarts and expire by TTL |
 | Consolidation Index Coherence | Rebuilds the derived vector index when a consolidation update cannot be applied incrementally |
-| Exact Vector Search | `SearchExact` content-hash matching for deduplication and precise lookups |
+| Exact Vector Search | `SearchExact` content-hash matching for precise lookups |
 | Quality-Aware Recall | Extraction confidence, validation freshness, lifecycle and bounded belief calibration are included before greedy re-normalization |
 
 ---
@@ -134,7 +144,7 @@ change requires restarting a resident daemon with the target configuration.
 
 | Tool | Description |
 |------|-------------|
-| `mira_store` | Store memory with auto-extraction and exact deduplication |
+| `mira_store` | Store memory with auto-extraction; exact retries return the active memory ID and record another capture |
 | `mira_ingest` | Select substantive conversation messages and store history memories |
 | `mira_recall` | Retrieve context via multi-stage pipeline (expansion, hybrid search, clustering, reranker). Supports `session_id` for multi-turn injection |
 | `mira_load` | Load full verbatim by ID |
@@ -180,7 +190,7 @@ the server.
 | Health Endpoints | `/health`, `/health/live`, `/health/ready` |
 | Health Check Tool | `mira_health` MCP tool for quick liveness probes |
 | Structured Metrics Output | Latency percentiles (p50/p90/p95/p99) in `mira_status` |
-| Webhook Notifications | `store.completed`, `embedding.completed`, `causal.detected`, etc. |
+| Webhook Notifications | Delivery infrastructure exists, but no application events are emitted; see [status](WEBHOOKS_AND_BUILD_STATUS.md) |
 | Circuit Breaker | Resilience pattern for webhook HTTP calls |
 | Retry Logic | DLQ retry loop every 60s + exponential backoff |
 | Structured Logging | `SimpleLogger` with prefix support integrated into StoreMemory and RecallMemory |
@@ -268,5 +278,5 @@ the server.
 
 ---
 
-*Version: 0.9.1*
+*Describes the current source checkout; the latest published core release remains v0.9.1.*
 *Last updated: 2026-11-30*

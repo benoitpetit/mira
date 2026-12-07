@@ -47,9 +47,10 @@ func TestClientMCPAdaptersPreserveExistingConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			key := "mcp"
-			if tt.name == "Pi" {
+			switch tt.name {
+			case "Pi":
 				key = "mcpServers"
-			} else if tt.name == "Hermes" {
+			case "Hermes":
 				key = "mcp_servers"
 			}
 			servers := settings[key].(map[string]any)
@@ -125,7 +126,7 @@ func TestAgentHooksInstallSessionStartForCodexAndClaude(t *testing.T) {
 	for _, client := range []string{clientCodex, clientClaudeCode} {
 		t.Run(client, func(t *testing.T) {
 			cmd := &cobra.Command{}
-			if err := installAgentHooks(cmd, client, projectRoot, t.TempDir(), options, ""); err != nil {
+			if err := installAgentHooks(cmd, client, t.TempDir(), options); err != nil {
 				t.Fatalf("install hooks: %v", err)
 			}
 			path := resolvedAgentHookPath(client, options, t.TempDir())

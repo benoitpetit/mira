@@ -17,7 +17,9 @@ import (
 	"unicode"
 
 	"github.com/benoitpetit/mira/internal/usecases/ports"
-	"github.com/dgraph-io/badger/v3"
+	"github.com/nlpodyssey/cybertron/pkg/converter"
+	"github.com/nlpodyssey/cybertron/pkg/downloader"
+	"github.com/nlpodyssey/cybertron/pkg/models"
 	"github.com/nlpodyssey/cybertron/pkg/models/bert"
 	"github.com/nlpodyssey/cybertron/pkg/tasks"
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
@@ -140,19 +142,27 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		if runtime.GOOS == "windows" && hasConvertedBertModel(modelPath) {
 			return loadBertTextEncoding(modelPath)
 		}
-		loaded, err := tasks.Load[textencoding.Interface](&tasks.Config{ModelsDir: opts.ModelsDir, ModelName: opts.ModelName})
-		if err == nil || runtime.GOOS != "windows" || !errors.Is(err, badger.ErrWindowsNotSupported) {
-			return loaded, err
+		// Match tasks.Load's default download and conversion policies without
+		// using its asynchronous graph-releasing BERT encoder.
+		if err := downloader.Download(opts.ModelsDir, opts.ModelName, false, ""); err != nil {
+			return nil, err
 		}
-		// Cybertron's read-only Badger stores cannot open on Windows. Its load
-		// path has already downloaded/converted missing models before that error.
+		if err := converter.Convert[float32](modelPath, false); err != nil {
+			return nil, fmt.Errorf("failed to convert model: %w", err)
+		}
+		cfg, err := models.ReadCommonModelConfig(modelPath, "")
+		if err != nil {
+			return nil, err
+		}
+		if cfg.ModelType != "bert" {
+			return nil, fmt.Errorf("model type %q doesn't support the text encoding task", cfg.ModelType)
+		}
 		modelDownloaded = !modelExists
-		modelExists = validModelConfig(filepath.Join(modelPath, "config.json"))
 		return loadBertTextEncoding(modelPath)
 	}
 
 	// Load the first model instance (triggers download if needed for standard models)
-	models := make([]textencoding.Interface, 0, opts.PoolSize)
+	modelPool := make([]textencoding.Interface, 0, opts.PoolSize)
 	m, err := loadModel()
 	if progressStop != nil {
 		close(progressStop)
@@ -164,7 +174,7 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		}
 		return nil, fmt.Errorf("failed to load cybertron model %s: %w", opts.ModelName, err)
 	}
-	models = append(models, m)
+	modelPool = append(modelPool, m)
 
 	// Load additional model instances for the pool
 	for i := 1; i < opts.PoolSize; i++ {
@@ -172,7 +182,7 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 		if err != nil {
 			// Finalize already loaded models on error
 			var cleanupErr error
-			for _, loaded := range models {
+			for _, loaded := range modelPool {
 				cleanupErr = errors.Join(cleanupErr, finalizeTextEncoding(loaded))
 			}
 			if cleanupErr != nil {
@@ -180,12 +190,12 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 			}
 			return nil, fmt.Errorf("failed to load cybertron model instance %d: %w", i+1, err)
 		}
-		models = append(models, mi)
+		modelPool = append(modelPool, mi)
 	}
 	tokenizer, maxSequenceTokens, err := loadTokenizer(modelPath, e5Model)
 	if err != nil {
 		var cleanupErr error
-		for _, loaded := range models {
+		for _, loaded := range modelPool {
 			cleanupErr = errors.Join(cleanupErr, finalizeTextEncoding(loaded))
 		}
 		if cleanupErr != nil {
@@ -201,14 +211,14 @@ func NewCybertronEmbedder(opts CybertronEmbedderOptions) (*CybertronEmbedder, er
 	}
 
 	pool := make(chan textencoding.Interface, opts.PoolSize)
-	for _, mi := range models {
+	for _, mi := range modelPool {
 		pool <- mi
 	}
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 
 	return &CybertronEmbedder{
 		modelPool:         pool,
-		allModels:         models,
+		allModels:         modelPool,
 		modelsDir:         opts.ModelsDir,
 		modelName:         opts.ModelName,
 		dimension:         opts.Dimension,

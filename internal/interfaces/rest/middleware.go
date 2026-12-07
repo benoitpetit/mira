@@ -280,6 +280,8 @@ func isPublicRESTPath(path string) bool {
 }
 
 // auditMiddleware logs operations to the AuditRepository.
+//
+//nolint:goconst // Audit metadata labels are independent from URL query parameter names.
 func auditMiddleware(repo ports.AuditRepository, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Only audit API paths
@@ -323,6 +325,7 @@ func auditMiddleware(repo ports.AuditRepository, next http.Handler) http.Handler
 		}
 
 		// Save asynchronously to not block the response
+		//nolint:gosec // G118: audit persistence must survive request cancellation; bounded by a short timeout.
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()

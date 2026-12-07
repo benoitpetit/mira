@@ -23,7 +23,7 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 |----------|-------------|
 | [README.md](../README.md) | Quick start, installation, high-level overview |
 | [README_FR.md](../README_FR.md) | Version française du README |
-| [API_REFERENCES.md](API_REFERENCES.md) | MCP tool examples, REST HTTP API (13 endpoints), integration patterns |
+| [API_REFERENCES.md](API_REFERENCES.md) | MCP tool examples, REST HTTP API (14 data endpoints), integration patterns |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Clean Architecture, T0/T1/T2 memory model, CBA algorithm, causal graph |
 | [FEATURES.md](FEATURES.md) | Complete feature catalog |
 | [LICENSING.md](LICENSING.md) | Source-available license policy and commercial boundary |
@@ -44,7 +44,7 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Project-Scoped Storage**: Isolated `.mira/` databases per project with auto-gitignore
 - **Cross-Layer Validation**: T0/T1 coherence checks (entity presence, type/data alignment)
 - **Negation Detection**: EN/FR patterns mark extracted fingerprints with `negated` flag
-- **Exact Deduplication**: Content-hash exact-match prevents storing identical verbatims twice
+- **Exact Deduplication**: Concurrent stores with the same content and effective identity reuse an active memory and retain each capture’s provenance. See [Features](FEATURES.md).
 
 ### Memory Retrieval
 - **Context Budget Allocation (CBA)**: Greedy selector with eight core signals, quality/belief calibration, optional diversity, and estimated token costs
@@ -55,14 +55,17 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Heuristic Reranker**: Lightweight lexical reranking for precision boost
 - **Dynamic Budget Adjustment**: Queries with fewer than five whitespace-delimited words use 80% of the configured budget
 - **Multi-Turn Session Injection**: `session_id` boost recalls memories selected in previous turns
+- **Composable Query Intent**: deterministic negation, cause, comparison, obligation, decision, identity, and temporal facets guide query expansion
+- **Need-aware Causal Recall**: structured memory fields adjust ranking; directed causal expansion is bounded to three levels and 24 additional candidates
+- **Historical Recall**: optional RFC3339 `at` selects the validity view for a past point in time
 
 ### Operations & Observability
 - **14 MCP Tools**: store, ingest, recall, load, update, search, consolidate,
   causal_chain, timeline, status, health, archive, clear_memory, and compress
 - **Built-in identity tools**: 8 `soul_*` tools; `mcp.tool_profile: full` advertises all 22 tools by default, while `minimal` advertises the 14 `mira_*` tools
-- **REST HTTP API**: Optional HTTP server on `:8080` — 13 `/api/v1` endpoints plus public `GET /openapi.json`, with optional Bearer token auth and graceful shutdown
+- **REST HTTP API**: Optional HTTP server on `:8080` — 14 `/api/v1` data endpoints plus public `GET /openapi.json`, with optional Bearer token auth and graceful shutdown
 - **Prometheus Metrics**: `/metrics`, `/health`, `/health/live`, `/health/ready` — counters for store/recall/search/embed/errors, gauges for memory/vector counts
-- **Webhook Notifications**: HMAC-signed HTTP callbacks with circuit breaker resilience and DLQ retry
+- **Webhook delivery infrastructure**: HMAC, circuit breaker and DLQ support exist, but no application events are emitted; see [status](WEBHOOKS_AND_BUILD_STATUS.md)
 - **Zero-Config Startup**: Runs without `config.yaml` using embedded defaults
 - **Network MCP transports**: Server-Sent Events (`transport: sse`) and
   stateless JSON-RPC at `POST /mcp` (`transport: http`) are available in
@@ -83,5 +86,5 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 
 ---
 
-*Documentation updated for MIRA 0.9.1.*
-*Last updated: 2026-11-30*
+*Documentation describes the current source checkout; the downloadable release remains v0.9.1 until a new release is published.*
+*Last updated: 2026-12-06*

@@ -7,6 +7,8 @@ import (
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 )
 
+const mediaTypeJSON = "application/json"
+
 // spec is the OpenAPI 3.1 document, built once at init time.
 var spec []byte
 
@@ -111,7 +113,7 @@ func ref(name string) oaSchema { return oaSchema{Ref: "#/components/schemas/" + 
 func jsonBody(schemaRef string) *oaRequestBody {
 	return &oaRequestBody{
 		Required: true,
-		Content:  map[string]oaMedia{"application/json": {Schema: ref(schemaRef)}},
+		Content:  map[string]oaMedia{mediaTypeJSON: {Schema: ref(schemaRef)}},
 	}
 }
 
@@ -133,6 +135,7 @@ func errResp(desc string) oaResponse {
 
 // ── spec builder ──────────────────────────────────────────────────────────────
 
+//nolint:goconst // OpenAPI operation and schema declarations intentionally keep their wire values inline.
 func buildSpec() oaDocument {
 	tags := func(t ...string) []string { return t }
 	minCausalDepth, maxCausalDepth, defaultCausalDepth := 0, valueobjects.MaxCausalDepth, valueobjects.DefaultCausalMaxDepth
@@ -341,6 +344,7 @@ func buildSpec() oaDocument {
 	}
 }
 
+//nolint:goconst // Schema property names and OpenAPI primitive types remain explicit in the published contract.
 func buildSchemas() map[string]oaSchema {
 	defaultMinChars := 20
 	minRecallBudget, maxRecallBudget := 0, valueobjects.MaxRecallBudget
@@ -446,13 +450,14 @@ func buildSchemas() map[string]oaSchema {
 			Type: "object",
 			Properties: map[string]oaSchema{
 				"query":          str(),
-				"budget":         {Type: "integer", Minimum: &minRecallBudget, Maximum: &maxRecallBudget, Description: "Optional hard maximum of 100000 whitespace-delimited units in rendered memory bodies; omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded."},
+				"budget":         {Type: "integer", Minimum: &minRecallBudget, Maximum: &maxRecallBudget, Description: "Optional maximum of 100000 estimated tokens in rendered memory bodies; omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget, with a 32-token minimum effective budget. Transport framing is excluded."},
 				"wing":           str(),
 				"room":           str(),
 				"kind":           str(),
 				"fallback_wings": arr(str()),
 				"include_global": boolean(),
 				"session_id":     str(),
+				"at":             {Type: "string", Format: "date-time", Description: "Optional RFC3339 timestamp for historical validity filtering; omitted uses the current time."},
 			},
 			Required: []string{"query"},
 		},

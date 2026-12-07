@@ -9,7 +9,6 @@ import (
 	"github.com/nlpodyssey/cybertron/pkg/tasks/textencoding"
 	"github.com/nlpodyssey/cybertron/pkg/tokenizers"
 	"github.com/nlpodyssey/cybertron/pkg/tokenizers/wordpiecetokenizer"
-	"github.com/nlpodyssey/spago/ag"
 	"github.com/nlpodyssey/spago/embeddings/store/diskstore"
 	"github.com/nlpodyssey/spago/mat"
 	"github.com/nlpodyssey/spago/nn"
@@ -59,7 +58,9 @@ func (e *bertTextEncoding) Encode(ctx context.Context, text string, poolingStrat
 	if err != nil {
 		return textencoding.Response{}, err
 	}
-	defer ag.ReleaseGraph(encoded)
+	// Value is published before Spago's forward goroutine has finished using
+	// the graph. ReleaseGraph is therefore unsafe even after Value returns.
+	// Do not return graph matrices to the workspace; let Go collect them.
 	vector := append([]float64(nil), encoded.Value().Data().F64()...)
 	return textencoding.Response{Vector: mat.NewVecDense[float64](vector)}, nil
 }

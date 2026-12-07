@@ -494,6 +494,20 @@ func TestHandleRecall_Success(t *testing.T) {
 	}
 }
 
+func TestHandleRecallPassesHistoricalAt(t *testing.T) {
+	s := newSuite(t)
+	want := time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC)
+	resp := s.post("/api/v1/memories/recall", map[string]any{
+		"query": "what was true then", "at": want.Format(time.RFC3339),
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if len(s.recall.inputs) != 1 || s.recall.inputs[0].At == nil || !s.recall.inputs[0].At.Equal(want) {
+		t.Fatalf("recall input at = %#v, want %s", s.recall.inputs, want)
+	}
+}
+
 func TestHandleRecall_MissingQuery(t *testing.T) {
 	s := newSuite(t)
 	resp := s.post("/api/v1/memories/recall", map[string]any{"budget": 1000})
@@ -759,8 +773,12 @@ func TestOpenAPIRecallBudgetContractMatchesRuntime(t *testing.T) {
 		t.Fatalf("recall budget schema = %#v", budget)
 	}
 	description, _ := budget["description"].(string)
-	if !strings.Contains(description, "whitespace-delimited") || !strings.Contains(description, "Transport framing is excluded") {
+	if !strings.Contains(description, "32-token minimum effective budget") || !strings.Contains(description, "Transport framing is excluded") {
 		t.Fatalf("recall budget description omits counting contract: %q", description)
+	}
+	at, ok := properties["at"].(map[string]any)
+	if !ok || at["type"] != "string" || at["format"] != "date-time" {
+		t.Fatalf("historical at schema = %#v", properties["at"])
 	}
 }
 
@@ -813,9 +831,9 @@ func TestOpenAPITransportScopeAndMinCharsContracts(t *testing.T) {
 	if !strings.Contains(search["wing"].Description, "Required unless global") || !strings.Contains(search["global"].Description, "Explicitly search") {
 		t.Errorf("search scope schema does not explain explicit wing/global scope: %#v", search)
 	}
-	clear := document.Components.Schemas["ClearMemoriesRequest"].Properties
-	if !strings.Contains(clear["mode"].Description, "Required") || !strings.Contains(clear["mode"].Description, "global") {
-		t.Errorf("clear scope schema does not require explicit global mode: %#v", clear["mode"])
+	clearProperties := document.Components.Schemas["ClearMemoriesRequest"].Properties
+	if !strings.Contains(clearProperties["mode"].Description, "Required") || !strings.Contains(clearProperties["mode"].Description, "global") {
+		t.Errorf("clear scope schema does not require explicit global mode: %#v", clearProperties["mode"])
 	}
 	if got := document.Components.Schemas["ClearMemoriesRequest"].Required; len(got) != 1 || got[0] != "mode" {
 		t.Errorf("clear schema required fields = %#v, want [mode]", got)
@@ -1452,5 +1470,108 @@ func TestStatusDoesNotExposeBearerToken(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte(s.token)) {
 		t.Fatalf("status exposed token or failed: %d %s", resp.StatusCode, body)
+	}
+}
+
+// ── Consolidation revocation (REST) ──────────────────────────────────────────
+
+type fakeRevokeConsolidation struct {
+	calls int
+	gotID uuid.UUID
+	err   error
+}
+
+func (f *fakeRevokeConsolidation) Execute(ctx context.Context, id uuid.UUID) error {
+	f.calls++
+	f.gotID = id
+	return f.err
+}
+
+func revokeTestHandler(t *testing.T, revoke *fakeRevokeConsolidation) *httptest.Server {
+	t.Helper()
+	handler := rest.NewHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	if revoke != nil {
+		handler = handler.WithRevokeConsolidation(revoke)
+	}
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestRevokeConsolidationRouteReturnsSuccess(t *testing.T) {
+	revoke := &fakeRevokeConsolidation{}
+	server := revokeTestHandler(t, revoke)
+	id := uuid.NewString()
+	resp, err := http.Post(server.URL+"/api/v1/memories/revoke-consolidation", "application/json",
+		strings.NewReader("{\"id\":\""+id+"\"}"))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("revoke-consolidation = %d, want 200 (body: %s)", resp.StatusCode, body)
+	}
+	var payload struct {
+		Revoked bool   `json:"revoked"`
+		ID      string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !payload.Revoked || payload.ID != id {
+		t.Fatalf("response = %+v, want revoked=true id=%s", payload, id)
+	}
+	if revoke.calls != 1 {
+		t.Fatalf("executor called %d times, want 1", revoke.calls)
+	}
+	if revoke.gotID.String() != id {
+		t.Fatalf("executor received %s, want %s", revoke.gotID, id)
+	}
+}
+
+func TestRevokeConsolidationRouteWithoutExecutorUnavailable(t *testing.T) {
+	server := revokeTestHandler(t, nil)
+	resp, err := http.Post(server.URL+"/api/v1/memories/revoke-consolidation", "application/json",
+		strings.NewReader("{\"id\":\""+uuid.NewString()+"\"}"))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("revoke-consolidation without executor = %d, want 503", resp.StatusCode)
+	}
+}
+
+func TestRevokeConsolidationRouteValidatesID(t *testing.T) {
+	revoke := &fakeRevokeConsolidation{}
+	server := revokeTestHandler(t, revoke)
+	resp, err := http.Post(server.URL+"/api/v1/memories/revoke-consolidation", "application/json",
+		strings.NewReader("{\"id\":\"not-a-uuid\"}"))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid id = %d, want 422", resp.StatusCode)
+	}
+	if revoke.calls != 0 {
+		t.Fatalf("executor called %d times for invalid id, want 0", revoke.calls)
+	}
+}
+
+func TestRevokeConsolidationRoutePropagatesExecutorError(t *testing.T) {
+	revoke := &fakeRevokeConsolidation{err: errors.New("invalid consolidation source metadata: missing marker")}
+	server := revokeTestHandler(t, revoke)
+	resp, err := http.Post(server.URL+"/api/v1/memories/revoke-consolidation", "application/json",
+		strings.NewReader("{\"id\":\""+uuid.NewString()+"\"}"))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("executor failure = %d, want 500", resp.StatusCode)
 	}
 }

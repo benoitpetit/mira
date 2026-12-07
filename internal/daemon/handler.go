@@ -149,7 +149,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, nil, http.StatusBadRequest, -32700, "Parse error")
 		return
 	}
-	if request.JSONRPC != "2.0" || request.Method == "" {
+	if request.JSONRPC != jsonRPCVersion || request.Method == "" {
 		writeRPCError(w, request.ID, http.StatusBadRequest, -32600, "Invalid Request")
 		return
 	}
@@ -166,7 +166,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	writeJSON(w, http.StatusOK, server.JSONRPCResponse{JSONRPC: "2.0", ID: request.ID, Result: result})
+	writeJSON(w, http.StatusOK, server.JSONRPCResponse{JSONRPC: jsonRPCVersion, ID: request.ID, Result: result})
 }
 
 func (h *Handler) serveAgentEvent(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +219,7 @@ func writeRPCError(w http.ResponseWriter, id any, status, code int, message stri
 			Code    int    `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
-	}{JSONRPC: "2.0", ID: id, Error: struct {
+	}{JSONRPC: jsonRPCVersion, ID: id, Error: struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}{Code: code, Message: message}})

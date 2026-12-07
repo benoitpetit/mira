@@ -22,7 +22,7 @@ At the start of a substantive task, call mira_recall with a specific query and t
 
 Store durable project decisions, constraints, preferences and resolved issues with mira_store. Never store credentials, access tokens, private keys, cookies or transient chatter. Use mira_load only with an ID returned by recall or timeline.
 
-Available MCP tools: mira_store, mira_ingest, mira_recall, mira_load, mira_causal_chain, mira_status, mira_timeline, mira_archive, mira_clear_memory, mira_health, mira_compress, mira_update, mira_search, and mira_consolidate.
+Available MCP tools: mira_store, mira_ingest, mira_recall, mira_load, mira_causal_chain, mira_status, mira_timeline, mira_archive, mira_clear_memory, mira_health, mira_compress, mira_update, mira_search, mira_consolidate, and mira_revoke_consolidation.
 `, wing)
 }
 

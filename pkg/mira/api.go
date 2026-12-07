@@ -113,8 +113,17 @@ func (a *Application) StoreWithProvenance(ctx context.Context, content, wing str
 	})
 }
 
-// Recall retrieves context.
+// Recall retrieves context. Normal callers never request pool diagnostics, so
+// their wire response stays byte-compatible with previous versions.
 func (a *Application) Recall(ctx context.Context, query string, budget int, wing string, room, fallbackWings *string, sessionID *string) (*interactors.RecallMemoryOutput, error) {
+	return a.RecallWithDiagnostics(ctx, query, budget, wing, room, fallbackWings, sessionID, false)
+}
+
+// RecallWithDiagnostics retrieves context and, when tracePools is true, adds a
+// local-only trace of the ordered pool IDs to the output. It is additive: the
+// recall algorithm, scoring and budget are exactly the same as Recall. Do not
+// publish diagnostics derived from dataset-backed benchmark runs.
+func (a *Application) RecallWithDiagnostics(ctx context.Context, query string, budget int, wing string, room, fallbackWings *string, sessionID *string, tracePools bool) (*interactors.RecallMemoryOutput, error) {
 	var fw []string
 	if fallbackWings != nil {
 		fw = append(fw, *fallbackWings)
@@ -126,6 +135,7 @@ func (a *Application) Recall(ctx context.Context, query string, budget int, wing
 		Room:          room,
 		FallbackWings: fw,
 		SessionID:     sessionID,
+		TracePools:    tracePools,
 	})
 }
 

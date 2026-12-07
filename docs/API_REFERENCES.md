@@ -31,7 +31,7 @@ identity service remains registered in the server.
 |------|-------------|-----------|
 | `mira_store` | Store a memory with T0/T1/T2 extraction | `content` (required), `wing` (required), `room`, `type`, `kind`, `valid_from`, `valid_until` (optional RFC3339 bounds) |
 | `mira_ingest` | Extract history memories from structured conversation messages | `messages` and `wing` (required), `room`, `include_assistant`, `min_chars`, `dry_run` (optional) |
-| `mira_recall` | Retrieve a greedily allocated context within an estimated-token budget via the multi-stage pipeline. Supports multi-turn session injection | `query` (required), `budget` (optional), `wing` (optional), `room` (optional), `kind` (optional), `fallback_wings` (optional), `include_global` (optional), `session_id`, `exclude_memory_ids`, `include_low_confidence` (optional) |
+| `mira_recall` | Retrieve a greedily allocated context within an estimated-token budget via the multi-stage pipeline. Supports multi-turn session injection and historical validity views | `query` (required), `budget` (optional), `wing` (optional), `room` (optional), `kind` (optional), `fallback_wings` (optional), `include_global` (optional), `session_id`, `exclude_memory_ids`, `include_low_confidence`, `at` (optional RFC3339 timestamp) |
 | `mira_load` | Load full verbatim by ID | `id` (required) |
 | `mira_causal_chain` | Trace causal chain | `id` (required), `max_depth` (optional), `include_consequences` (optional) |
 | `mira_timeline` | Chronological reconstruction | `wing` (required), `room` (optional), `since` (optional), `until` (optional), `type` (optional) |
@@ -741,6 +741,7 @@ this is endpoint authentication, not per-user or per-wing authorization.
 | `POST` | `/api/v1/memories/recall` | Recall context (full CBA pipeline) |
 | `POST` | `/api/v1/memories/search` | Pure semantic vector search |
 | `POST` | `/api/v1/memories/consolidate` | Consolidate redundant memories in a wing |
+| `POST` | `/api/v1/memories/revoke-consolidation` | Revert a synthesis to its source memories |
 | `DELETE` | `/api/v1/memories` | Clear memories (global or scoped) |
 | `GET` | `/api/v1/timeline` | Chronological memory timeline |
 | `POST` | `/api/v1/archive` | Trigger archival of expired memories |
@@ -1016,6 +1017,35 @@ Identify and merge near-duplicate memories within a wing.
   "removed_ids": ["uuid1", "uuid2", "uuid3"]
 }
 ```
+
+---
+
+### POST /api/v1/memories/revoke-consolidation — Revoke consolidation
+
+Revert a synthesis to its source memories in one transaction. The synthesis is
+marked contested and is no longer recalled; its sources are restored. Retry is
+idempotent. Accepts the synthesis verbatim UUID or its fingerprint UUID.
+
+**Request body:**
+
+```json
+{
+  "id": "f1d2d2f9-24e9-486a-9fdf-71d7e5b7e14a"
+}
+```
+
+**Response: 200 OK**
+
+```json
+{
+  "revoked": true,
+  "id": "f1d2d2f9-24e9-486a-9fdf-71d7e5b7e14a"
+}
+```
+
+Errors: `503` when the revocation interactor is not wired, `422` for a
+malformed id, `500` when the revocation is rejected (for example a synthesis
+whose source metadata no longer points to it).
 
 ---
 
@@ -1376,5 +1406,5 @@ recall:
 | `search_time_clustering.enabled` | `true` | Deduplicate results at search time |
 | `reranker.enabled` | `false` | Enable heuristic lexical reranking |
 
-*Last updated: 2026-11-30*
-*Version: 0.9.1*
+*Last updated: 2026-12-06*
+*Tool contracts reflect the current source checkout. The latest published core release remains v0.9.1.*

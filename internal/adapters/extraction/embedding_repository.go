@@ -39,7 +39,11 @@ func copyEmbeddingDirectory(source, destination string) error {
 	if err := os.MkdirAll(destination, 0o755); err != nil {
 		return err
 	}
-	return filepath.WalkDir(source, func(sourcePath string, entry fs.DirEntry, walkErr error) error {
+	sourceRoot, err := os.OpenRoot(source)
+	if err != nil {
+		return err
+	}
+	walkErr := filepath.WalkDir(source, func(sourcePath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -59,7 +63,7 @@ func copyEmbeddingDirectory(source, destination string) error {
 			return fmt.Errorf("unsupported embedding repository entry %q", sourcePath)
 		}
 
-		input, err := os.Open(sourcePath)
+		input, err := sourceRoot.Open(relativePath)
 		if err != nil {
 			return err
 		}
@@ -73,6 +77,7 @@ func copyEmbeddingDirectory(source, destination string) error {
 		outputErr := output.Close()
 		return errors.Join(copyErr, inputErr, outputErr)
 	})
+	return errors.Join(walkErr, sourceRoot.Close())
 }
 
 func closeEmbeddingRepository(repo *diskstore.Repository, tempDir string) error {

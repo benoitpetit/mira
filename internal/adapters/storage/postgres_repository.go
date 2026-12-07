@@ -132,6 +132,9 @@ func (r *PostgreSQLRepository) StoreVerbatimTx(ctx context.Context, tx *sql.Tx, 
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		v.ID, v.Content, v.TokenCount, float64(v.CreatedAt.Unix()), unixTimeOrNil(v.ValidFrom), unixTimeOrNil(v.ValidUntil), v.Kind, v.Wing, v.Room, metadataJSON, metricsJSON, lifecycleState(v), lifecycleUUID(v.SupersededBy),
 	)
+	if err == nil {
+		err = recordFirstProvenance(ctx, tx, v, true)
+	}
 	return err
 }
 
@@ -143,7 +146,7 @@ func (r *PostgreSQLRepository) DeleteVerbatimByID(ctx context.Context, id uuid.U
 	}
 	defer tx.Rollback() //nolint:errcheck // intentional: no-op if commit succeeds
 
-	if err := r.DeleteVerbatimByIDTx(ctx, tx, id); err != nil {
+	if err := r.deleteVerbatimByIDTx(ctx, tx, id, true); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -151,33 +154,59 @@ func (r *PostgreSQLRepository) DeleteVerbatimByID(ctx context.Context, id uuid.U
 
 // DeleteVerbatimByIDTx implements VerbatimRepository
 func (r *PostgreSQLRepository) DeleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
+	return r.deleteVerbatimByIDTx(ctx, tx, id, false)
+}
+
+func (r *PostgreSQLRepository) deleteVerbatimByIDTx(ctx context.Context, tx *sql.Tx, id uuid.UUID, requireFound bool) error {
 	if err := syncBeliefSource(ctx, tx, id, nil, true); err != nil {
 		return fmt.Errorf("failed to remove belief support: %w", err)
 	}
 	// Delete causal relations for fingerprints associated with this verbatim
-	_, _ = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM causal_edges WHERE from_id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = $1
 		) OR to_id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = $2
-		)`, id, id)
+		)`, id, id); err != nil {
+		return fmt.Errorf("failed to delete causal edges: %w", err)
+	}
 
 	// Delete causal nodes
-	_, _ = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM causal_nodes WHERE id IN (
 			SELECT id FROM fingerprints WHERE verbatim_id = $1
-		)`, id)
+		)`, id); err != nil {
+		return fmt.Errorf("failed to delete causal nodes: %w", err)
+	}
 
 	// Delete embeddings
-	_, _ = tx.ExecContext(ctx, `DELETE FROM embeddings WHERE id = $1`, id)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM embeddings WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("failed to delete embeddings: %w", err)
+	}
 
 	// Delete fingerprints
-	_, _ = tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id = $1`, id)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fingerprints WHERE verbatim_id = $1`, id); err != nil {
+		return fmt.Errorf("failed to delete fingerprints: %w", err)
+	}
 
+	if requireFound {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_provenance WHERE verbatim_id=$1`, id); err != nil {
+			return err
+		}
+	}
 	// Delete verbatim
-	_, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = $1`, id)
+	result, err := tx.ExecContext(ctx, `DELETE FROM verbatim WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete verbatim: %w", err)
+	}
+	if requireFound {
+		count, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to check deleted verbatim: %w", err)
+		}
+		if count == 0 {
+			return &NotFoundError{Resource: resourceVerbatim}
+		}
 	}
 	return nil
 }
@@ -201,7 +230,7 @@ func (r *PostgreSQLRepository) GetVerbatimByID(ctx context.Context, id uuid.UUID
 	err := row.Scan(&v.ID, &v.Content, &v.TokenCount, &createdAt, &validFrom, &validUntil, &v.Kind, &v.Wing, &room, &metadataJSON, &metricsJSON, &summary, &v.SummaryTokenCount, &lifecycleState, &supersededBy)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, &NotFoundError{Resource: "verbatim"}
+			return nil, &NotFoundError{Resource: resourceVerbatim}
 		}
 		return nil, err
 	}
@@ -240,7 +269,7 @@ func (r *PostgreSQLRepository) UpdateVerbatimSummary(ctx context.Context, id uui
 		return fmt.Errorf("get updated verbatim summary rows affected: %w", err)
 	}
 	if rowsAffected == 0 {
-		return &NotFoundError{Resource: "verbatim"}
+		return &NotFoundError{Resource: resourceVerbatim}
 	}
 	return nil
 }
@@ -299,7 +328,7 @@ func (r *PostgreSQLRepository) GetFingerprintByID(ctx context.Context, id uuid.U
 	err := row.Scan(&fp.ID, &fp.VerbatimID, &ftype, &extractedAt, &entitiesJSON, &subjectsJSON, &decision, &dataJSON, &fp.FactCount, &fp.TokenEstimate, &fp.ModelHash)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, &NotFoundError{Resource: "fingerprint"}
+			return nil, &NotFoundError{Resource: resourceFingerprint}
 		}
 		return nil, err
 	}
@@ -338,7 +367,7 @@ func (r *PostgreSQLRepository) GetFingerprintByVerbatimID(ctx context.Context, v
 	err := row.Scan(&fp.ID, &fp.VerbatimID, &ftype, &extractedAt, &entitiesJSON, &subjectsJSON, &decision, &dataJSON, &fp.FactCount, &fp.TokenEstimate, &fp.ModelHash)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, &NotFoundError{Resource: "fingerprint"}
+			return nil, &NotFoundError{Resource: resourceFingerprint}
 		}
 		return nil, err
 	}
@@ -574,6 +603,7 @@ func (r *PostgreSQLRepository) GetRelationsBetween(ctx context.Context, candidat
 		for toStart := 0; toStart < len(ids); toStart += causalRelationIDBatchSize {
 			toEnd := min(toStart+causalRelationIDBatchSize, len(ids))
 			toIDs := ids[toStart:toEnd]
+			//nolint:gosec // G202: generated placeholder lists contain no user-controlled SQL.
 			query := `SELECT from_id, to_id, relation, weight, detected_at, confidence, status, evidence, detector
 				FROM causal_edges
 				WHERE COALESCE(status, 'confirmed') = 'confirmed'
@@ -653,10 +683,11 @@ func (r *PostgreSQLRepository) getCausalNeighbors(ctx context.Context, frontier,
 	args = append(args, limit)
 	limitPlaceholder := fmt.Sprintf("$%d", len(args))
 
-	neighborJoin, frontierColumn := "e.from_id", "e.to_id"
+	neighborJoin, frontierColumn := causalEdgeFromID, causalEdgeToID
 	if !ancestors {
-		neighborJoin, frontierColumn = "e.to_id", "e.from_id"
+		neighborJoin, frontierColumn = causalEdgeToID, causalEdgeFromID
 	}
+	//nolint:gosec // G201: interpolated fragments are generated placeholders and fixed column expressions.
 	query := fmt.Sprintf(`
 		WITH frontier(id) AS (VALUES %s), visited(id) AS (VALUES %s)
 		SELECT DISTINCT n.id, n.node_type, n.summary, n.timestamp, n.wing, n.room
@@ -709,6 +740,8 @@ func (r *PostgreSQLRepository) GetParents(ctx context.Context, nodeID uuid.UUID,
 			placeholders[i] = fmt.Sprintf("$%d", i+2)
 			args = append(args, string(rel))
 		}
+		//nolint:gosec // G202: placeholders are generated from argument positions; relation values remain bound parameters.
+		//nolint:gosec // G202: placeholders are generated from argument positions; relation values remain bound parameters.
 		query += " AND e.relation IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	query += " AND COALESCE(e.status, 'confirmed') = 'confirmed'"
@@ -736,6 +769,7 @@ func (r *PostgreSQLRepository) GetChildren(ctx context.Context, nodeID uuid.UUID
 			placeholders[i] = fmt.Sprintf("$%d", i+2)
 			args = append(args, string(rel))
 		}
+		//nolint:gosec // G202: placeholders are generated from argument positions; relation values remain bound parameters.
 		query += " AND e.relation IN (" + strings.Join(placeholders, ",") + ")"
 	}
 
@@ -940,12 +974,10 @@ func buildPostgreSQLTimelineQuery(wing string, room *string, memType *valueobjec
 		if legacy {
 			query += fmt.Sprintf(" AND f.extracted_at < $%d", argIdx)
 			args = append(args, valueobjects.ExtractedAtSeconds(timestamp))
-			argIdx++
 		} else {
 			id, _ := uuid.Parse(cursorID) // ParseTimelineCursor validates the UUID.
 			query += fmt.Sprintf(" AND (f.extracted_at < $%d OR (f.extracted_at = $%d AND f.id < $%d))", argIdx, argIdx+1, argIdx+2)
 			args = append(args, valueobjects.ExtractedAtSeconds(timestamp), valueobjects.ExtractedAtSeconds(timestamp), id)
-			argIdx += 3
 		}
 	}
 
@@ -1093,6 +1125,7 @@ func (r *PostgreSQLRepository) ClearByRoom(ctx context.Context, wing string, roo
 	if err != nil {
 		return 0, err
 	}
+	//nolint:gosec // G202: roomCondition is selected from fixed SQL fragments; all user values are bound.
 	sourceRows, err := tx.QueryContext(ctx, "SELECT id FROM verbatim WHERE wing = $1 "+roomCondition, args...)
 	if err != nil {
 		return 0, fmt.Errorf("failed to select belief support sources for clear: %w", err)
@@ -1118,6 +1151,10 @@ func (r *PostgreSQLRepository) ClearByRoom(ctx context.Context, wing string, roo
 	}
 
 	// roomCondition is selected from fixed SQL fragments; values remain parameterized.
+	//nolint:gosec // G202: roomCondition is selected from fixed SQL fragments; all user values are bound.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM memory_provenance WHERE verbatim_id IN (SELECT id FROM verbatim WHERE wing = $1 "+roomCondition+")", args...); err != nil {
+		return 0, err
+	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM verbatim WHERE wing = $1 "+roomCondition, args...) //nolint:gosec // roomCondition is a fixed SQL fragment
 	if err != nil {
 		return 0, err
@@ -1150,6 +1187,10 @@ func (r *PostgreSQLRepository) ClearByIDs(ctx context.Context, ids []uuid.UUID) 
 			}
 		}
 		args := postgresUUIDArguments(ids[start:end])
+		//nolint:gosec // G202: placeholder list is generated; IDs remain bound parameters.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_provenance WHERE verbatim_id IN (`+postgresPlaceholders(1, len(args))+`)`, args...); err != nil {
+			return 0, err
+		}
 		query := `DELETE FROM verbatim WHERE id IN (` + postgresPlaceholders(1, len(args)) + `)` //nolint:gosec // placeholders are generated, IDs are bound
 		result, err := tx.ExecContext(ctx, query, args...)
 		if err != nil {
@@ -1238,6 +1279,16 @@ func (r *PostgreSQLRepository) GetTagsForVerbatim(ctx context.Context, verbatimI
 
 // GetCandidatesWithEmbeddings implements EmbeddingSource
 func (r *PostgreSQLRepository) GetCandidatesWithEmbeddings(ctx context.Context, ids []uuid.UUID, wing, room *string) ([]*entities.Candidate, error) {
+	return r.getCandidatesWithEmbeddings(ctx, ids, wing, room, false)
+}
+
+// GetCausalCandidates hydrates active and contested causal evidence outside
+// the active-only vector-search path.
+func (r *PostgreSQLRepository) GetCausalCandidates(ctx context.Context, ids []uuid.UUID) ([]*entities.Candidate, error) {
+	return r.getCandidatesWithEmbeddings(ctx, ids, nil, nil, true)
+}
+
+func (r *PostgreSQLRepository) getCandidatesWithEmbeddings(ctx context.Context, ids []uuid.UUID, wing, room *string, includeContested bool) ([]*entities.Candidate, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -1245,16 +1296,22 @@ func (r *PostgreSQLRepository) GetCandidatesWithEmbeddings(ctx context.Context, 
 	var candidates []*entities.Candidate
 	for _, batch := range candidateIDBatches(ids) {
 		args := postgresUUIDArguments(batch)
+		lifecycleFilter := `COALESCE(v.lifecycle_state, 'active') = 'active'`
+		if includeContested {
+			lifecycleFilter = `COALESCE(v.lifecycle_state, 'active') IN ('active', 'contested')`
+		}
+		//nolint:gosec // G202: lifecycleFilter is a fixed SQL fragment; placeholders are generated and IDs are bound.
 		query := `
 		SELECT v.id, v.content, v.wing, v.room, v.token_count, v.created_at, v.valid_from, v.valid_until, v.kind, v.metadata,
+		       v.lifecycle_state, v.superseded_by,
 			   v.summary, v.summary_tokens,
 			   f.id, f.ftype, f.fact_count, f.token_estimate, f.model_hash, f.data,
 		   e.vector::text
 		FROM verbatim v
 		JOIN fingerprints f ON v.id = f.verbatim_id
 		JOIN embeddings e ON v.id = e.id
-		WHERE COALESCE(v.lifecycle_state, 'active') = 'active' AND v.id IN (` + postgresPlaceholders(1, len(args)) + `)
-		` //nolint:gosec // placeholders are generated, IDs are bound
+		WHERE ` + lifecycleFilter + ` AND v.id IN (` + postgresPlaceholders(1, len(args)) + `)
+		`
 		rows, err := r.db.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, err
@@ -1264,6 +1321,8 @@ func (r *PostgreSQLRepository) GetCandidatesWithEmbeddings(ctx context.Context, 
 			var vID, fID uuid.UUID
 			var vContent, vWing, vKind, fType, fModelHash string
 			var vMetadata []byte
+			var lifecycleState string
+			var supersededBy sql.NullString
 			var vRoom sql.NullString
 			var vSummary sql.NullString
 			var vTokenCount, vSummaryTokens, fFactCount, fTokenEstimate int
@@ -1274,7 +1333,7 @@ func (r *PostgreSQLRepository) GetCandidatesWithEmbeddings(ctx context.Context, 
 
 			err := rows.Scan(
 				&vID, &vContent, &vWing, &vRoom, &vTokenCount, &vCreatedAt, &vValidFrom, &vValidUntil, &vKind, &vMetadata,
-				&vSummary, &vSummaryTokens,
+				&lifecycleState, &supersededBy, &vSummary, &vSummaryTokens,
 				&fID, &fType, &fFactCount, &fTokenEstimate, &fModelHash, &fData,
 				&vectorText,
 			)
@@ -1309,7 +1368,7 @@ func (r *PostgreSQLRepository) GetCandidatesWithEmbeddings(ctx context.Context, 
 			if len(vMetadata) > 0 {
 				_ = json.Unmarshal(vMetadata, &verbatim.Metadata)
 			}
-			hydrateLifecycle(verbatim)
+			hydrateLifecycleColumns(verbatim, lifecycleState, supersededBy)
 			if vRoom.Valid {
 				verbatim.Room = &vRoom.String
 			}
@@ -1418,6 +1477,7 @@ func (r *PostgreSQLRepository) SearchLexical(ctx context.Context, query string, 
 		where += fmt.Sprintf(" AND v.room = $%d", len(args))
 	}
 	args = append(args, limit)
+	//nolint:gosec // G201: where is assembled from fixed SQL fragments and placeholders; values are bound separately.
 	querySQL := fmt.Sprintf(`SELECT v.id FROM verbatim v %s
 		ORDER BY ts_rank(to_tsvector('simple', v.content), plainto_tsquery('simple', $1)) DESC, v.created_at DESC
 		LIMIT $%d`, where, len(args))

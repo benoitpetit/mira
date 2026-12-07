@@ -25,6 +25,11 @@
 > see [NOTICE.md](NOTICE.md), [docs/LICENSING.md](docs/LICENSING.md) and
 > [BRAND_POLICY.md](BRAND_POLICY.md). This is not an OSI Open Source license.
 
+> **Source and release status:** the version badge and downloadable installer refer
+> to the latest published core release, v0.9.1. The checked-out source may contain
+> later, unreleased changes; source documentation describes that checkout unless
+> it explicitly names a release. No release is implied by those changes.
+
 ---
 
 ## Table of Contents
@@ -126,7 +131,7 @@ Both are derived atomically and stored alongside the original verbatim (T0).
 ### Recall
 
 ```
-Query  →  Embed  →  HNSW top-100 (+ SQL lexical)  →  RRF fusion  →  CBA scoring  →  Greedy selection
+Query  →  Embed  →  HNSW top-200 (+ SQL lexical)  →  RRF fusion  →  CBA scoring  →  Greedy selection
 ```
 
 The CBA selector greedily chooses the candidate with the best current score per estimated budget cost, then uses its richest representation that fits the remaining budget. Costs use a local estimate, not a model-specific tokenizer, and this heuristic does not guarantee a globally optimal selection.
@@ -266,12 +271,17 @@ configured quality threshold.
 ## Enhanced Recall Pipeline
 
 ```
-Query → Expansion → Dense (HNSW) + Lexical (SQL) → RRF Fusion → Clustering → Tag Boost → Adaptive Threshold → CBA Greedy Selection
+Query → Intent facets → Intent-aware expansion → Dense (HNSW) + Lexical (SQL) → RRF → Clustering → Confidence filter → Need-aware CBA → Adaptive rendering
 ```
 
 ### 1. Query Expansion
 
-MIRA generates query variants (cleaned text, stopword-filtered text, and key terms) and averages their embeddings. This can improve matching when wording differs; cross-language retrieval depends on the configured embedding model and is not guaranteed.
+MIRA deterministically classifies independent facets such as negation, cause,
+comparison, obligation, decision, identity, and time. It generates cleaned and
+keyword-focused variants and averages their embeddings. Negated queries keep
+their original wording; other variants are retained only when they preserve
+the detected facets. Cross-language retrieval depends on the configured
+embedding model and is not guaranteed.
 
 ### 2. Hybrid Search (Dense + Lexical)
 
@@ -281,7 +291,7 @@ MIRA generates query variants (cleaned text, stopword-filtered text, and key ter
 
 ### 3. Search-Time Clustering
 
-Candidates are grouped by cosine similarity ≥ 0.88. Near-duplicates collapse to their best representative, preventing budget waste on redundant memories.
+Candidates are grouped by cosine similarity ≥ 0.88. Clusters retain up to two representatives, preventing redundant memories from dominating the budget while preserving useful alternatives.
 
 ### 4. Tag-Based Retrieval
 
@@ -302,7 +312,17 @@ than three confidence values, the threshold is 0.3. If all candidates are
 filtered, recall can return no memories; `include_low_confidence` is an
 explicit exploratory option.
 
-### 6. Heuristic Reranker (Optional)
+### Need-aware and causal recall
+
+The detected facets guide a bounded score adjustment using structured memory
+fields (for example reasons for causal questions, rejected alternatives for
+comparisons, and validity dates for temporal questions). This is a ranking
+signal, not a hard filter. For causal, decision, and obligation queries, recall
+can expand up to three graph levels, with a limit of 24 additional candidates.
+Contradictory or contested evidence can be returned with explicit conflict
+context; archived and superseded memories remain excluded from ordinary recall.
+
+### 7. Heuristic Reranker (Optional)
 
 A lightweight pure-Go reranker blends semantic and lexical signals:
 
@@ -312,11 +332,11 @@ A lightweight pure-Go reranker blends semantic and lexical signals:
 
 Blend: `0.7 × semantic + 0.3 × rerank`
 
-### 7. Fallback Vector Store
+### 8. Fallback Vector Store
 
 If HNSW is not ready (e.g., rebuilding from scratch), a transparent fallback wrapper routes vector searches through an exhaustive scan of the configured SQL repository (SQLite or PostgreSQL). Windows uses this scan because HNSW is unavailable there. Recall remains available, with cost that grows with the number of memories.
 
-### 8. Context Compression
+### 9. Context Compression
 
 Rule-based context compression for `session_note` verbatims. Summarised text is stored alongside the original and surfaced by the recall engine when the token budget is too tight for full verbatim.
 
@@ -578,6 +598,11 @@ unzip mira-windows-amd64.exe.zip
 ./mira optimize --file history.json --budget 2000
 ./mira optimize --file history.json --stats-only
 
+# Update MIRA to the latest GitHub release (verifies SHA256SUMS, restarts the daemon)
+./mira update
+./mira update --check
+./mira update --version 0.9.2
+
 # Measure evidence coverage retained after compression (JSON array of strings)
 ./mira optimize --file history.json --assertions expected-evidence.json --stats-only
 
@@ -600,7 +625,7 @@ cursor-agent --output-format stream-json "Summarize the database decision" | \
 
 ### 4. Export & Import
 
-MIRA supports full data portability. Your memories belong to you.
+JSON, Markdown and Mem0 export/import transfer memory content and selected metadata; they are not full database backups. For complete restoration—including SQL state, vectors and models—use the consistent SQL-aware backup and restore scripts below.
 
 #### Export
 
@@ -647,11 +672,17 @@ bash scripts/backup-mira.sh .mira .mira.backup.$(date +%Y%m%d-%H%M%S)
 bash scripts/restore-mira.sh .mira.backup.20260901 .mira --force
 
 # Rebuild the derived HNSW index from the authoritative SQL embeddings
+# (use the same configuration as the server/daemon)
 mira reindex
 
 # Migrate every embedding atomically to the configured model (backup first)
 mira reembed --yes
 ```
+
+If consolidation reports that SQL committed but index rebuilding failed, the
+synthesis and superseded sources remain committed. Run `mira reindex` with the
+same configuration to repair search; rerunning consolidation alone may do
+nothing and does not guarantee index repair.
 
 If a local daemon is running, it must have loaded the same configured model,
 hash, and dimension as the CLI. Restart it after changing the embedding
@@ -1106,6 +1137,7 @@ The `/openapi.json` endpoint and dashboard shell/assets are public; all `/api/v1
 | `POST` | `/api/v1/memories/recall` | Recall context (full CBA pipeline) |
 | `POST` | `/api/v1/memories/search` | Semantic vector search |
 | `POST` | `/api/v1/memories/consolidate` | Consolidate redundant memories |
+| `POST` | `/api/v1/memories/revoke-consolidation` | Revert a synthesis to its source memories |
 | `DELETE` | `/api/v1/memories` | Clear memories (global or scoped) |
 | `GET` | `/api/v1/timeline` | Chronological memory timeline |
 | `POST` | `/api/v1/archive` | Archive old memories |

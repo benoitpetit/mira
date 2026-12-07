@@ -15,29 +15,37 @@ import (
 // surface easier to discover without exposing the internal package name.
 const ToolPrefix = "soul_"
 
+const (
+	schemaTypeObject       = "object"
+	schemaFieldType        = "type"
+	schemaFieldDescription = "description"
+	fieldAgentID           = "agent_id"
+	fieldReason            = "reason"
+)
+
 type Controller struct{ runtime *Runtime }
 
 func NewController(runtime *Runtime) *Controller { return &Controller{runtime: runtime} }
 
 func (c *Controller) ToolDefinitions() []mcptypes.Tool {
 	text := func(name, description string, properties map[string]interface{}) mcptypes.Tool {
-		return mcptypes.Tool{Name: ToolPrefix + name, Description: description, InputSchema: mcptypes.ToolInputSchema{Type: "object", Properties: properties}}
+		return mcptypes.Tool{Name: ToolPrefix + name, Description: description, InputSchema: mcptypes.ToolInputSchema{Type: schemaTypeObject, Properties: properties}}
 	}
 	str := func(description string) map[string]string {
-		return map[string]string{"type": "string", "description": description}
+		return map[string]string{schemaFieldType: "string", schemaFieldDescription: description}
 	}
 	num := func(description string) map[string]string {
-		return map[string]string{"type": "number", "description": description}
+		return map[string]string{schemaFieldType: "number", schemaFieldDescription: description}
 	}
 	return []mcptypes.Tool{
-		text("capture", "Capture and version MIRA's built-in identity from structured role-aware messages. Only assistant messages update normative identity; legacy conversation is unattributed.", map[string]interface{}{"agent_id": str("Agent identifier (required)"), "conversation": str("Legacy unattributed context (optional)"), "messages": map[string]interface{}{"type": "array", "description": "Role-aware observations with role, content, timestamp and session_id", "items": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"role": str("assistant, user, system or tool"), "content": str("Message content"), "timestamp": str("RFC3339 timestamp"), "session_id": str("Session identifier")}}}, "model_id": str("Current model identifier"), "session_id": str("Session identifier"), "behavioral_metrics": map[string]interface{}{"type": "object", "description": "Optional runtime metrics object"}}),
-		text("recall", "Compose MIRA's identity and relevant MIRA memories inside one bounded token budget.", map[string]interface{}{"agent_id": str("Agent identifier (required)"), "context": str("Current conversation context"), "budget": num("Maximum identity context tokens")}),
-		text("drift", "Measure identity drift across immutable MIRA identity versions.", map[string]interface{}{"agent_id": str("Agent identifier (required)"), "window": num("Number of versions")}),
-		text("swap", "Record a model transition and generate bounded identity continuity reinforcement.", map[string]interface{}{"agent_id": str("Agent identifier (required)"), "from_model": str("Previous model"), "to_model": str("New model")}),
-		text("status", "Return the current MIRA identity summary for an agent.", map[string]interface{}{"agent_id": str("Agent identifier (required)")}),
-		text("history", "Return immutable MIRA identity versions for an agent.", map[string]interface{}{"agent_id": str("Agent identifier (required)"), "limit": num("Maximum versions")}),
-		text("update", "Apply a natural-language identity directive as a new immutable MIRA version.", map[string]interface{}{"agent_id": str("Agent identifier (required)"), "directive": str("Directive in French or English"), "reason": str("Reason for the change")}),
-		text("patch", "Apply explicit bounded identity fields as a new immutable MIRA version.", map[string]interface{}{"agent_id": str("Agent identifier (required)"), "reason": str("Reason for the change"), "enthusiasm_level": num("0 to 1"), "formality_level": num("0 to 1"), "humor_level": num("0 to 1"), "empathy_level": num("0 to 1"), "technical_depth": num("0 to 1"), "directness_level": num("0 to 1"), "vocabulary_richness": num("0 to 1"), "metaphor_usage": num("0 to 1"), "uses_emojis": map[string]string{"type": "boolean"}, "uses_markdown": map[string]string{"type": "boolean"}, "sentence_structure": str("concise, elaborate, balanced, punchy or flowing")}),
+		text("capture", "Capture and version MIRA's built-in identity from structured role-aware messages. Only assistant messages update normative identity; legacy conversation is unattributed.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)"), "conversation": str("Legacy unattributed context (optional)"), "messages": map[string]interface{}{schemaFieldType: "array", schemaFieldDescription: "Role-aware observations with role, content, timestamp and session_id", "items": map[string]interface{}{schemaFieldType: schemaTypeObject, "properties": map[string]interface{}{"role": str("assistant, user, system or tool"), "content": str("Message content"), "timestamp": str("RFC3339 timestamp"), "session_id": str("Session identifier")}}}, "model_id": str("Current model identifier"), "session_id": str("Session identifier"), "behavioral_metrics": map[string]interface{}{schemaFieldType: schemaTypeObject, schemaFieldDescription: "Optional runtime metrics object"}}),
+		text("recall", "Compose MIRA's identity and relevant MIRA memories inside one bounded token budget.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)"), "context": str("Current conversation context"), "budget": num("Maximum identity context tokens")}),
+		text("drift", "Measure identity drift across immutable MIRA identity versions.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)"), "window": num("Number of versions")}),
+		text("swap", "Record a model transition and generate bounded identity continuity reinforcement.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)"), "from_model": str("Previous model"), "to_model": str("New model")}),
+		text("status", "Return the current MIRA identity summary for an agent.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)")}),
+		text("history", "Return immutable MIRA identity versions for an agent.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)"), "limit": num("Maximum versions")}),
+		text("update", "Apply a natural-language identity directive as a new immutable MIRA version.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)"), "directive": str("Directive in French or English"), fieldReason: str("Reason for the change")}),
+		text("patch", "Apply explicit bounded identity fields as a new immutable MIRA version.", map[string]interface{}{fieldAgentID: str("Agent identifier (required)"), fieldReason: str("Reason for the change"), fieldEnthusiasmLevel: num("0 to 1"), fieldFormalityLevel: num("0 to 1"), fieldHumorLevel: num("0 to 1"), fieldEmpathyLevel: num("0 to 1"), fieldTechnicalDepth: num("0 to 1"), fieldDirectnessLevel: num("0 to 1"), fieldVocabularyRichness: num("0 to 1"), fieldMetaphorUsage: num("0 to 1"), "uses_emojis": map[string]string{schemaFieldType: "boolean"}, "uses_markdown": map[string]string{schemaFieldType: "boolean"}, "sentence_structure": str("concise, elaborate, balanced, punchy or flowing")}),
 	}
 }
 
@@ -49,7 +57,7 @@ func (c *Controller) Call(ctx context.Context, name string, args map[string]inte
 	if c == nil || c.runtime == nil {
 		return nil, fmt.Errorf("soul identity is not initialized")
 	}
-	agentID, err := requiredString(args, "agent_id")
+	agentID, err := requiredString(args, fieldAgentID)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +152,7 @@ func (c *Controller) Call(ctx context.Context, name string, args map[string]inte
 		if err != nil {
 			return nil, err
 		}
-		reason, _ := args["reason"].(string)
+		reason, _ := args[fieldReason].(string)
 		_, result, err := c.runtime.Update(ctx, agentID, directive, reason)
 		if err != nil {
 			return nil, err
@@ -153,11 +161,11 @@ func (c *Controller) Call(ctx context.Context, name string, args map[string]inte
 	case "patch":
 		patch := map[string]interface{}{}
 		for key, value := range args {
-			if key != "agent_id" && key != "reason" {
+			if key != fieldAgentID && key != fieldReason {
 				patch[key] = value
 			}
 		}
-		reason, _ := args["reason"].(string)
+		reason, _ := args[fieldReason].(string)
 		_, result, err := c.runtime.Patch(ctx, agentID, patch, reason)
 		if err != nil {
 			return nil, err

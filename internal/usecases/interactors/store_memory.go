@@ -95,15 +95,7 @@ func ValidateContentLength(content string, maxContentLength int) error {
 }
 
 // StoreMemoryOutput contains the output of storing a memory
-type StoreMemoryOutput struct {
-	FingerprintID string `json:"fingerprint_id"`
-	VerbatimID    string `json:"verbatim_id"`
-	Type          string `json:"type"`
-	Kind          string `json:"kind"`
-	FactCount     int    `json:"fact_count"`
-	TokenCount    int    `json:"token_count"`
-	ModelHash     string `json:"model_hash"`
-}
+type StoreMemoryOutput = ports.StoredMemory
 
 // StoreMemory implements the store memory use case
 type StoreMemory struct {
@@ -199,24 +191,6 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 		return nil, fmt.Errorf("invalid metrics: %w", err)
 	}
 
-	// 0. Exact deduplication — if an identical verbatim already exists, return it
-	if exactStore, ok := uc.vectorStore.(interface {
-		SearchExact(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error)
-	}); ok && input.Provenance == nil {
-		exact, err := exactStore.SearchExact(ctx, input.Content, 1, &input.Wing, input.Room)
-		if err == nil && len(exact) > 0 && exact[0].Memory != nil && exact[0].Verbatim != nil {
-			return &StoreMemoryOutput{
-				FingerprintID: exact[0].Memory.ID.String(),
-				VerbatimID:    exact[0].Verbatim.ID.String(),
-				Type:          string(exact[0].Memory.Type),
-				Kind:          string(exact[0].Verbatim.Kind),
-				FactCount:     exact[0].Memory.FactCount,
-				TokenCount:    exact[0].Verbatim.TokenCount,
-				ModelHash:     exact[0].Memory.ModelHash,
-			}, nil
-		}
-	}
-
 	// 1. Create verbatim
 	verbatim := entities.NewVerbatim(input.Content, input.Wing, input.Room)
 	if input.Provenance != nil {
@@ -252,6 +226,18 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 	tx, err := uc.repository.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+
+	existing, err := uc.repository.ClaimMemoryTx(ctx, tx, verbatim, fp, ports.CaptureMemory)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("failed to claim memory identity: %w", err)
+	}
+	if existing != nil {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("failed to commit capture: %w", err)
+		}
+		return existing, nil
 	}
 
 	// Store T0
@@ -309,6 +295,7 @@ func (uc *StoreMemory) Execute(ctx context.Context, input StoreMemoryInput) (*St
 	if uc.autoCompressEnabled &&
 		fp.Type == valueobjects.TypeSessionNote &&
 		verbatim.TokenCount >= uc.autoCompressMinTok {
+		//nolint:gosec // G118: persist the derived summary even if the caller disconnects after the memory commit.
 		go func(id uuid.UUID, content string, tokenCount int) {
 			summary := CompressText(content)
 			summaryTokens := EstimateSummaryTokens(summary)

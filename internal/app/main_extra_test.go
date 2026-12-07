@@ -184,8 +184,8 @@ func TestApplicationMCPServerPreservesAllToolDefinitions(t *testing.T) {
 		t.Fatalf("tools/list result type = %T", got)
 	}
 	want := append(controller.ToolDefinitions(), soul.ToolDefinitions()...)
-	if len(want) != 22 {
-		t.Fatalf("baseline tool definition count = %d, want 22", len(want))
+	if len(want) != 23 {
+		t.Fatalf("baseline tool definition count = %d, want 23", len(want))
 	}
 	if !reflect.DeepEqual(result.Tools, want) {
 		t.Fatalf("proxy MCP server changed registered tool definitions")
@@ -208,7 +208,7 @@ func TestMinimalMCPProfileHidesOnlySoulToolDefinitions(t *testing.T) {
 		t.Fatalf("tools/list result type = %T", got)
 	}
 	want := controller.ToolDefinitions()
-	if len(want) != 14 || len(result.Tools) != len(want) {
+	if len(want) != 15 || len(result.Tools) != len(want) {
 		t.Fatalf("minimal profile tools = %d, want %d MIRA tools", len(result.Tools), len(want))
 	}
 	if !reflect.DeepEqual(result.Tools, want) {
@@ -247,7 +247,10 @@ func TestMCPCallWaitsForExclusiveMaintenanceWithoutSoulTools(t *testing.T) {
 	}
 	application.operationMu.Unlock()
 	select {
-	case <-done:
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "wing is required") {
+			t.Fatalf("MCP operation after maintenance returned %v, want the expected missing-wing validation error", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("MCP operation remained blocked after maintenance completed")
 	}
@@ -964,7 +967,11 @@ func TestMetricsHealthHostAuthAndNoTokenInLogs(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	defer slog.SetDefault(old)
 	a.initMetrics()
-	defer a.metricsServer.Shutdown(context.Background())
+	defer func() {
+		if err := a.metricsServer.Shutdown(context.Background()); err != nil {
+			t.Errorf("shut down metrics server: %v", err)
+		}
+	}()
 	for _, path := range []string{"/metrics", "/health/live"} {
 		for _, tc := range []struct {
 			host, origin, token string

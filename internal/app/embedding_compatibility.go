@@ -117,7 +117,12 @@ type compatibilityGuardedEmbedder struct {
 }
 
 type compatibilityGuardedExtractor struct {
-	inner         ports.Extractor
+	inner interface {
+		ports.FingerprintExtractor
+		ports.Embedder
+		ports.CausalRelationDetector
+		ports.Summarizer
+	}
 	queryEmbedder ports.Embedder
 	state         *embeddingCompatibilityState
 }

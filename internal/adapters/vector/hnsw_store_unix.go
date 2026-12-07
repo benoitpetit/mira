@@ -117,7 +117,7 @@ func (h *HNSWStore) newGraph() *hnsw.Graph[node] {
 	graph.Ml = h.options.Ml
 	graph.EfSearch = h.options.EfSearch
 	graph.Distance = hnsw.DistanceFunc(util.CosineDistance)
-	graph.Rng = mathrand.New(mathrand.NewSource(h.options.Seed))
+	graph.Rng = mathrand.New(mathrand.NewSource(h.options.Seed)) //nolint:gosec // G404: graph construction is seeded to keep index generation reproducible.
 	return graph
 }
 
@@ -322,6 +322,16 @@ func (h *HNSWStore) batchGetCandidates(ctx context.Context, ids []uuid.UUID, win
 	return h.store.GetCandidatesWithEmbeddings(ctx, ids, wing, room)
 }
 
+// GetCausalCandidates hydrates causal neighbors, including contested evidence
+// intentionally excluded from the active vector graph.
+func (h *HNSWStore) GetCausalCandidates(ctx context.Context, ids []uuid.UUID) ([]*entities.Candidate, error) {
+	hydrator, ok := h.store.(ports.CausalCandidateHydrator)
+	if !ok {
+		return nil, nil
+	}
+	return hydrator.GetCausalCandidates(ctx, ids)
+}
+
 // AddCandidate implements VectorStore
 func (h *HNSWStore) AddCandidate(ctx context.Context, c *entities.Candidate) error {
 	if c == nil || c.Verbatim == nil {
@@ -405,6 +415,17 @@ func (h *HNSWStore) BuildFromStore(ctx context.Context) error {
 
 	embeddings, err := h.store.GetAllEmbeddings(ctx)
 	if err != nil {
+		// A failed rebuild must never leave the previous graph marked ready:
+		// after a committed consolidation or revocation it would keep serving
+		// stale vectors until a manual reindex. Reset like the mismatch path
+		// below, so Search reports "HNSW index not ready" and the fallback
+		// vector store switches to SQL-backed search.
+		h.graph = h.newGraph()
+		h.idToUUID = make(map[string]uuid.UUID)
+		h.uuidToID = make(map[uuid.UUID]string)
+		h.nextID = 0
+		h.ready = false
+		log.Printf("[Vector] BuildFromStore failed: %v; index reset and marked not ready", err)
 		return fmt.Errorf("failed to query embeddings: %w", err)
 	}
 
@@ -479,6 +500,27 @@ func (h *HNSWStore) Stats() int {
 	return h.graph.Len()
 }
 
+// CompareEmbeddingIDs returns distinct authoritative IDs missing from the
+// index and distinct indexed IDs absent from the authoritative store.
+func (h *HNSWStore) CompareEmbeddingIDs(authoritativeIDs []uuid.UUID) (missing, orphaned int) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	authoritative := make(map[uuid.UUID]struct{}, len(authoritativeIDs))
+	for _, id := range authoritativeIDs {
+		authoritative[id] = struct{}{}
+		if _, indexed := h.uuidToID[id]; !indexed {
+			missing++
+		}
+	}
+	for id := range h.uuidToID {
+		if _, exists := authoritative[id]; !exists {
+			orphaned++
+		}
+	}
+	return missing, orphaned
+}
+
 func (h *HNSWStore) getNextID() string {
 	id := fmt.Sprintf("node_%d", h.nextID)
 	h.nextID++
@@ -495,6 +537,8 @@ type hnswNodeData struct {
 	UUID      string    // UUID original
 	Embedding []float32 // Vecteur
 }
+
+const hnswIndexFormatVersion = "1.0"
 
 // hnswIndexData represents the complete data to persist
 type hnswIndexData struct {
@@ -516,6 +560,9 @@ func (h *HNSWStore) Save() error {
 
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if err := h.validateExistingIndexEncryption(); err != nil {
+		return err
+	}
 
 	// Prepare mapping data
 	uuidToID := make(map[string]string)
@@ -547,7 +594,7 @@ func (h *HNSWStore) Save() error {
 
 	// Build complete data structure
 	data := hnswIndexData{
-		Version:   "1.0",
+		Version:   hnswIndexFormatVersion,
 		Dimension: h.dimension,
 		ModelHash: h.modelHash,
 		NodeCount: len(nodes),
@@ -593,6 +640,7 @@ func (h *HNSWStore) Save() error {
 	}
 	hash := sha256.Sum256(written)
 	checksumPath := h.indexPath + ".sha256"
+	//nolint:gosec // G703: checksumPath is derived from the configured index path, matching the index file written above.
 	if err := os.WriteFile(checksumPath, []byte(hex.EncodeToString(hash[:])), 0o600); err != nil {
 		return fmt.Errorf("failed to write checksum file: %w", err)
 	}
@@ -600,6 +648,39 @@ func (h *HNSWStore) Save() error {
 	encrypted := len(h.encryptionKey) == 32
 	log.Printf("[Vector] HNSW index saved: %d vectors, %d mappings, encrypted=%v", data.NodeCount, len(data.UUIDToID), encrypted)
 	return nil
+}
+
+// validateExistingIndexEncryption prevents replacing an encrypted or opaque
+// index with plaintext (or with ciphertext from an unverified key).
+func (h *HNSWStore) validateExistingIndexEncryption() error {
+	raw, err := os.ReadFile(h.indexPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to inspect existing index encryption: %w", err)
+	}
+	if len(h.encryptionKey) == 32 {
+		if _, err := h.decryptAESGCM(raw); err == nil {
+			return nil
+		}
+	}
+	if isPlaintextHNSWIndex(raw) {
+		return nil
+	}
+	return fmt.Errorf("refusing to overwrite an encrypted or unreadable HNSW index without its valid encryption key")
+}
+
+func isPlaintextHNSWIndex(raw []byte) bool {
+	var data hnswIndexData
+	if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&data); err == nil && data.Version == hnswIndexFormatVersion {
+		return true
+	}
+	var legacy struct {
+		UUIDToID map[string]string
+		NextID   int
+	}
+	return gob.NewDecoder(bytes.NewReader(raw)).Decode(&legacy) == nil && legacy.UUIDToID != nil
 }
 
 // Load loads the complete HNSW index from disk (mappings + all nodes with embeddings)
@@ -657,7 +738,7 @@ func (h *HNSWStore) Load() error {
 			return fmt.Errorf("failed to decode index: %w", err)
 		}
 		// Migrate from old format
-		data.Version = "1.0"
+		data.Version = hnswIndexFormatVersion
 		data.UUIDToID = oldData.UUIDToID
 		data.NextID = oldData.NextID
 		data.Dimension = h.dimension
@@ -666,7 +747,7 @@ func (h *HNSWStore) Load() error {
 	}
 
 	// Verify version
-	if data.Version != "1.0" {
+	if data.Version != hnswIndexFormatVersion {
 		return fmt.Errorf("unsupported index version: %s", data.Version)
 	}
 
@@ -804,7 +885,7 @@ func (h *HNSWStore) validateLoadedIndex(data hnswIndexData) error {
 		return fmt.Errorf("index node count mismatch: nodes=%d, mappings=%d", len(data.Nodes), len(data.UUIDToID))
 	}
 
-	expected := make(map[uuid.UUID]struct{}, len(embeddings))
+	expected := make(map[uuid.UUID][]float32, len(embeddings))
 	for _, embedding := range embeddings {
 		if embedding == nil {
 			return fmt.Errorf("authoritative embedding mismatch: nil embedding")
@@ -815,7 +896,7 @@ func (h *HNSWStore) validateLoadedIndex(data hnswIndexData) error {
 		if len(embedding.Vector) != h.dimension {
 			return fmt.Errorf("authoritative embedding dimension mismatch: embedding=%s, got=%d, expected=%d", embedding.ID, len(embedding.Vector), h.dimension)
 		}
-		expected[embedding.ID] = struct{}{}
+		expected[embedding.ID] = embedding.Vector
 	}
 
 	indexed := make(map[uuid.UUID]string, len(data.UUIDToID))
@@ -841,6 +922,18 @@ func (h *HNSWStore) validateLoadedIndex(data hnswIndexData) error {
 		nodeIDs[nodeData.ID] = id
 		if mappedID, ok := indexed[id]; !ok || mappedID != nodeData.ID {
 			return fmt.Errorf("index mapping mismatch for embedding %s", id)
+		}
+		authoritative, ok := expected[id]
+		if !ok {
+			return fmt.Errorf("authoritative embedding count mismatch: index contains stale %s", id)
+		}
+		if len(nodeData.Embedding) != len(authoritative) {
+			return fmt.Errorf("authoritative embedding vector mismatch: embedding=%s, indexed dimension=%d, authoritative dimension=%d", id, len(nodeData.Embedding), len(authoritative))
+		}
+		for i, value := range authoritative {
+			if nodeData.Embedding[i] != value {
+				return fmt.Errorf("authoritative embedding vector mismatch: embedding=%s, coordinate=%d", id, i)
+			}
 		}
 	}
 

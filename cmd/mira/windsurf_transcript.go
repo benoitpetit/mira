@@ -23,7 +23,7 @@ func readWindsurfAssistantResponse(path string) (string, error) {
 
 func readWindsurfAssistantResponseFrom(path, transcriptDir string) (string, error) {
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("Windsurf transcript path must be absolute")
+		return "", fmt.Errorf("windsurf transcript path must be absolute")
 	}
 	root, err := filepath.EvalSymlinks(transcriptDir)
 	if err != nil {
@@ -35,7 +35,7 @@ func readWindsurfAssistantResponseFrom(path, transcriptDir string) (string, erro
 	}
 	relative, err := filepath.Rel(root, resolved)
 	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("Windsurf transcript must be inside %q", transcriptDir)
+		return "", fmt.Errorf("windsurf transcript must be inside %q", transcriptDir)
 	}
 
 	file, err := os.Open(resolved)
@@ -48,14 +48,14 @@ func readWindsurfAssistantResponseFrom(path, transcriptDir string) (string, erro
 		return "", fmt.Errorf("inspect Windsurf transcript: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxWindsurfTranscriptBytes {
-		return "", fmt.Errorf("Windsurf transcript must be a regular file no larger than %d bytes", maxWindsurfTranscriptBytes)
+		return "", fmt.Errorf("windsurf transcript must be a regular file no larger than %d bytes", maxWindsurfTranscriptBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxWindsurfTranscriptBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read Windsurf transcript: %w", err)
 	}
 	if len(data) > maxWindsurfTranscriptBytes {
-		return "", fmt.Errorf("Windsurf transcript exceeds %d bytes", maxWindsurfTranscriptBytes)
+		return "", fmt.Errorf("windsurf transcript exceeds %d bytes", maxWindsurfTranscriptBytes)
 	}
 	return parseWindsurfAssistantResponse(data)
 }

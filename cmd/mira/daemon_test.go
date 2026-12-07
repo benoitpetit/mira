@@ -74,10 +74,7 @@ func TestHookUsesDaemonWithoutLoadingApplication(t *testing.T) {
 		return agentbridge.Result{Continue: true, Context: "memory"}, nil
 	}, nil)
 	client := daemon.NewClientWithHTTPClient(address, "secret", &http.Client{Timeout: time.Second, Transport: daemonHandlerRoundTripper{handler}})
-	result, err := forwardAgentEvent(context.Background(), client, want)
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := forwardAgentEvent(context.Background(), client, want)
 	if result.Context != "memory" || !result.Continue {
 		t.Fatalf("hook result = %#v", result)
 	}
@@ -90,10 +87,7 @@ func TestHookDaemonTimeoutFailsOpen(t *testing.T) {
 		return agentbridge.Result{}, ctx.Err()
 	}, nil)
 	client := daemon.NewClientWithHTTPClient(address, "secret", &http.Client{Timeout: 20 * time.Millisecond, Transport: daemonHandlerRoundTripper{handler}})
-	result, err := forwardAgentEvent(context.Background(), client, agentbridge.Event{Client: "codex", EventName: agentbridge.EventPromptSubmit, Role: agentbridge.RoleUser, Content: "decision"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := forwardAgentEvent(context.Background(), client, agentbridge.Event{Client: "codex", EventName: agentbridge.EventPromptSubmit, Role: agentbridge.RoleUser, Content: "decision"})
 	if !result.Continue || result.Context != "" {
 		t.Fatalf("timeout did not fail open: %#v", result)
 	}

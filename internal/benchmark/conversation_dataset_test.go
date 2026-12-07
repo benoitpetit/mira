@@ -78,7 +78,9 @@ func TestDecodeConversationArrayProcessesRecordsIncrementally(t *testing.T) {
 		close(releaseReader)
 	case <-time.After(2 * time.Second):
 		close(releaseReader)
-		<-done
+		if err := <-done; err != nil {
+			t.Errorf("decoder failed while releasing the blocked reader: %v", err)
+		}
 		t.Fatal("decoder did not process the first record before reading the second")
 	}
 	if err := <-done; err != nil {
@@ -105,13 +107,6 @@ func (r *gatedConversationReader) Read(p []byte) (int, error) {
 	if r.pos >= len(r.data) {
 		return 0, io.EOF
 	}
-	limit := len(r.data)
-	if r.pos < r.gate && limit > r.gate {
-		limit = r.gate
-	}
-	if limit-r.pos > 1 {
-		limit = r.pos + 1
-	}
 	p[0] = r.data[r.pos]
 	r.pos++
 	return 1, nil
@@ -132,7 +127,7 @@ func TestLoadLoCoMoConversationFixtures(t *testing.T) {
 		t.Fatal("LoCoMo turns need distinct rooms so exact duplicate turns are not collapsed during ingestion")
 	}
 	if dataset.Judgments[0].MemoryID != "fixture-1/D1:1" {
-		t.Fatalf("evidence mapped to %q, want dialogue turn D1:1", dataset.Judgments[0].MemoryID)
+		t.Fatalf("evidence mapped to %q, want conversation turn D1:1", dataset.Judgments[0].MemoryID)
 	}
 	if err := ValidateDataset(dataset); err != nil {
 		t.Fatalf("adapted LoCoMo dataset is invalid: %v", err)

@@ -189,12 +189,34 @@ type TransactionManager interface {
 	DB() *sql.DB
 }
 
+// StoredMemory identifies the committed T0/T1 pair returned by a store.
+type StoredMemory struct {
+	FingerprintID string `json:"fingerprint_id"`
+	VerbatimID    string `json:"verbatim_id"`
+	Type          string `json:"type"`
+	Kind          string `json:"kind"`
+	FactCount     int    `json:"fact_count"`
+	TokenCount    int    `json:"token_count"`
+	ModelHash     string `json:"model_hash"`
+}
+
+// ClaimMode specifies how to handle an already occupied active identity.
+type ClaimMode int
+
+const (
+	CaptureMemory ClaimMode = iota // Reuse the owner and record a capture.
+	ReplaceMemory                  // Reject the collision; never merge evidence.
+)
+
 // Repository combines all repository interfaces for atomic operations.
 // This is the main interface used by interactors that need comprehensive data access.
 //
 // For interactors that only need specific capabilities, consider using the smaller
 // interfaces (VerbatimRepository, FingerprintRepository, etc.) to reduce coupling.
 type Repository interface {
+	// ClaimMemoryTx reserves the effective identity until commit. On a match,
+	// CaptureMemory returns the owner; ReplaceMemory returns an error.
+	ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint, ClaimMode) (*StoredMemory, error)
 	TransactionManager
 	VerbatimRepository
 	FingerprintRepository

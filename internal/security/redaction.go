@@ -45,11 +45,11 @@ func RedactMetrics(metrics map[string]any) (map[string]any, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
-	var copy map[string]any
-	if err := decoder.Decode(&copy); err != nil {
+	var cloned map[string]any
+	if err := decoder.Decode(&cloned); err != nil {
 		return nil, err
 	}
-	return redactValue(copy).(map[string]any), nil
+	return redactValue(cloned).(map[string]any), nil
 }
 
 func redactValue(value any) any {

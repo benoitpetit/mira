@@ -396,14 +396,14 @@ func (e *NativeExtractor) detectType(content string) valueobjects.MemoryType {
 	return valueobjects.TypeSessionNote
 }
 
-func (e *NativeExtractor) extractStructured(v *entities.Verbatim, _ []Token, entities []string, memType valueobjects.MemoryType) valueobjects.FingerprintData {
+func (e *NativeExtractor) extractStructured(v *entities.Verbatim, _ []Token, extractedEntities []string, memType valueobjects.MemoryType) valueobjects.FingerprintData {
 	content := v.Content
 
 	data := valueobjects.FingerprintData{
 		ID:          v.ID.String(),
 		Type:        string(memType),
 		Date:        v.CreatedAt.Format(time.RFC3339),
-		Entities:    entities,
+		Entities:    extractedEntities,
 		VerbatimRef: "T0:" + v.ID.String(),
 		Custom:      make(map[string]any),
 	}
@@ -466,12 +466,12 @@ func (e *NativeExtractor) extractStructured(v *entities.Verbatim, _ []Token, ent
 	}
 
 	// Subject inference
-	data.Subject = e.inferSubject(content, entities, memType)
+	data.Subject = e.inferSubject(content, extractedEntities, memType)
 
 	return data
 }
 
-func (e *NativeExtractor) inferSubject(content string, entities []string, memType valueobjects.MemoryType) []string {
+func (e *NativeExtractor) inferSubject(content string, extractedEntities []string, memType valueobjects.MemoryType) []string {
 	var subjects []string
 
 	// Try pattern-based extraction first
@@ -484,9 +484,9 @@ func (e *NativeExtractor) inferSubject(content string, entities []string, memTyp
 		}
 	}
 
-	// Use entities as fallback
-	if len(entities) > 0 {
-		for _, entity := range entities {
+	// Use extracted entities as fallback.
+	if len(extractedEntities) > 0 {
+		for _, entity := range extractedEntities {
 			if len(subjects) < 3 {
 				subjects = append(subjects, entity)
 			}
@@ -702,10 +702,10 @@ func isGenericSubject(value string) bool {
 	return false
 }
 
-func truncateEvidence(value string, max int) string {
+func truncateEvidence(value string, maxRunes int) string {
 	runes := []rune(strings.TrimSpace(value))
-	if len(runes) > max {
-		return string(runes[:max])
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes])
 	}
 	return string(runes)
 }

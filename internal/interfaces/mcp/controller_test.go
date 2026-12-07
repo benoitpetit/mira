@@ -4,9 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/benoitpetit/mira/internal/adapters/storage"
+	"github.com/benoitpetit/mira/internal/adapters/vector"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
@@ -324,6 +330,29 @@ func TestHandleRecallSuccess(t *testing.T) {
 	}
 	if !strings.Contains(textContent.Text, "estimated tokens") {
 		t.Errorf("Expected the output to name its approximate budget unit, got: %s", textContent.Text)
+	}
+}
+
+func TestHandleRecallParsesHistoricalAt(t *testing.T) {
+	want := time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC)
+	var got *time.Time
+	mock := &mockRecallMemory{executeFunc: func(_ context.Context, input interactors.RecallMemoryInput) (*interactors.RecallMemoryOutput, error) {
+		got = input.At
+		return &interactors.RecallMemoryOutput{}, nil
+	}}
+	controller := newTestController(func(c *Controller) { c.recallMemory = mock })
+	if _, err := controller.handleRecall(context.Background(), map[string]interface{}{
+		"query": "what was true then", "at": want.Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || !got.Equal(want) {
+		t.Fatalf("historical at = %v, want %s", got, want)
+	}
+	if _, err := controller.handleRecall(context.Background(), map[string]interface{}{
+		"query": "query", "at": "not-a-time",
+	}); err == nil {
+		t.Fatal("invalid historical at timestamp was accepted")
 	}
 }
 
@@ -1880,8 +1909,8 @@ func TestToolDefinitionsDeclareRecallBudgetAsInteger(t *testing.T) {
 		if !ok || budget["type"] != "integer" || budget["minimum"] != 0 || budget["maximum"] != valueobjects.MaxRecallBudget || !strings.Contains(budget["description"].(string), "estimated tokens") {
 			t.Fatalf("recall budget schema = %#v, want integer", tool.InputSchema.Properties["budget"])
 		}
-		if tool.InputSchema.Properties["include_low_confidence"] == nil || tool.InputSchema.Properties["exclude_memory_ids"] == nil {
-			t.Fatal("recall schema is missing confidence or exclusion controls")
+		if tool.InputSchema.Properties["include_low_confidence"] == nil || tool.InputSchema.Properties["exclude_memory_ids"] == nil || tool.InputSchema.Properties["at"] == nil {
+			t.Fatal("recall schema is missing confidence, exclusion, or historical-time controls")
 		}
 		return
 	}
@@ -2053,5 +2082,491 @@ func TestMCPStoreUsesSharedRedactionBoundary(t *testing.T) {
 	provenance, ok := fixture.Memory.Metadata["provenance"].(entities.MemoryProvenance)
 	if !ok || provenance.Source != "mcp" || provenance.Client != "mcp" || provenance.Role != "unknown" {
 		t.Fatalf("provenance: %#v", provenance)
+	}
+}
+
+func TestRevokeConsolidationToolValidatesID(t *testing.T) {
+	c := NewController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	found := false
+	for _, tool := range c.ToolDefinitions() {
+		if tool.Name == "mira_revoke_consolidation" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("mira_revoke_consolidation missing")
+	}
+	_, err := c.Call(context.Background(), "mira_revoke_consolidation", map[string]interface{}{"id": "not-a-uuid"})
+	if err == nil || !strings.Contains(err.Error(), "UUID") {
+		t.Fatalf("expected UUID validation error, got %v", err)
+	}
+}
+
+type roundTripExtractor struct{ onSummarize func() }
+
+func (roundTripExtractor) ExtractPipeline(_ context.Context, v *entities.Verbatim, typ *valueobjects.MemoryType) (*entities.Fingerprint, *entities.Embedding, error) {
+	return entities.NewFingerprint(v.ID, *typ, "test"), entities.NewEmbedding(v.ID, "test", []float32{1, 0}), nil
+}
+func (roundTripExtractor) ModelHash() string { return "test" }
+func (roundTripExtractor) DetectCausalRelations(context.Context, *entities.Fingerprint, []*entities.Fingerprint, string) ([]*entities.CausalEdge, error) {
+	return nil, nil
+}
+func (roundTripExtractor) Encode(context.Context, string) ([]float32, error) {
+	return []float32{1, 0}, nil
+}
+func (e roundTripExtractor) Summarize(context.Context, []string) (string, error) {
+	if e.onSummarize != nil {
+		e.onSummarize()
+	}
+	return "combined", nil
+}
+
+func TestMCPConsolidationRevocationRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db.sqlite"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	vs := vector.NewBruteForceVectorStore(repo)
+	var ids []uuid.UUID
+	for _, content := range []string{"first source", "second source"} {
+		v := entities.NewVerbatim(content, "wing", nil)
+		fp := entities.NewFingerprint(v.ID, valueobjects.TypeSessionNote, "test")
+		emb := entities.NewEmbedding(v.ID, "test", []float32{1, 0})
+		if err := repo.StoreVerbatim(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.StoreFingerprint(ctx, fp); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.StoreEmbedding(ctx, emb); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, v.ID)
+	}
+	c := NewController(nil, nil, nil, nil, nil, nil, nil, nil, repo, nil, nil, nil, interactors.NewConsolidateMemories(repo, vs, nil, roundTripExtractor{})).WithRevokeConsolidation(interactors.NewRevokeConsolidation(repo, vs))
+	if _, err := c.Call(ctx, "mira_consolidate", map[string]interface{}{"wing": "wing"}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := repo.GetVerbatimByID(ctx, ids[0])
+	if err != nil || source.SupersededBy == nil {
+		t.Fatalf("source not superseded: %+v %v", source, err)
+	}
+	synthesisID := *source.SupersededBy
+	fp, err := repo.GetFingerprintByVerbatimID(ctx, synthesisID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Call(ctx, "mira_revoke_consolidation", map[string]interface{}{"id": fp.ID.String()}); err != nil {
+		t.Fatalf("revoke fingerprint: %v", err)
+	}
+	candidates, err := vs.Search(ctx, []float32{1, 0}, 10, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[uuid.UUID]bool{}
+	for _, candidate := range candidates {
+		got[candidate.Verbatim.ID] = true
+	}
+	for _, id := range ids {
+		if !got[id] {
+			t.Errorf("restored source %s absent from vector recall candidates", id)
+		}
+	}
+	if got[synthesisID] {
+		t.Error("revoked synthesis remains in recall candidates")
+	}
+	if _, err := c.Call(ctx, "mira_revoke_consolidation", map[string]interface{}{"id": synthesisID.String()}); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+}
+
+func TestConsolidationRejectsStaleSourcesWithoutGhost(t *testing.T) {
+	for _, mutation := range []string{"content", "superseded", "fingerprint"} {
+		t.Run(mutation, func(t *testing.T) {
+			ctx := context.Background()
+			repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer repo.Close()
+			var ids []uuid.UUID
+			for _, content := range []string{"one", "two"} {
+				v := entities.NewVerbatim(content, "wing", nil)
+				if err := repo.StoreVerbatim(ctx, v); err != nil {
+					t.Fatal(err)
+				}
+				if err := repo.StoreFingerprint(ctx, entities.NewFingerprint(v.ID, valueobjects.TypeSessionNote, "test")); err != nil {
+					t.Fatal(err)
+				}
+				if err := repo.StoreEmbedding(ctx, entities.NewEmbedding(v.ID, "test", []float32{1, 0})); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, v.ID)
+			}
+			extract := roundTripExtractor{onSummarize: func() {
+				switch mutation {
+				case "content":
+					_, err = repo.DB().ExecContext(ctx, "UPDATE verbatim SET content=? WHERE id=?", "changed", ids[0][:])
+				case "fingerprint":
+					_, err = repo.DB().ExecContext(ctx, "UPDATE fingerprints SET id=? WHERE verbatim_id=?", uuid.New().String(), ids[0][:])
+				default:
+					other := uuid.New()
+					err = repo.SetVerbatimLifecycle(ctx, ids[0], entities.LifecycleSuperseded, &other)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}}
+			_, err = interactors.NewConsolidateMemories(repo, vector.NewBruteForceVectorStore(repo), nil, extract).Execute(ctx, interactors.ConsolidateMemoriesInput{Wing: "wing"})
+			if err == nil {
+				t.Fatal("stale source accepted")
+			}
+			var count int
+			if err := repo.DB().QueryRowContext(ctx, "SELECT count(*) FROM verbatim").Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != 2 {
+				t.Fatalf("ghost synthesis persisted: %d rows", count)
+			}
+			other, err := repo.GetVerbatimByID(ctx, ids[1])
+			if err != nil || other.LifecycleState != entities.LifecycleActive {
+				t.Fatalf("other source changed: %+v %v", other, err)
+			}
+		})
+	}
+}
+
+func TestMCPRevocationRejectsRedirectedSource(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	v := entities.NewVerbatim("source", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{v.ID.String()}
+	for _, item := range []*entities.Verbatim{v, synth} {
+		if err = repo.StoreVerbatim(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreFingerprint(ctx, entities.NewFingerprint(item.ID, valueobjects.TypeFact, "test")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := uuid.New()
+	if err = repo.SetVerbatimLifecycle(ctx, v.ID, entities.LifecycleSuperseded, &other); err != nil {
+		t.Fatal(err)
+	}
+	c := NewController(nil, nil, nil, nil, nil, nil, nil, nil, repo, nil, nil, nil, nil).WithRevokeConsolidation(interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo)))
+	if _, err = c.Call(ctx, "mira_revoke_consolidation", map[string]interface{}{"id": synth.ID.String()}); err == nil {
+		t.Fatal("redirected source accepted")
+	}
+	got, err := repo.GetVerbatimByID(ctx, v.ID)
+	if err != nil || got.SupersededBy == nil || *got.SupersededBy != other {
+		t.Fatalf("redirected source changed: %+v %v", got, err)
+	}
+}
+
+func TestConcurrentConsolidationLeavesNoGhost(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	for _, content := range []string{"one", "two"} {
+		v := entities.NewVerbatim(content, "wing", nil)
+		if err := repo.StoreVerbatim(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.StoreFingerprint(ctx, entities.NewFingerprint(v.ID, valueobjects.TypeSessionNote, "test")); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.StoreEmbedding(ctx, entities.NewEmbedding(v.ID, "test", []float32{1, 0})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready := make(chan struct{}, 2)
+	release := make(chan struct{})
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			extract := roundTripExtractor{onSummarize: func() { ready <- struct{}{}; <-release }}
+			_, err := interactors.NewConsolidateMemories(repo, vector.NewBruteForceVectorStore(repo), nil, extract).Execute(ctx, interactors.ConsolidateMemoriesInput{Wing: "wing"})
+			results <- err
+		}()
+	}
+	<-ready
+	<-ready
+	close(release)
+	err1, err2 := <-results, <-results
+	if err1 != nil && err2 != nil {
+		t.Fatalf("both consolidations failed: %v / %v", err1, err2)
+	}
+	var total, active, superseded int
+	if err = repo.DB().QueryRowContext(ctx, "SELECT count(*),sum(CASE WHEN lifecycle_state='active' THEN 1 ELSE 0 END),sum(CASE WHEN lifecycle_state='superseded' THEN 1 ELSE 0 END) FROM verbatim").Scan(&total, &active, &superseded); err != nil {
+		t.Fatal(err)
+	}
+	if total != 3 || active != 1 || superseded != 2 {
+		t.Fatalf("unexpected lifecycle rows total=%d active=%d superseded=%d; errors %v / %v", total, active, superseded, err1, err2)
+	}
+}
+
+func TestRevocationRetryDoesNotTouchMovedSource(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	v := entities.NewVerbatim("source", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{v.ID.String()}
+	for _, item := range []*entities.Verbatim{v, synth} {
+		if err = repo.StoreVerbatim(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreFingerprint(ctx, entities.NewFingerprint(item.ID, valueobjects.TypeFact, "test")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, v.ID, entities.LifecycleSuperseded, &synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	uc := interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo))
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	other := uuid.New()
+	if err = repo.SetVerbatimLifecycle(ctx, v.ID, entities.LifecycleSuperseded, &other); err != nil {
+		t.Fatal(err)
+	}
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatalf("retry should only repair the index: %v", err)
+	}
+	got, err := repo.GetVerbatimByID(ctx, v.ID)
+	if err != nil || got.SupersededBy == nil || *got.SupersededBy != other {
+		t.Fatalf("moved source changed: %+v %v", got, err)
+	}
+}
+
+func TestRevocationAcceptsIndependentlyContestedSynthesis(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	v := entities.NewVerbatim("source", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{v.ID.String()}
+	for _, item := range []*entities.Verbatim{v, synth} {
+		if err = repo.StoreVerbatim(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreFingerprint(ctx, entities.NewFingerprint(item.ID, valueobjects.TypeFact, "test")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, v.ID, entities.LifecycleSuperseded, &synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, synth.ID, entities.LifecycleContested, nil); err != nil {
+		t.Fatal(err)
+	}
+	uc := interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo))
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatalf("contested synthesis should be revocable: %v", err)
+	}
+	got, err := repo.GetVerbatimByID(ctx, v.ID)
+	if err != nil || got.LifecycleState != entities.LifecycleActive {
+		t.Fatalf("source not restored: %+v %v", got, err)
+	}
+	got, err = repo.GetVerbatimByID(ctx, synth.ID)
+	if err != nil || got.LifecycleState != entities.LifecycleContested || got.Metadata["consolidation_revoked"] != true {
+		t.Fatalf("synthesis evidence or revocation marker lost: %+v %v", got, err)
+	}
+	if err = uc.Execute(ctx, synth.ID); err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+}
+
+func TestRevocationRestoresEligibleSourceAndReportsMovedSource(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	a := entities.NewVerbatim("eligible", "wing", nil)
+	b := entities.NewVerbatim("moved", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{a.ID.String(), b.ID.String()}
+	for _, v := range []*entities.Verbatim{a, b, synth} {
+		if err = repo.StoreVerbatim(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := uuid.New()
+	if err = repo.SetVerbatimLifecycle(ctx, a.ID, entities.LifecycleSuperseded, &synth.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.SetVerbatimLifecycle(ctx, b.ID, entities.LifecycleSuperseded, &other); err != nil {
+		t.Fatal(err)
+	}
+	err = interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo)).Execute(ctx, synth.ID)
+	if err == nil || !strings.Contains(err.Error(), "committed") || !strings.Contains(err.Error(), b.ID.String()) {
+		t.Errorf("expected committed partial outcome identifying skipped source, got %v", err)
+	}
+	got, e := repo.GetVerbatimByID(ctx, a.ID)
+	if e != nil || got.LifecycleState != entities.LifecycleActive {
+		t.Errorf("eligible source not restored: %+v %v", got, e)
+	}
+	got, e = repo.GetVerbatimByID(ctx, b.ID)
+	if e != nil || got.SupersededBy == nil || *got.SupersededBy != other {
+		t.Errorf("moved source overwritten: %+v %v", got, e)
+	}
+}
+
+type gatedRebuildStore struct {
+	*vector.HNSWStore
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (g *gatedRebuildStore) Rebuild(ctx context.Context) error {
+	if g.calls.Add(1) == 1 {
+		close(g.entered)
+		<-g.release
+	}
+	return g.HNSWStore.Rebuild(ctx)
+}
+
+func TestConcurrentConsolidationRevocationRebuildsAuthoritativeIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("HNSW persistence is not supported on Windows")
+	}
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	var ids []uuid.UUID
+	for _, content := range []string{"one", "two"} {
+		v := entities.NewVerbatim(content, "wing", nil)
+		if err = repo.StoreVerbatim(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreFingerprint(ctx, entities.NewFingerprint(v.ID, valueobjects.TypeSessionNote, "test")); err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.StoreEmbedding(ctx, entities.NewEmbedding(v.ID, "test", []float32{1, 0})); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, v.ID)
+	}
+	h, err := vector.NewHNSWStore(repo, 2, "", vector.DefaultHNSWOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.BuildFromStore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gated := &gatedRebuildStore{HNSWStore: h, entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, e := interactors.NewConsolidateMemories(repo, gated, nil, roundTripExtractor{}).Execute(ctx, interactors.ConsolidateMemoriesInput{Wing: "wing"})
+		done <- e
+	}()
+	<-gated.entered
+	source, err := repo.GetVerbatimByID(ctx, ids[0])
+	if err != nil || source.SupersededBy == nil {
+		close(gated.release)
+		t.Fatalf("missing synthesis: %+v %v", source, err)
+	}
+	synthesisID := *source.SupersededBy
+	err = interactors.NewRevokeConsolidation(repo, gated).Execute(ctx, synthesisID)
+	close(gated.release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	results, err := h.Search(ctx, []float32{1, 0}, 10, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[uuid.UUID]bool{}
+	for _, c := range results {
+		got[c.Verbatim.ID] = true
+	}
+	for _, id := range ids {
+		if !got[id] {
+			t.Errorf("restored source missing: %s", id)
+		}
+	}
+	if got[synthesisID] {
+		t.Fatal("revoked synthesis present")
+	}
+	if h.Stats() != 2 {
+		t.Fatalf("HNSW graph has %d nodes, expected two sources", h.Stats())
+	}
+}
+
+func TestRevocationReportsAlreadyActiveSourceBeforeFirstRevocation(t *testing.T) {
+	ctx := context.Background()
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	v := entities.NewVerbatim("source", "wing", nil)
+	synth := entities.NewVerbatim("synthesis", "wing", nil)
+	synth.Metadata["consolidated_from"] = []string{v.ID.String()}
+	for _, item := range []*entities.Verbatim{v, synth} {
+		if err = repo.StoreVerbatim(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = interactors.NewRevokeConsolidation(repo, vector.NewBruteForceVectorStore(repo)).Execute(ctx, synth.ID); err == nil {
+		t.Fatal("source not owned by synthesis was accepted")
+	}
+	got, err := repo.GetVerbatimByID(ctx, synth.ID)
+	if err != nil || got.LifecycleState != entities.LifecycleContested {
+		t.Fatalf("synthesis revocation not committed: %+v %v", got, err)
+	}
+}
+
+func TestMCPStoreRetry(t *testing.T) {
+	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "mcp.db"), storage.DefaultSQLiteOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	extractor := testsupport.New()
+	defer extractor.Cleanup()
+	store := interactors.NewStoreMemory(repo, extractor, nil, vector.NewBruteForceVectorStore(repo), nil, nil)
+	c := newTestController(func(c *Controller) { c.storeMemory = store })
+	args := map[string]any{"content": "a retryable MCP memory", "wing": "test"}
+	first, err := c.handleStore(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.handleStore(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Content[0] != second.Content[0] {
+		t.Fatalf("retry returned a different memory: %v / %v", first.Content, second.Content)
+	}
+	var events int
+	if err := repo.DB().QueryRow(`SELECT COUNT(*) FROM memory_provenance p JOIN verbatim v ON v.id=p.verbatim_id WHERE json_extract(provenance,'$.source')='mcp'`).Scan(&events); err != nil || events != 2 {
+		t.Fatalf("MCP events: %d, %v", events, err)
 	}
 }

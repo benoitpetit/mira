@@ -26,6 +26,12 @@
 > [docs/LICENSING.md](docs/LICENSING.md). MIRA n'est pas un logiciel open
 > source au sens de l'OSI.
 
+> **État du code et des releases :** le badge de version et l’installateur
+> désignent la dernière release publiée du core, v0.9.1. Le code checkouté peut
+> contenir des changements ultérieurs non publiés ; sauf mention contraire, la
+> documentation du code décrit ce checkout. Ces changements ne constituent pas
+> une release.
+
 > **Financement :** les donations sont actuellement la seule source de revenus
 > de la maintenance de MIRA. Le projet évolue au rythme des donations et des
 > priorités du mainteneur. Une donation ne donne aucun droit commercial, support
@@ -132,7 +138,7 @@ Les deux sont dérivés atomiquement et stockés aux côtés du verbatim origina
 ### Recall
 
 ```
-Requête  →  Embed  →  HNSW top-100 + plein texte du backend  →  Fusion RRF  →  Scoring CBA  →  Sélection gloutonne
+Requête → Facettes d’intention → Expansion préservant l’intention → Recherche dense et lexicale → RRF → Clustering → Filtre de confiance → CBA adapté au besoin → Rendu adaptatif
 ```
 
 Le sélecteur CBA choisit gloutonnement le candidat ayant le meilleur score courant par coût estimé, puis utilise sa représentation la plus riche qui tient dans le budget restant. Le coût repose sur une estimation locale, pas sur le tokenizer d'un modèle précis, et cette heuristique ne garantit pas une sélection optimale globale.
@@ -278,7 +284,12 @@ Requête → Expansion → Dense (HNSW) + Lexical (plein texte du backend) → F
 
 ### 1. Expansion de requête
 
-MIRA génère des variantes de requête (texte nettoyé, texte sans mots vides et termes clés), puis moyenne leurs embeddings. Cela peut aider lorsque les formulations diffèrent ; la recherche entre langues dépend du modèle d’embedding configuré et n’est pas garantie.
+MIRA classe de manière déterministe des facettes indépendantes : négation,
+cause, comparaison, obligation, décision, identité et temporalité. Elle génère
+des variantes nettoyées et centrées sur les mots-clés, puis moyenne leurs
+embeddings. Une requête négative conserve sa formulation ; les autres variantes
+ne sont gardées que si elles préservent les facettes détectées. Le rappel entre
+langues dépend du modèle d'embedding configuré et n'est pas garanti.
 
 ### 2. Recherche hybride (Dense + Lexicale)
 
@@ -288,7 +299,7 @@ MIRA génère des variantes de requête (texte nettoyé, texte sans mots vides e
 
 ### 3. Clustering à la recherche
 
-Les candidats sont regroupés par cosine similarity ≥ 0.88. Les quasi-doublons sont fusionnés vers leur meilleur représentant, évitant de gaspiller le budget sur des mémoires redondantes.
+Les candidats sont regroupés par cosine similarity ≥ 0.88. Chaque groupe conserve jusqu'à deux représentants pour limiter les doublons tout en préservant les alternatives utiles.
 
 ### 4. Récupération par tags
 
@@ -308,7 +319,19 @@ Le seuil est borné entre 0.15 (plancher) et 0.75 (plafond). Avec moins de trois
 valeurs, il vaut 0.3. Si tous les candidats sont filtrés, le rappel peut ne rien
 retourner ; `include_low_confidence` est une option exploratoire explicite.
 
-### 6. Reranker heuristique (optionnel)
+### 6. Rappel adapté au besoin et causalité
+
+Les facettes détectées orientent un ajustement de score borné à partir des
+champs structurés des mémoires (par exemple les raisons pour une question
+causale, les alternatives rejetées pour une comparaison, ou les dates de
+validité pour une question temporelle). Ce signal classe les résultats sans
+les filtrer à lui seul. Pour les questions causales, de décision ou
+d’obligation, le rappel peut explorer jusqu’à trois niveaux du graphe, avec une
+limite de 24 candidats supplémentaires. Les éléments contradictoires ou
+contestés peuvent être rendus avec un contexte de conflit explicite ; les
+mémoires archivées ou remplacées restent exclues du rappel ordinaire.
+
+### 7. Reranker heuristique (optionnel)
 
 Un reranker léger 100% Go combine signaux sémantiques et lexicaux :
 
@@ -318,11 +341,11 @@ Un reranker léger 100% Go combine signaux sémantiques et lexicaux :
 
 Mélange : `0.7 × sémantique + 0.3 × rerank`
 
-### 7. Vector Store de fallback
+### 8. Vector Store de fallback
 
 Si HNSW n'est pas encore prêt (ex. reconstruction depuis zéro), un wrapper transparent redirige la recherche vectorielle vers un parcours exhaustif du dépôt SQL configuré (SQLite ou PostgreSQL). Sous Windows, ce parcours exhaustif est utilisé car HNSW n'y est pas disponible. Il préserve le rappel, avec un coût qui augmente avec le nombre de souvenirs.
 
-### 8. Compression contextuelle
+### 9. Compression contextuelle
 
 Compression contextuelle à base de règles pour les verbatims `session_note`. Le texte résumé est stocké aux côtés de l'original et surfaced par le moteur de recall quand le budget de tokens est trop serré pour le verbatim complet.
 
@@ -576,6 +599,11 @@ unzip mira-windows-amd64.exe.zip
 ./mira optimize --file history.json --budget 2000
 ./mira optimize --file history.json --stats-only
 
+# Mettre à jour MIRA vers la dernière release GitHub (vérifie SHA256SUMS, redémarre le daemon)
+./mira update
+./mira update --check
+./mira update --version 0.9.2
+
 # Mesurer la couverture des éléments attendus après compression (tableau JSON de chaînes)
 ./mira optimize --file history.json --assertions expected-evidence.json --stats-only
 
@@ -598,7 +626,7 @@ cursor-agent --output-format stream-json "Résume la décision de base de donné
 
 ### 4. Export & Import
 
-MIRA supporte la portabilité complète des données. Vos mémoires vous appartiennent.
+JSON, Markdown et Mem0 transfèrent le contenu des mémoires et certaines métadonnées ; ils ne constituent pas une sauvegarde complète de la base. Pour une restauration intégrale (état SQL, vecteurs et modèles), utilisez les scripts de sauvegarde cohérente et de restauration ci-dessous.
 
 #### Export
 
@@ -1106,6 +1134,7 @@ L’endpoint `/openapi.json` et les fichiers statiques du dashboard restent publ
 | `POST` | `/api/v1/memories/recall` | Recall de contexte (pipeline CBA complet) |
 | `POST` | `/api/v1/memories/search` | Recherche sémantique vectorielle |
 | `POST` | `/api/v1/memories/consolidate` | Consolider les mémoires redondantes |
+| `POST` | `/api/v1/memories/revoke-consolidation` | Revenir d'une synthèse à ses mémoires sources |
 | `DELETE` | `/api/v1/memories` | Effacer les mémoires (global ou scopé) |
 | `GET` | `/api/v1/timeline` | Timeline chronologique |
 | `POST` | `/api/v1/archive` | Archiver les vieilles mémoires |

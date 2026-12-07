@@ -553,3 +553,149 @@ func TestControllerUsesSoulNamesAndRejectsBareNames(t *testing.T) {
 		t.Fatalf("bare tool name was accepted: %v", err)
 	}
 }
+
+func TestCompactHistorySkipsAlreadyCompactedSnapshots(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxHistoryVersions = 2
+	cfg.MaxMilestoneVersions = 1
+	r, err := NewRuntime(testDB(t), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for i := 0; i < 6; i++ {
+		if _, err := r.Capture(ctx, CaptureRequest{AgentID: "skip", AgentResponses: []string{"I explain carefully."}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var id string
+	if err := r.db.QueryRow(`SELECT id FROM agent_memory_identities WHERE agent_id=? AND retention_class='compacted' LIMIT 1`, "skip").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec(`UPDATE agent_memory_identities SET snapshot_json='not json' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := r.Capture(ctx, CaptureRequest{AgentID: "skip", AgentResponses: []string{"I explain carefully."}}); err != nil {
+			t.Fatalf("capture re-read compacted snapshot: %v", err)
+		}
+		var retained int
+		if err := r.db.QueryRow(`SELECT COUNT(*) FROM agent_memory_identities WHERE agent_id=? AND COALESCE(retention_class, 'current') <> 'compacted'`, "skip").Scan(&retained); err != nil {
+			t.Fatal(err)
+		}
+		if retained > cfg.MaxHistoryVersions+cfg.MaxMilestoneVersions+1 {
+			t.Fatalf("unbounded compaction input: %d", retained)
+		}
+	}
+}
+
+func TestCompactHistoryRetainsLineageAndHistoryAfterRepeatedCaptures(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxHistoryVersions = 2
+	cfg.MaxMilestoneVersions = 1
+	r, err := NewRuntime(testDB(t), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const agent = "lineage"
+	var snapshots []*Snapshot
+	capture := func() {
+		t.Helper()
+		s, err := r.Capture(ctx, CaptureRequest{AgentID: agent, AgentResponses: []string{"I explain carefully."}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshots = append(snapshots, s)
+	}
+	milestone := func(reason string) {
+		t.Helper()
+		s, _, err := r.Update(ctx, agent, "be more technical", reason)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshots = append(snapshots, s)
+	}
+	capture()
+	milestone("old milestone")
+	capture()
+	milestone("latest milestone")
+	for i := 0; i < 4; i++ {
+		capture()
+		if _, err := r.CompactHistory(ctx, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := r.db.Query(`SELECT snapshot_json FROM agent_memory_identities WHERE agent_id=? AND COALESCE(retention_class, 'current') <> 'compacted' ORDER BY version DESC`, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained []int
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		s, err := decodeSnapshot(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retained = append(retained, s.Version)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	if fmt.Sprint(retained) != "[8 7 4 1]" {
+		t.Fatalf("retained versions = %v, want [8 7 4 1]", retained)
+	}
+	history, err := r.History(ctx, agent, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 || history[0].ID != snapshots[7].ID || history[1].ID != snapshots[6].ID {
+		t.Fatalf("public history = %+v", history)
+	}
+	for i, snap := range snapshots {
+		var payload string
+		if err := r.db.QueryRow(`SELECT snapshot_json FROM agent_memory_identities WHERE id=?`, snap.ID.String()).Scan(&payload); err != nil {
+			t.Fatalf("version %d missing: %v", i+1, err)
+		}
+		stored, err := decodeSnapshot(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if stored.DerivedFromID != nil {
+				t.Fatal("first snapshot has a parent")
+			}
+			continue
+		}
+		if stored.DerivedFromID == nil || *stored.DerivedFromID != snapshots[i-1].ID {
+			t.Fatalf("version %d has wrong parent", i+1)
+		}
+		var parent string
+		if err := r.db.QueryRow(`SELECT snapshot_json FROM agent_memory_identities WHERE id=?`, stored.DerivedFromID.String()).Scan(&parent); err != nil {
+			t.Fatalf("version %d parent missing: %v", i+1, err)
+		}
+		if _, err := decodeSnapshot(parent); err != nil {
+			t.Fatalf("version %d parent unreadable: %v", i+1, err)
+		}
+	}
+	// Raising the limit exposes retained snapshots, not previously compacted ones.
+	r.cfg.MaxHistoryVersions = 20
+	if _, err := r.CompactHistory(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	history, err = r.History(ctx, agent, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versions []int
+	for _, s := range history {
+		versions = append(versions, s.Version)
+	}
+	if fmt.Sprint(versions) != "[8 7 4 1]" {
+		t.Fatalf("history after raising limit = %v", versions)
+	}
+}

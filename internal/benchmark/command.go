@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/adapters/storage"
+	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/util"
 	mira "github.com/benoitpetit/mira/pkg/mira"
 )
@@ -75,7 +76,7 @@ func ValidateDisposableDatabase(raw string) error {
 		return fmt.Errorf("database URL is required")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
+	if err != nil || (u.Scheme != backendPostgres && u.Scheme != "postgresql") || u.Host == "" {
 		return fmt.Errorf("database URL must be a postgres:// or postgresql:// URL with a host")
 	}
 	name := strings.Trim(strings.TrimSpace(u.Path), "/")
@@ -112,7 +113,7 @@ func ExportSiteSnapshot(reportReader io.Reader, sourceURL string, out io.Writer)
 func runBenchmark(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	trackName := fs.String("track", "all", "track: all, quality, or performance")
+	trackName := fs.String("track", trackAll, "track: all, quality, or performance")
 	configPath := fs.String("config", "", "benchmark JSON configuration file")
 	outputPath := fs.String("output", "", "output report JSON path")
 	warmups := fs.Int("warmups", 2, "untimed warm-up iterations")
@@ -127,7 +128,10 @@ func runBenchmark(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if *outputPath == "" {
 		return fmt.Errorf("--output is required")
 	}
-	if *trackName != "all" && *trackName != "quality" && *trackName != "performance" {
+	if err := validatePoolDumpOutsideReport(filepath.Dir(*outputPath)); err != nil {
+		return err
+	}
+	if *trackName != trackAll && *trackName != trackQuality && *trackName != trackPerformance {
 		return fmt.Errorf("unknown track %q", *trackName)
 	}
 	if *warmups < 0 {
@@ -140,7 +144,7 @@ func runBenchmark(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return err
 	}
-	if cfg.Backend == "postgres" {
+	if cfg.Backend == backendPostgres {
 		if *databaseURL == "" {
 			return fmt.Errorf("--database-url is required when backend=postgres")
 		}
@@ -233,6 +237,7 @@ func runBenchmark(ctx context.Context, args []string, stdout, stderr io.Writer) 
 }
 
 func newBenchmarkWorkspace(root string) (string, error) {
+	//nolint:gosec // G703: root is a user-selected benchmark workspace, not a path used to access application data.
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", fmt.Errorf("create benchmark temp root: %w", err)
 	}
@@ -253,11 +258,16 @@ func buildLocalReport(ctx context.Context, trackName string, cfg RunnerConfig, l
 	if lock.ModelID != "" {
 		model = ModelIdentity{Name: lock.ModelID, Revision: lock.Revision, SHA256: modelLockChecksum(lock)}
 	}
-	report := Report{SchemaVersion: ReportSchemaVersion, Benchmark: BenchmarkIdentity{Name: "mira-public", Version: "1.0.0"}, Run: RunIdentity{ID: now.Format("20060102T150405.000000000Z"), StartedAtUTC: now, Track: trackName}, Source: SourceIdentity{Commit: commit, Dirty: dirty}, Dataset: DatasetIdentity{Name: dataset.Name, Version: dataset.Version, SHA256: manifest.SHA256, Seed: manifest.Seed, MemoryCount: manifest.MemoryCount, QueryCount: manifest.QueryCount, JudgmentCount: manifest.JudgmentCount}, Environment: collectEnvironment(cfg.Backend, cfg.DatabaseURL), Model: model, Protocol: Protocol{Warmups: warmups, Repetitions: repetitions, Concurrency: 1, SetupExcluded: true}}
-	if report.Environment.StorageBackend == "" {
-		report.Environment.StorageBackend = "sqlite"
+	binarySHA256, err := currentBinarySHA256()
+	if err != nil {
+		return Report{}, fmt.Errorf("hash evaluator binary: %w", err)
 	}
-	if trackName == "all" || trackName == "quality" {
+	//nolint:goconst // Benchmark and dataset schema versions are independent.
+	report := Report{SchemaVersion: ReportSchemaVersion, Benchmark: BenchmarkIdentity{Name: "mira-public", Version: datasetVersionV1}, Run: RunIdentity{ID: now.Format("20060102T150405.000000000Z"), StartedAtUTC: now, Track: trackName}, Source: SourceIdentity{Commit: commit, Dirty: dirty, BinarySHA256: binarySHA256}, Dataset: DatasetIdentity{Name: dataset.Name, Version: dataset.Version, SHA256: manifest.SHA256, Seed: manifest.Seed, MemoryCount: manifest.MemoryCount, QueryCount: manifest.QueryCount, JudgmentCount: manifest.JudgmentCount}, Environment: collectEnvironment(cfg.Backend, cfg.DatabaseURL), Model: model, Protocol: Protocol{Warmups: warmups, Repetitions: repetitions, Concurrency: 1, SetupExcluded: true}, NeedUtility: NeedUtilityTrack{Status: TrackUnavailable, UnavailableReason: "dataset has no need-type, causal-chain, or contradiction annotations"}}
+	if report.Environment.StorageBackend == "" {
+		report.Environment.StorageBackend = backendSQLite
+	}
+	if trackName == trackAll || trackName == trackQuality {
 		if cfg.ModelDir == "" {
 			report.Quality = QualityTrack{Status: TrackUnavailable, UnavailableReason: "set model_dir or MIRA_BENCH_MODEL_DIR to the pinned local model", Metrics: QualityMetrics{}}
 		} else {
@@ -268,14 +278,14 @@ func buildLocalReport(ctx context.Context, trackName string, cfg RunnerConfig, l
 			if err != nil {
 				return Report{}, err
 			}
-			if cfg.Backend == "postgres" {
+			if cfg.Backend == backendPostgres {
 				if _, err := app.Clear(ctx, "", nil); err != nil {
 					_ = app.Close()
 					return Report{}, fmt.Errorf("clear disposable PostgreSQL benchmark database: %w", err)
 				}
 			}
 			quality, runErr := RunQualityTrackWithWarmups(ctx, app, dataset, warmups, repetitions)
-			if cfg.Backend == "postgres" {
+			if cfg.Backend == backendPostgres {
 				if clearErr := clearBenchmarkApplication(ctx, app); runErr == nil && clearErr != nil {
 					runErr = clearErr
 				}
@@ -292,7 +302,7 @@ func buildLocalReport(ctx context.Context, trackName string, cfg RunnerConfig, l
 	} else {
 		report.Quality = QualityTrack{Status: TrackUnavailable, UnavailableReason: "quality track was not requested"}
 	}
-	if trackName == "all" || trackName == "performance" {
+	if trackName == trackAll || trackName == trackPerformance {
 		sizes := cfg.CorpusSizes
 		if len(sizes) == 0 {
 			sizes = []int{100, 1000, 10000}
@@ -305,7 +315,7 @@ func buildLocalReport(ctx context.Context, trackName string, cfg RunnerConfig, l
 	} else {
 		backend := cfg.Backend
 		if backend == "" {
-			backend = "sqlite"
+			backend = backendSQLite
 		}
 		report.Performance = PerformanceTrack{Status: TrackUnavailable, UnavailableReason: "performance track was not requested", Backend: backend, Concurrency: 1}
 	}
@@ -313,7 +323,7 @@ func buildLocalReport(ctx context.Context, trackName string, cfg RunnerConfig, l
 }
 
 func newBenchmarkApplication(root, modelDir string, lock EmbeddingModelLock, backend, databaseURL string) (*mira.Application, error) {
-	return newBenchmarkApplicationVariant(root, modelDir, lock, backend, databaseURL, EvaluationVariant{Name: "full"})
+	return newBenchmarkApplicationVariant(root, modelDir, lock, backend, databaseURL, EvaluationVariant{Name: evaluationVariantFull})
 }
 
 func newBenchmarkApplicationVariant(root, modelDir string, lock EmbeddingModelLock, backend, databaseURL string, variant EvaluationVariant) (*mira.Application, error) {
@@ -328,7 +338,7 @@ func newBenchmarkApplicationVariant(root, modelDir string, lock EmbeddingModelLo
 	cfg := mira.DefaultConfig()
 	cfg.Storage.Type = backend
 	cfg.Storage.Path = storagePath
-	if backend == "postgres" {
+	if backend == backendPostgres {
 		cfg.Storage.Postgres.URL = databaseURL
 	}
 	cfg.Embeddings.CurrentModel = lock.ModelID
@@ -388,7 +398,7 @@ func loadRunnerConfig(path string) (RunnerConfig, error) {
 		cfg.Dimension = 384
 	}
 	if cfg.Backend == "" {
-		cfg.Backend = "sqlite"
+		cfg.Backend = backendSQLite
 	}
 	return cfg, nil
 }
@@ -407,13 +417,13 @@ func collectEnvironment(backend, databaseURL string) RuntimeEnvironment {
 	host, _ := os.Hostname()
 	version := mira.DefaultConfig().System.Version
 	if version == "" {
-		version = "0.9.1"
+		version = config.CurrentVersion
 	}
 	if backend == "" {
-		backend = "sqlite"
+		backend = backendSQLite
 	}
 	dbVersion := "not exposed"
-	if backend == "postgres" && databaseURL != "" {
+	if backend == backendPostgres && databaseURL != "" {
 		if repo, err := storage.NewPostgreSQLRepository(storage.PostgreSQLOptions{URL: databaseURL}); err == nil {
 			_ = repo.DB().QueryRow("SELECT version()").Scan(&dbVersion)
 			_ = repo.Close()

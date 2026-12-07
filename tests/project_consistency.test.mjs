@@ -43,7 +43,7 @@ test("public docs match recall budgets, embedding limits, and tool profiles", ()
   assert.match(readme, /`minimal` to advertise only the 14 `mira_\*` tools/);
   assert.match(benchmarkGuide, /mira-benchmark evaluate/);
   assert.match(benchmarkGuide, /supports `full`, `all`, and an individual/);
-  assert.match(benchmarkGuide, /each of the nine\s+single-factor ablations/);
+  assert.match(benchmarkGuide, /each of the ten\s+single-factor ablations/);
   assert.match(benchmarkGuide, /paired bootstrap/);
   assert.match(benchmarkGuide, /process memory/);
   assert.doesNotMatch(benchmarkGuide, /does not yet contain a LoCoMo or LongMemEval runner/);

@@ -1,11 +1,15 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"time"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
 
@@ -86,15 +90,12 @@ func updateLifecycle(ctx context.Context, execer lifecycleSQL, id uuid.UUID, sta
 	if err != nil {
 		return err
 	}
-	query := `UPDATE verbatim SET metadata=$1 WHERE id=$2`
-	args := []any{payload, id}
-	if !postgres {
-		query, args = `UPDATE verbatim SET metadata=? WHERE id=?`, []any{string(payload), id[:]}
-	}
 	supersededByValue := any(nil)
 	if supersededBy != nil {
 		supersededByValue = supersededBy.String()
 	}
+	var query string
+	var args []any
 	if postgres {
 		query = `UPDATE verbatim SET metadata=$1, lifecycle_state=$2, superseded_by=$3 WHERE id=$4`
 		args = []any{payload, state, supersededByValue, id}
@@ -144,4 +145,142 @@ func (r *PostgreSQLRepository) SetVerbatimLifecycleTx(ctx context.Context, tx *s
 		return err
 	}
 	return nil
+}
+
+// SupersedeConsolidationSourceTx atomically claims an unchanged active source.
+// A conditional write locks the row before lifecycle metadata and belief support
+// are updated, and a mismatch aborts the caller's entire synthesis transaction.
+func supersedeConsolidationSourceTx(ctx context.Context, tx *sql.Tx, source *entities.Verbatim, fingerprintID, synthesisID uuid.UUID, at time.Time, postgres bool) error {
+	query := `UPDATE verbatim SET lifecycle_state='superseded', superseded_by=? WHERE id=? AND COALESCE(lifecycle_state,'active')='active' AND superseded_by IS NULL AND content=? AND wing=? AND kind=? AND room IS ? AND valid_from IS ? AND valid_until IS ? AND (valid_from IS NULL OR valid_from<=?) AND (valid_until IS NULL OR valid_until>=?) AND EXISTS (SELECT 1 FROM fingerprints f WHERE f.verbatim_id=verbatim.id AND f.id=? AND f.ftype='session_note')`
+	instant := float64(at.UnixNano()) / 1e9
+	args := []any{synthesisID.String(), source.ID[:], source.Content, source.Wing, source.Kind, source.Room, unixTimeOrNil(source.ValidFrom), unixTimeOrNil(source.ValidUntil), instant, instant, fingerprintID[:]}
+	if postgres {
+		query = `UPDATE verbatim SET lifecycle_state='superseded', superseded_by=$1 WHERE id=$2 AND COALESCE(lifecycle_state,'active')='active' AND superseded_by IS NULL AND content=$3 AND wing=$4 AND kind=$5 AND room IS NOT DISTINCT FROM $6 AND valid_from IS NOT DISTINCT FROM $7 AND valid_until IS NOT DISTINCT FROM $8 AND (valid_from IS NULL OR valid_from<=$9) AND (valid_until IS NULL OR valid_until>=$9) AND EXISTS (SELECT 1 FROM fingerprints f WHERE f.verbatim_id=verbatim.id AND f.id=$10 AND f.ftype='session_note')`
+		args = []any{synthesisID.String(), source.ID, source.Content, source.Wing, source.Kind, source.Room, unixTimeOrNil(source.ValidFrom), unixTimeOrNil(source.ValidUntil), instant, fingerprintID}
+	}
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return fmt.Errorf("consolidation source %s changed or is no longer eligible", source.ID)
+	}
+	return updateLifecycle(ctx, tx, source.ID, entities.LifecycleSuperseded, &synthesisID, postgres)
+}
+
+func (r *SQLiteRepository) SupersedeConsolidationSourceTx(ctx context.Context, tx *sql.Tx, source *entities.Verbatim, fingerprintID, synthesisID uuid.UUID, at time.Time) error {
+	return supersedeConsolidationSourceTx(ctx, tx, source, fingerprintID, synthesisID, at, false)
+}
+func (r *PostgreSQLRepository) SupersedeConsolidationSourceTx(ctx context.Context, tx *sql.Tx, source *entities.Verbatim, fingerprintID, synthesisID uuid.UUID, at time.Time) error {
+	return supersedeConsolidationSourceTx(ctx, tx, source, fingerprintID, synthesisID, at, true)
+}
+
+// RestoreConsolidationSourceTx restores only sources still owned by this
+// synthesis. Idempotent retries are handled before source transitions.
+func restoreConsolidationSourceTx(ctx context.Context, tx *sql.Tx, id, synthesisID uuid.UUID, postgres bool) error {
+	query := `UPDATE verbatim SET lifecycle_state='active', superseded_by=NULL WHERE id=? AND lifecycle_state='superseded' AND superseded_by=?`
+	args := []any{id[:], synthesisID.String()}
+	if postgres {
+		query = `UPDATE verbatim SET lifecycle_state='active', superseded_by=NULL WHERE id=$1 AND lifecycle_state='superseded' AND superseded_by=$2`
+		args = []any{id, synthesisID}
+	}
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return fmt.Errorf("%w: source %s, synthesis %s", ports.ErrConsolidationSourceChanged, id, synthesisID)
+	}
+	return updateLifecycle(ctx, tx, id, entities.LifecycleActive, nil, postgres)
+}
+func (r *SQLiteRepository) RestoreConsolidationSourceTx(ctx context.Context, tx *sql.Tx, id, synthesisID uuid.UUID) error {
+	return restoreConsolidationSourceTx(ctx, tx, id, synthesisID, false)
+}
+func (r *PostgreSQLRepository) RestoreConsolidationSourceTx(ctx context.Context, tx *sql.Tx, id, synthesisID uuid.UUID) error {
+	return restoreConsolidationSourceTx(ctx, tx, id, synthesisID, true)
+}
+
+// ClaimConsolidationRevocationTx locks the synthesis and verifies its original
+// provenance before any source is changed. The marker distinguishes our
+// committed revocation from unrelated reasons for a contested lifecycle state.
+func claimConsolidationRevocationTx(ctx context.Context, tx *sql.Tx, synthesis *entities.Verbatim, postgres bool) (bool, error) {
+	query := `UPDATE verbatim SET lifecycle_state=lifecycle_state WHERE id=?`
+	id := any(synthesis.ID[:])
+	if postgres {
+		query = `UPDATE verbatim SET lifecycle_state=lifecycle_state WHERE id=$1`
+		id = synthesis.ID
+	}
+	result, err := tx.ExecContext(ctx, query, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n != 1 {
+		return false, fmt.Errorf("synthesis not found")
+	}
+	query = `SELECT COALESCE(lifecycle_state,'active'),metadata FROM verbatim WHERE id=?`
+	if postgres {
+		query = `SELECT COALESCE(lifecycle_state,'active'),metadata FROM verbatim WHERE id=$1`
+	}
+	var state string
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&state, &raw); err != nil {
+		return false, err
+	}
+	var metadata map[string]any
+	if err = json.Unmarshal(raw, &metadata); err != nil {
+		return false, fmt.Errorf("invalid synthesis metadata: %w", err)
+	}
+	current, err := json.Marshal(metadata["consolidated_from"])
+	if err != nil {
+		return false, err
+	}
+	expected, err := json.Marshal(synthesis.Metadata["consolidated_from"])
+	if err != nil {
+		return false, err
+	}
+	if !bytes.Equal(current, expected) {
+		return false, fmt.Errorf("synthesis provenance changed")
+	}
+	if metadata["consolidation_revoked"] == true {
+		return true, nil
+	}
+	if state != entities.LifecycleActive && state != entities.LifecycleContested {
+		return false, fmt.Errorf("synthesis is neither active nor contested")
+	}
+	metadata["consolidation_revoked"] = true
+	payload, err := json.Marshal(metadata)
+	if err != nil {
+		return false, err
+	}
+	query = `UPDATE verbatim SET metadata=? WHERE id=?`
+	args := []any{string(payload), id}
+	if postgres {
+		query = `UPDATE verbatim SET metadata=$1 WHERE id=$2`
+		args = []any{payload, id}
+	}
+	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+		return false, err
+	}
+	if err := updateLifecycle(ctx, tx, synthesis.ID, entities.LifecycleContested, nil, postgres); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+func (r *SQLiteRepository) ClaimConsolidationRevocationTx(ctx context.Context, tx *sql.Tx, synthesis *entities.Verbatim) (bool, error) {
+	return claimConsolidationRevocationTx(ctx, tx, synthesis, false)
+}
+func (r *PostgreSQLRepository) ClaimConsolidationRevocationTx(ctx context.Context, tx *sql.Tx, synthesis *entities.Verbatim) (bool, error) {
+	return claimConsolidationRevocationTx(ctx, tx, synthesis, true)
 }

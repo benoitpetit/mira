@@ -1,56 +1,61 @@
+version: "2"
 run:
-  timeout: 5m
   modules-download-mode: readonly
-
 linters:
   enable:
-    - gosec       # Security-related checks
-    - goconst     # Repeated strings that could be constants
-    - misspell    # Common English misspellings
-    - gocritic    # Broad set of code quality checks
-    - unconvert   # Unnecessary type conversions
-    - unparam     # Unused function parameters
-    - ineffassign  # Ineffective assignments
-    - unused       # Unused code
-    - staticcheck  # Comprehensive static analysis
-
-linters-settings:
-  goconst:
-    min-len: 3
-    min-occurrences: 3
-  gocritic:
-    enabled-tags:
-      - diagnostic
-      - style
-      - performance
-    # These checks are opinionated refactoring suggestions or produce false
-    # positives for compatibility APIs, test fixtures, and platform paths.
-    # Keep the correctness-oriented gocritic checks enabled.
-    disabled-checks:
-      - commentedOutCode
-      - filepathJoin
-      - hugeParam
-      - httpNoBody
-      - ifElseChain
-      - paramTypeCombine
-      - stringXbytes
-      - unnamedResult
-  misspell:
-    locale: US
-
-issues:
-  exclude-rules:
-    # Test files may use longer functions and more lenient patterns
-    - path: _test\.go
-      linters:
-        - gosec
-        - goconst
-        - unparam
-    # Generated code exclusions
-    - path: _generated\.go
-      linters:
-        - unused
-        - gocritic
-
+    - goconst
+    - gocritic
+    - gosec
+    - misspell
+    - unconvert
+    - unparam
+  settings:
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+    gocritic:
+      disabled-checks:
+        - commentedOutCode
+        - filepathJoin
+        - hugeParam
+        - httpNoBody
+        - ifElseChain
+        - paramTypeCombine
+        - stringXbytes
+        - unnamedResult
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+    misspell:
+      locale: US
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - goconst
+          - gosec
+          - unparam
+        path: _test\.go
+      - linters:
+          - gocritic
+          - unused
+        path: _generated\.go
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
 severity:
-  default-severity: warning
+  default: warning
+formatters:
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

@@ -9,6 +9,12 @@ import (
 	"github.com/benoitpetit/mira/internal/util"
 )
 
+func TestCurrentCandidateVersion(t *testing.T) {
+	if got, want := Default().System.Version, "0.9.2"; got != want {
+		t.Fatalf("Default().System.Version = %q, want candidate %q", got, want)
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	cfg := Default()
 

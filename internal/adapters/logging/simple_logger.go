@@ -19,7 +19,7 @@ func NewSimpleLogger(debug bool) *SlogLogger {
 		opts.Level = slog.LevelDebug
 	}
 	return &SlogLogger{
-		logger: slog.New(slog.NewJSONHandler(os.Stdout, opts)),
+		logger: slog.New(slog.NewJSONHandler(os.Stderr, opts)),
 	}
 }
 
@@ -30,7 +30,7 @@ func NewSimpleLoggerWithPrefix(prefix string, debug bool) *SlogLogger {
 		opts.Level = slog.LevelDebug
 	}
 	return &SlogLogger{
-		logger: slog.New(slog.NewJSONHandler(os.Stdout, opts)).With("component", prefix),
+		logger: slog.New(slog.NewJSONHandler(os.Stderr, opts)).With("component", prefix),
 	}
 }
 

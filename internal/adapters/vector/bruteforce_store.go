@@ -57,6 +57,14 @@ func (s *BruteForceVectorStore) SearchLexical(ctx context.Context, query string,
 	return s.source.SearchLexical(ctx, query, limit, wing, room)
 }
 
+func (s *BruteForceVectorStore) GetCausalCandidates(ctx context.Context, ids []uuid.UUID) ([]*entities.Candidate, error) {
+	hydrator, ok := s.source.(ports.CausalCandidateHydrator)
+	if !ok {
+		return nil, nil
+	}
+	return hydrator.GetCausalCandidates(ctx, ids)
+}
+
 func (s *BruteForceVectorStore) SearchExact(ctx context.Context, query string, limit int, wing, room *string) ([]*entities.Candidate, error) {
 	candidates, err := s.SearchLexical(ctx, query, limit*5, wing, room)
 	if err != nil {

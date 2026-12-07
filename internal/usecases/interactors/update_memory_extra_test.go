@@ -363,22 +363,15 @@ func TestUpdateMemory_CommitFailure(t *testing.T) {
 	}
 }
 
-func TestUpdateMemory_NilTxFallback(t *testing.T) {
+func TestUpdateMemory_RequiresTransaction(t *testing.T) {
 	repo := newUpdateMockRepo()
 	id := uuid.New()
 	seedUpdateMockRepo(repo, id, "original", "w")
-	repo.beginReturnsNil = true // triggers the else branch in Execute
-
+	repo.beginReturnsNil = true
 	uc := NewUpdateMemory(repo, &mockUpdateExtractor{}, &mockUpdateVectorStore{})
-	out, err := uc.Execute(context.Background(), UpdateMemoryInput{ID: id, Content: "updated via fallback"})
-	if err != nil {
-		t.Fatalf("nil-tx fallback should succeed, got %v", err)
-	}
-	if out == nil || out.Verbatim == nil {
-		t.Fatal("expected non-nil output")
-	}
-	if out.Verbatim.Content != "updated via fallback" {
-		t.Errorf("content not updated: got %q", out.Verbatim.Content)
+	_, err := uc.Execute(context.Background(), UpdateMemoryInput{ID: id, Content: "updated"})
+	if err == nil || repo.verbatims[id].Content != "original" {
+		t.Fatalf("non-atomic replacement: %v, %v", repo.verbatims[id], err)
 	}
 }
 
@@ -423,7 +416,6 @@ func (e *redactionExtractor) ExtractPipeline(ctx context.Context, v *entities.Ve
 
 func TestUpdateMemoryRedactsSecretsAndPreservesProvenance(t *testing.T) {
 	repo := newUpdateMockRepo()
-	repo.beginReturnsNil = true
 	id := uuid.New()
 	seedUpdateMockRepo(repo, id, "old", "w")
 	provenance := entities.MemoryProvenance{Source: "bridge", Role: "assistant", Client: "client", SessionID: "session"}
@@ -502,4 +494,8 @@ func TestUpdateMemoryAppliesCausalLifecycleInTransaction(t *testing.T) {
 	if len(repo.transitions) != 1 || repo.transitions[0].transaction == nil {
 		t.Fatalf("lifecycle transition was not issued through the update transaction: %+v", repo.transitions)
 	}
+}
+
+func (*updateMockRepo) ClaimMemoryTx(context.Context, *sql.Tx, *entities.Verbatim, *entities.Fingerprint, ports.ClaimMode) (*ports.StoredMemory, error) {
+	return nil, nil
 }

@@ -72,7 +72,8 @@ func VerifyEmbeddingModel(dir string, lock EmbeddingModelLock) error {
 		if !isSHA256(artifact.SHA256) {
 			return fmt.Errorf("model artifact %q has invalid SHA-256", clean)
 		}
-		path := filepath.Join(dir, clean)
+		path := filepath.Join(dir, clean) //nolint:gosec // G703: clean is validated as a relative, traversal-free lock path above.
+		//nolint:gosec // G703: clean is validated as a relative, traversal-free lock path above.
 		file, err := os.Open(path)
 		if err != nil {
 			return fmt.Errorf("read model artifact %q: %w", clean, err)

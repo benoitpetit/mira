@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -112,4 +113,34 @@ func TestPostgreSQLIntegrationEmbeddingRoundTrip(t *testing.T) {
 	if len(candidates) != 1 || len(candidates[0].Embedding) != len(want.Vector) {
 		t.Fatalf("hydrated candidates = %+v, want one 3-dimensional candidate", candidates)
 	}
+}
+
+func TestPostgreSQLIntegrationFindDuplicate(t *testing.T) {
+	repo := postgresIdentityTestRepo(t)
+	testFindDuplicateMatchesEffectiveMetadata(t, repo)
+	var notFound *NotFoundError
+	if err := repo.DeleteVerbatimByID(context.Background(), uuid.New()); !errors.As(err, &notFound) {
+		t.Fatalf("unknown delete: %v", err)
+	}
+}
+
+func postgresIdentityTestRepo(t *testing.T) *PostgreSQLRepository {
+	t.Helper()
+	databaseURL := os.Getenv("MIRA_POSTGRES_URL")
+	if databaseURL == "" {
+		if os.Getenv("MIRA_REQUIRE_POSTGRES") == "1" {
+			t.Fatal("MIRA_POSTGRES_URL required")
+		}
+		t.Skip("disposable PostgreSQL required")
+	}
+	parsed, err := url.Parse(databaseURL)
+	if err != nil || !strings.HasSuffix(parsed.Path, "_test") {
+		t.Fatal("test database must end in _test")
+	}
+	repo, err := NewPostgreSQLRepository(PostgreSQLOptions{URL: databaseURL, MaxConns: 2, MinConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+	return repo
 }

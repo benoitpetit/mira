@@ -277,11 +277,11 @@ func TestExtractEntities_EmailAndURL(t *testing.T) {
 	e := newTestExtractor(t)
 	content := "Contact us at support@example.com or visit https://example.com/help"
 	tokens := e.tokenize(content)
-	entities := e.extractEntities(tokens, content)
+	foundEntities := e.extractEntities(tokens, content)
 
 	hasEmail := false
 	hasURL := false
-	for _, ent := range entities {
+	for _, ent := range foundEntities {
 		if ent == "support@example.com" {
 			hasEmail = true
 		}
@@ -302,11 +302,11 @@ func TestExtractEntities_Gazetteer(t *testing.T) {
 	e := newTestExtractor(t)
 	content := "Microsoft and Google are competing in Paris."
 	tokens := e.tokenize(content)
-	entities := e.extractEntities(tokens, content)
+	foundEntities := e.extractEntities(tokens, content)
 
 	hasMicrosoft := false
 	hasParis := false
-	for _, ent := range entities {
+	for _, ent := range foundEntities {
 		if ent == "Microsoft" {
 			hasMicrosoft = true
 		}

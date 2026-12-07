@@ -15,6 +15,7 @@ import (
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
+	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
 )
 
@@ -1119,8 +1120,9 @@ func TestDeleteVerbatimByID(t *testing.T) {
 		t.Error("expected error after deletion, got nil")
 	}
 
-	// Deleting non-existent id should not error
-	if err := repo.DeleteVerbatimByID(ctx, uuid.New()); err != nil {
+	// Deleting a non-existent ID reports not found.
+	var notFound *NotFoundError
+	if err := repo.DeleteVerbatimByID(ctx, uuid.New()); !errors.As(err, &notFound) {
 		t.Errorf("DeleteVerbatimByID on unknown id: %v", err)
 	}
 }
@@ -1793,6 +1795,49 @@ func TestGetAllEmbeddings(t *testing.T) {
 		if len(e.Vector) == 0 {
 			t.Error("embedding vector should not be empty")
 		}
+	}
+}
+
+func TestGetAllEmbeddingsRejectsMalformedPersistedVector(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	memory := storeFullMemory(t, repo, "malformed embedding", "wing")
+	if _, err := repo.DB().ExecContext(ctx, `UPDATE embeddings SET vector=? WHERE id=?`, []byte{1, 2, 3}, memory.ID[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetAllEmbeddings(ctx); err == nil {
+		t.Fatal("GetAllEmbeddings accepted a truncated persisted vector")
+	}
+	if _, err := repo.GetEmbeddingByID(ctx, memory.ID); err == nil {
+		t.Fatal("GetEmbeddingByID accepted a truncated persisted vector")
+	}
+}
+
+func TestGetCausalCandidatesIncludesContestedButNotArchivedEvidence(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	active := storeFullMemory(t, repo, "active causal evidence", "wing")
+	contested := storeFullMemory(t, repo, "contested causal evidence", "wing")
+	archived := storeFullMemory(t, repo, "archived causal evidence", "wing")
+	if err := repo.SetVerbatimLifecycle(ctx, contested.ID, entities.LifecycleContested, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetVerbatimLifecycle(ctx, archived.ID, entities.LifecycleArchived, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := repo.GetCausalCandidates(ctx, []uuid.UUID{active.ID, contested.ID, archived.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]bool{}
+	for _, candidate := range got {
+		states[candidate.Verbatim.LifecycleState] = true
+	}
+	if len(got) != 2 || !states[entities.LifecycleActive] || !states[entities.LifecycleContested] {
+		t.Fatalf("causal hydration = %#v, want active and contested only", got)
 	}
 }
 
@@ -2693,5 +2738,99 @@ func TestSQLiteRepositoryProvenanceCompatibility(t *testing.T) {
 	provenance, ok := got.Metadata["provenance"].(entities.MemoryProvenance)
 	if !ok || provenance != want || got.Metadata["other"] != "retained" || got.Metrics["score"] != float64(3) {
 		t.Fatalf("typed round trip: metadata=%#v metrics=%#v", got.Metadata, got.Metrics)
+	}
+}
+
+func TestDeleteUnknownVerbatimReturnsNotFound(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	err := repo.DeleteVerbatimByID(context.Background(), uuid.New())
+	var notFound *NotFoundError
+	if !errors.As(err, &notFound) {
+		t.Fatalf("expected not found, got %v", err)
+	}
+}
+
+func TestFindDuplicateMatchesEffectiveMetadata(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	testFindDuplicateMatchesEffectiveMetadata(t, repo)
+}
+
+func testFindDuplicateMatchesEffectiveMetadata(t *testing.T, repo ports.Repository) {
+	ctx := context.Background()
+	probe := func(v *entities.Verbatim, f *entities.Fingerprint) (*ports.StoredMemory, error) {
+		tx, err := repo.Begin()
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		return repo.ClaimMemoryTx(ctx, tx, v, f, ports.CaptureMemory)
+	}
+	room := "facts"
+	v := entities.NewVerbatim("duplicate metadata", uuid.NewString(), &room)
+	v.Kind = valueobjects.KindKnowledge
+	model := entities.NewEmbeddingModel("dedup-test", 3)
+	if err := repo.RegisterModel(ctx, model); err != nil {
+		t.Fatal(err)
+	}
+	fp := entities.NewFingerprint(v.ID, valueobjects.TypeFact, model.ModelHash)
+	if err := repo.StoreVerbatim(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.StoreFingerprint(ctx, fp); err != nil {
+		t.Fatal(err)
+	}
+	got, err := probe(v, fp)
+	if err != nil || got == nil || got.FingerprintID != fp.ID.String() {
+		t.Fatalf("exact match = %v, %v", got, err)
+	}
+	other := *v
+	other.Room = nil
+	got, err = probe(&other, fp)
+	if err != nil || got != nil {
+		t.Fatalf("null room matched: %v, %v", got, err)
+	}
+	other = *v
+	other.Kind = valueobjects.KindTask
+	got, err = probe(&other, fp)
+	if err != nil || got != nil {
+		t.Fatalf("different kind matched: %v, %v", got, err)
+	}
+	other = *v
+	until := time.Unix(100, 0)
+	other.ValidUntil = &until
+	got, err = probe(&other, fp)
+	if err != nil || got != nil {
+		t.Fatalf("different period matched: %v, %v", got, err)
+	}
+	otherFP := *fp
+	otherFP.Type = valueobjects.TypeDecision
+	got, err = probe(v, &otherFP)
+	if err != nil || got != nil {
+		t.Fatalf("different type matched: %v, %v", got, err)
+	}
+}
+
+func TestDeleteVerbatimRollsBackOnDependentFailure(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	v := entities.NewVerbatim("delete rollback", "w", nil)
+	if err := repo.StoreVerbatim(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.Exec(`CREATE TRIGGER reject_embedding_delete BEFORE DELETE ON embeddings BEGIN SELECT RAISE(FAIL, 'reject delete'); END`); err != nil {
+		t.Fatal(err)
+	}
+	// A trigger only fires when a row exists.
+	if err := repo.StoreEmbedding(ctx, entities.NewEmbedding(v.ID, "test", []float32{1})); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteVerbatimByID(ctx, v.ID); err == nil {
+		t.Fatal("dependent delete error ignored")
+	}
+	if _, err := repo.GetVerbatimByID(ctx, v.ID); err != nil {
+		t.Fatalf("verbatim not rolled back: %v", err)
 	}
 }

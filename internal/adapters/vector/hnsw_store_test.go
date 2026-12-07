@@ -4,6 +4,7 @@
 package vector
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/rand"
@@ -155,6 +156,21 @@ func (s outOfOrderEmbeddingSource) GetCandidatesWithEmbeddings(ctx context.Conte
 		}
 	}
 	return shuffled, nil
+}
+
+// failingEmbeddingSource models an authoritative source whose GetAllEmbeddings
+// query fails (e.g. a rebuild racing a consolidation commit while the database
+// is briefly unavailable).
+type failingEmbeddingSource struct {
+	ports.EmbeddingSource
+	getAllEmbeddingsErr error
+}
+
+func (s failingEmbeddingSource) GetAllEmbeddings(ctx context.Context) ([]*entities.Embedding, error) {
+	if s.getAllEmbeddingsErr != nil {
+		return nil, s.getAllEmbeddingsErr
+	}
+	return s.EmbeddingSource.GetAllEmbeddings(ctx)
 }
 
 func TestHNSWStoreSearchHydrationAppliesFiltersAndSkipsMissingAndDuplicateRows(t *testing.T) {
@@ -898,6 +914,59 @@ func TestHNSWStoreBuildFromStoreKeepsIncompatibleEmbeddingsNotReady(t *testing.T
 	}
 }
 
+func TestHNSWStoreBuildFromStoreFailureMarksIndexNotReady(t *testing.T) {
+	const dimension = 3
+	store, repo, cleanup := setupTestStoreT(t, dimension)
+	defer cleanup()
+	ctx := context.Background()
+
+	persisted := createAndPersistCandidate(t, repo, dimension, "wing", nil, 0.5)
+	if err := store.BuildFromStore(ctx); err != nil {
+		t.Fatalf("initial BuildFromStore: %v", err)
+	}
+	if !store.IsReady() {
+		t.Fatal("index should be ready after a successful build")
+	}
+	results, err := store.Search(ctx, persisted.Embedding, 5, nil, nil)
+	if err != nil || len(results) != 1 || results[0].Verbatim.ID != persisted.Verbatim.ID {
+		t.Fatalf("search on healthy source = %v, %v; want persisted candidate %s", results, err, persisted.Verbatim.ID)
+	}
+
+	// After a committed consolidation or revocation the graph lags behind the
+	// authoritative store; a rebuild whose GetAllEmbeddings fails must drop the
+	// stale graph instead of keeping it ready for vector searches.
+	store.store = failingEmbeddingSource{
+		EmbeddingSource:     repo,
+		getAllEmbeddingsErr: fmt.Errorf("database busy"),
+	}
+	buildErr := store.BuildFromStore(ctx)
+	if buildErr == nil {
+		t.Fatal("BuildFromStore succeeded despite a GetAllEmbeddings failure")
+	}
+	if store.IsReady() {
+		t.Fatal("failed rebuild left the stale index ready")
+	}
+	if got := store.Stats(); got != 0 {
+		t.Errorf("Stats() = %d after failed rebuild, want 0 (stale graph dropped)", got)
+	}
+	if _, err := store.Search(ctx, persisted.Embedding, 5, nil, nil); err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("search after failed rebuild = %v; want the HNSW index not ready error", err)
+	}
+
+	// The documented recovery path (mira reindex) reuses the same call.
+	store.store = repo
+	if err := store.BuildFromStore(ctx); err != nil {
+		t.Fatalf("recovery BuildFromStore: %v", err)
+	}
+	results, err = store.Search(ctx, persisted.Embedding, 5, nil, nil)
+	if err != nil {
+		t.Fatalf("search after recovery: %v", err)
+	}
+	if len(results) != 1 || results[0].Verbatim.ID != persisted.Verbatim.ID {
+		t.Fatalf("search after recovery = %v, want persisted candidate %s", results, persisted.Verbatim.ID)
+	}
+}
+
 func TestHNSWStoreLoadRejectsPersistedPartialIndex(t *testing.T) {
 	const dimension = 3
 	store, repo, cleanup := setupTestStoreT(t, dimension)
@@ -944,6 +1013,44 @@ func TestHNSWStoreLoadRejectsPersistedPartialIndex(t *testing.T) {
 	}
 	if len(results) != 2 {
 		t.Fatalf("fallback returned %d authoritative candidates, want 2", len(results))
+	}
+}
+
+func TestHNSWStoreLoadRejectsChangedAuthoritativeVector(t *testing.T) {
+	const dimension = 3
+	store, repo, cleanup := setupTestStoreT(t, dimension)
+	defer cleanup()
+	ctx := context.Background()
+	original := createTestCandidate([]float32{1, 0, 0})
+	persistCandidate(t, repo, original)
+	if err := store.Rebuild(ctx); err != nil {
+		t.Fatalf("persist initial index: %v", err)
+	}
+	if err := repo.DeleteVerbatimByID(ctx, original.Verbatim.ID); err != nil {
+		t.Fatalf("replace authoritative candidate: %v", err)
+	}
+	updated := entities.NewCandidate(original.Memory, original.Verbatim, []float32{0, 1, 0})
+	persistCandidate(t, repo, updated)
+
+	loaded, err := NewHNSWStore(repo, dimension, store.indexPath, DefaultHNSWOptions())
+	if err != nil {
+		t.Fatalf("create reload store: %v", err)
+	}
+	loadErr := loaded.Load()
+	if loadErr == nil || loaded.IsReady() {
+		t.Fatalf("Load accepted stale vector graph (ready=%v, error=%v)", loaded.IsReady(), loadErr)
+	}
+
+	fallback := NewFallbackVectorStore(loaded, NewBruteForceVectorStore(repo))
+	results, err := fallback.Search(ctx, []float32{0, 1, 0}, 1, nil, nil)
+	if err != nil {
+		t.Fatalf("fallback search: %v", err)
+	}
+	if len(results) != 1 || results[0].Verbatim.ID != original.Verbatim.ID {
+		t.Fatalf("fallback returned %d results; want updated candidate %s", len(results), original.Verbatim.ID)
+	}
+	if got := results[0].Embedding; got[0] != 0 || got[1] != 1 {
+		t.Fatalf("fallback returned stale vector %v", got)
 	}
 }
 
@@ -1195,5 +1302,68 @@ func TestSaveLoad_WithEncryption(t *testing.T) {
 	store2.SetEncryptionKey(key)
 	if err := store2.Load(); err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+}
+
+func TestRebuildCannotDowngradeEncryptedIndexWithoutValidKey(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		key  []byte
+	}{
+		{name: "missing key"},
+		{name: "wrong key", key: bytes.Repeat([]byte{0xCD}, 32)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, cleanup := newTestHNSWStore(t)
+			defer cleanup()
+			key := bytes.Repeat([]byte{0xAB}, 32)
+			store.SetEncryptionKey(key)
+			if err := store.Save(); err != nil {
+				t.Fatalf("save encrypted source index: %v", err)
+			}
+			before, err := os.ReadFile(store.indexPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			recovered, err := NewHNSWStore(store.store, store.dimension, store.indexPath, DefaultHNSWOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.key != nil {
+				recovered.SetEncryptionKey(test.key)
+			}
+			if err := recovered.Rebuild(context.Background()); err == nil {
+				t.Fatal("Rebuild succeeded without the original encryption key")
+			}
+			after, err := os.ReadFile(store.indexPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(after, before) {
+				t.Fatal("failed rebuild overwrote the encrypted index")
+			}
+		})
+	}
+}
+
+func TestIndexIntegrityCountsMissingAndOrphanedIDsIndependently(t *testing.T) {
+	store, repo, cleanup := setupTestStoreT(t, 3)
+	defer cleanup()
+	first := createAndPersistCandidate(t, repo, 3, "wing", nil, 1)
+	second := createAndPersistCandidate(t, repo, 3, "wing", nil, 2)
+	if err := store.BuildFromStore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(context.Background(), first.Verbatim.ID); err != nil {
+		t.Fatal(err)
+	}
+	orphan := createTestCandidate([]float32{0, 0, 1})
+	if err := store.AddCandidate(context.Background(), orphan); err != nil {
+		t.Fatal(err)
+	}
+	missing, orphaned := store.CompareEmbeddingIDs([]uuid.UUID{first.Verbatim.ID, second.Verbatim.ID})
+	if missing != 1 || orphaned != 1 {
+		t.Fatalf("integrity counts missing=%d orphaned=%d, want 1 and 1", missing, orphaned)
 	}
 }

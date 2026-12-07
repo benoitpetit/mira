@@ -39,6 +39,7 @@ func DefaultValidationLimits() ValidationLimits {
 }
 
 // Backward-compatible constants for tests and external code.
+//
 // Deprecated: Use ValidationLimits instead.
 const (
 	MaxContentLength = valueobjects.DefaultMaxContentLength
@@ -166,6 +167,10 @@ type (
 )
 
 // Controller handles MCP tool calls
+type RevokeConsolidationExecutor interface {
+	Execute(context.Context, uuid.UUID) error
+}
+
 type Controller struct {
 	storeMemory         StoreMemoryExecutor
 	recallMemory        RecallMemoryExecutor
@@ -179,6 +184,7 @@ type Controller struct {
 	updateMemory        UpdateMemoryExecutor
 	searchSemantic      SearchSemanticExecutor
 	consolidateMemories ConsolidateMemoriesExecutor
+	revokeConsolidation RevokeConsolidationExecutor
 	fingerprintRepo     FingerprintLookup
 	limits              ValidationLimits
 }
@@ -243,6 +249,12 @@ func NewControllerWithLimits(
 	return c
 }
 
+// WithRevokeConsolidation enables reversible consolidation without changing existing constructors.
+func (c *Controller) WithRevokeConsolidation(revoke RevokeConsolidationExecutor) *Controller {
+	c.revokeConsolidation = revoke
+	return c
+}
+
 // RegisterTools registers all MCP tools
 func (c *Controller) RegisterTools(mcpServer server.MCPServer) {
 	tools := c.ToolDefinitions()
@@ -256,6 +268,8 @@ func (c *Controller) RegisterTools(mcpServer server.MCPServer) {
 
 // ToolDefinitions returns the MIRA tool definitions.
 // Used for combined registration with MIRA's built-in agent memory.
+//
+//nolint:goconst // Schema keys and types are independent MCP wire declarations.
 func (c *Controller) ToolDefinitions() []mcptypes.Tool {
 	return []mcptypes.Tool{
 		{
@@ -333,13 +347,14 @@ Returns the most relevant verbatims within an estimated-token budget for rendere
 
 Parameters:
   - query: Search text or question; cross-language quality depends on the configured embedding model
-  - budget: Optional maximum of 100000 estimated tokens in rendered memory bodies; each body costs ceil(max(1.3 × whitespace words, Unicode characters / 3.5)), not an exact model-tokenizer count. Omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded.
+  - budget: Optional maximum of 100000 estimated tokens in rendered memory bodies; each body costs ceil(max(1.3 × whitespace words, Unicode characters / 3.5)), not an exact model-tokenizer count. Omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget, with a 32-token minimum effective budget. Transport framing is excluded.
   - wing: Filter to specific namespace/project
   - room: Filter to specific sub-category
 	  - kind: Filter to a business role: identity|user|project|task|knowledge|history
   - fallback_wings: Comma-separated fallback wings to search if primary wing yields no results
   - include_global: Also search the shared "general" wing if the project has no results
   - session_id: Optional session identifier for multi-turn memory injection (applies the configured bounded boost)
+  - at: Optional RFC3339 timestamp for a historical validity view; omitted uses the current time
   - exclude_memory_ids: Optional UUIDs already present in the current context
   - include_low_confidence: Include memories below the normal extraction-confidence floor for exploratory searches
 
@@ -352,13 +367,14 @@ Examples:
 				Type: "object",
 				Properties: map[string]interface{}{
 					"query":                  map[string]string{"type": "string", "description": "Query/search text; cross-language quality depends on the configured embedding model"},
-					"budget":                 map[string]interface{}{"type": "integer", "minimum": 0, "maximum": valueobjects.MaxRecallBudget, "description": "Optional hard maximum of 100000 estimated tokens in rendered memory bodies (not a model tokenizer); omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget. Transport framing is excluded."},
+					"budget":                 map[string]interface{}{"type": "integer", "minimum": 0, "maximum": valueobjects.MaxRecallBudget, "description": "Optional maximum of 100000 estimated tokens in rendered memory bodies (not a model tokenizer); omitted/zero uses the configured default. Queries with fewer than five whitespace-delimited words use 80% of that budget, with a 32-token minimum effective budget. Transport framing is excluded."},
 					"wing":                   map[string]string{"type": "string", "description": "Filter by wing/namespace"},
 					"room":                   map[string]string{"type": "string", "description": "Filter by room/sub-category"},
 					"kind":                   map[string]string{"type": "string", "description": "Filter by business role"},
 					"fallback_wings":         map[string]string{"type": "string", "description": "Comma-separated fallback wings to search if primary wing yields no results"},
 					"include_global":         map[string]string{"type": "boolean", "description": "Fall back to other memory kinds in the shared general wing if the primary wing has no results; user and identity memories are searched automatically unless kind is specified"},
 					"session_id":             map[string]string{"type": "string", "description": "Session ID for multi-turn memory injection (optional)"},
+					"at":                     map[string]string{"type": "string", "format": "date-time", "description": "Historical RFC3339 time for validity filtering (optional)"},
 					"exclude_memory_ids":     map[string]interface{}{"type": "array", "items": map[string]string{"type": "string", "format": "uuid"}, "description": "Memory UUIDs already present in the current context"},
 					"include_low_confidence": map[string]string{"type": "boolean", "description": "Include lower-confidence memories for exploratory searches"},
 				},
@@ -608,8 +624,11 @@ Examples:
 			Description: `Merge redundant session notes within a wing into synthesized facts.
 
 Scans session notes, clusters highly similar items (default threshold: 0.92),
-creates a synthetic fact for each cluster, and removes the originals. Useful
-for compressing accumulated session noise into concise, permanent knowledge.
+creates a synthetic fact for each cluster and supersedes the originals while
+retaining them for provenance and possible revocation. The synthesis retains the
+intersection of source validity intervals. If index rebuilding fails after the
+SQL commit, run mira reindex with the same configuration; rerunning
+consolidation alone does not repair the index.
 
 Parameters:
   - wing:                  Target wing (required)
@@ -625,6 +644,11 @@ Examples:
 					"similarity_threshold": map[string]string{"type": "number", "description": "Min similarity to merge (0.0–1.0, default: 0.92)"},
 				},
 			},
+		},
+		{
+			Name:        "mira_revoke_consolidation",
+			Description: "Revoke a synthesis by verbatim or fingerprint UUID, restore its sources and rebuild the vector index. If rebuilding fails after commit, retry this operation.",
+			InputSchema: mcptypes.ToolInputSchema{Type: "object", Properties: map[string]interface{}{"id": map[string]string{"type": "string", "description": "Synthesis verbatim or fingerprint UUID"}}},
 		},
 	}
 }
@@ -661,6 +685,8 @@ func (c *Controller) Call(ctx context.Context, name string, arguments map[string
 		return c.handleSearch(ctx, arguments)
 	case "mira_consolidate":
 		return c.handleConsolidate(ctx, arguments)
+	case "mira_revoke_consolidation":
+		return c.handleRevokeConsolidation(ctx, arguments)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -725,6 +751,7 @@ func (c *Controller) handleIngest(ctx context.Context, args map[string]interface
 	return mcpTextResult(fmt.Sprintf("Conversation ingest complete: %d stored, %d failed (selected: %d)", stored, failed, len(inputs))), nil
 }
 
+//nolint:goconst // "text" is the MCP content type, not a repeated message value.
 func mcpTextResult(text string) *mcptypes.CallToolResult {
 	return &mcptypes.CallToolResult{Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: text}}}
 }
@@ -950,6 +977,18 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 		}
 	}
 	includeLowConfidence, _ := args["include_low_confidence"].(bool)
+	var at *time.Time
+	if rawAt, ok := args["at"]; ok {
+		value, ok := rawAt.(string)
+		if !ok {
+			return nil, fmt.Errorf("at must be an RFC3339 timestamp")
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid at timestamp: %w", err)
+		}
+		at = &parsed
+	}
 
 	input := interactors.RecallMemoryInput{
 		Query:                query,
@@ -961,6 +1000,7 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 		SessionID:            sessionID,
 		ExcludeMemoryIDs:     excludedIDs,
 		IncludeLowConfidence: includeLowConfidence,
+		At:                   at,
 	}
 
 	output, err := c.recallMemory.Execute(ctx, input)
@@ -1239,7 +1279,7 @@ func (c *Controller) handleCausalChain(ctx context.Context, args map[string]inte
 	refBody := strings.TrimPrefix(idStr, "T0:")
 	parsedID, err := uuid.Parse(refBody)
 	if err != nil {
-		return nil, fmt.Errorf("invalid ID '%s': %w. Use the exact Fingerprint ID returned by mira_recall or mira_timeline. Do not invent T0: references.", idStr, err)
+		return nil, fmt.Errorf("invalid ID '%s': %w. Use the exact Fingerprint ID returned by mira_recall or mira_timeline. Do not invent T0: references", idStr, err)
 	}
 
 	id := parsedID
@@ -1552,4 +1592,22 @@ func (c *Controller) handleClearMemory(ctx context.Context, args map[string]inte
 	return &mcptypes.CallToolResult{
 		Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: result}},
 	}, nil
+}
+
+func (c *Controller) handleRevokeConsolidation(ctx context.Context, args map[string]interface{}) (*mcptypes.CallToolResult, error) {
+	raw, ok := args["id"].(string)
+	if !ok {
+		return nil, fmt.Errorf("id must be a UUID")
+	}
+	id, err := uuid.Parse(normalizeLoadID(raw))
+	if err != nil {
+		return nil, fmt.Errorf("id must be a UUID: %w", err)
+	}
+	if c.revokeConsolidation == nil {
+		return nil, fmt.Errorf("consolidation revocation is unavailable")
+	}
+	if err := c.revokeConsolidation.Execute(ctx, id); err != nil {
+		return nil, fmt.Errorf("consolidation revocation failed: %w", err)
+	}
+	return &mcptypes.CallToolResult{Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: "Consolidation revoked; source memories restored."}}}, nil
 }

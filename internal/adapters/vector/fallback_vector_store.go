@@ -43,6 +43,19 @@ func (f *fallbackVectorStore) SearchLexical(ctx context.Context, query string, l
 	return res, err
 }
 
+func (f *fallbackVectorStore) GetCausalCandidates(ctx context.Context, ids []uuid.UUID) ([]*entities.Candidate, error) {
+	if hydrator, ok := f.primary.(ports.CausalCandidateHydrator); ok {
+		candidates, err := hydrator.GetCausalCandidates(ctx, ids)
+		if err != nil || len(candidates) > 0 {
+			return candidates, err
+		}
+	}
+	if hydrator, ok := f.fallback.(ports.CausalCandidateHydrator); ok {
+		return hydrator.GetCausalCandidates(ctx, ids)
+	}
+	return nil, nil
+}
+
 // AddCandidate updates the primary store and uses the repository-backed
 // fallback when the primary index is unavailable.
 func (f *fallbackVectorStore) AddCandidate(ctx context.Context, candidate *entities.Candidate) error {

@@ -110,7 +110,7 @@ func (a *Application) buildEmbeddingMigrationIndex(ctx context.Context, embeddin
 	if a.hnswIndex == nil {
 		return nil, nil
 	}
-	activeIDs, err := readActiveMigrationMemoryIDs(ctx, a.repository.DB(), a.config.Storage.Type == "postgres")
+	activeIDs, err := readActiveMigrationMemoryIDs(ctx, a.repository.DB(), a.config.Storage.Type == config.StoragePostgres)
 	if err != nil {
 		return nil, err
 	}
@@ -146,14 +146,14 @@ func encodeEmbeddingMigration(ctx context.Context, embedder ports.Embedder, memo
 	}
 	embeddings := make([]*entities.Embedding, 0, len(memories))
 	for _, memory := range memories {
-		vector, err := embedder.Encode(ctx, memory.content)
+		embeddingVector, err := embedder.Encode(ctx, memory.content)
 		if err != nil {
 			return nil, fmt.Errorf("embed memory %s: %w", memory.id, err)
 		}
-		if len(vector) != dimension {
-			return nil, fmt.Errorf("embedding dimension mismatch for %s: got %d, expected %d", memory.id, len(vector), dimension)
+		if len(embeddingVector) != dimension {
+			return nil, fmt.Errorf("embedding dimension mismatch for %s: got %d, expected %d", memory.id, len(embeddingVector), dimension)
 		}
-		embed := entities.NewEmbedding(memory.id, modelHash, vector).WithNormalization()
+		embed := entities.NewEmbedding(memory.id, modelHash, embeddingVector).WithNormalization()
 		if embed.ModelHash != modelHash || embed.Dim != dimension || len(embed.Vector) != dimension {
 			return nil, fmt.Errorf("invalid embedding metadata for %s: hash=%s dimension=%d vector=%d", memory.id, embed.ModelHash, embed.Dim, len(embed.Vector))
 		}

@@ -108,7 +108,7 @@ mira/
 │   ├── interfaces/              # External protocol adapters
 │   │   ├── mcp/                 # MCP controller (stdio / SSE / HTTP)
 │   │   └── rest/                # Optional REST HTTP API (:8080)
-│   │       ├── handler.go       # 13 route handlers (Go 1.22+ method+path ServeMux)
+│   │       ├── handler.go       # REST route handlers (Go 1.22+ method+path ServeMux)
 │   │       ├── middleware.go    # recovery, structured logging, Bearer auth
 │   │       └── openapi.go       # OpenAPI 3.1 spec (Go structs → JSON, served at /openapi.json)
 │   ├── config/                  # Configuration loading and validation
@@ -199,6 +199,18 @@ selection modifier. Semantic relevance ρ contributes once to the score; the
 adaptive eligibility filter uses extraction confidence. The implementation
 applies quality and belief calibration before greedy re-normalisation and
 skips non-active lifecycle rows.
+
+Query intent is represented as a bitset of independent facets
+(negation/cause/comparison/obligation/decision/identity/temporal), rather than
+a single mutually exclusive class. Negated queries keep their original text
+during expansion; other variants are retained only when they preserve the
+detected facets. `NeedMatch` applies a bounded factor from structured memory
+fields and is not an eligibility filter. Causal candidate expansion follows
+parents for cause queries, children for decision or obligation queries, and
+both directions otherwise; it stops after three levels or 24 additional
+candidates. A historical `at` timestamp selects validity-aware recall.
+Contradictory or contested evidence can be included with explicit conflict
+context; archived and superseded rows remain ineligible for ordinary recall.
 
 ### Greedy selection
 

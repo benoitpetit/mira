@@ -6,9 +6,20 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/security"
+	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	mira "github.com/benoitpetit/mira/pkg/mira"
 	"github.com/google/uuid"
 )
+
+// qualityRecall uses the diagnostic API only when a local dump is enabled.
+// Both paths execute the same recall use case with the same arguments; the
+// trace flag only decides whether the optional diagnostics are captured.
+func qualityRecall(ctx context.Context, app *mira.Application, query Query, room *string, tracePools bool) (*interactors.RecallMemoryOutput, error) {
+	if tracePools {
+		return app.RecallWithDiagnostics(ctx, query.Text, query.Budget, query.Wing, room, nil, nil, true)
+	}
+	return app.Recall(ctx, query.Text, query.Budget, query.Wing, room, nil, nil)
+}
 
 type qualityMemoryStore interface {
 	GetStatus(context.Context) (*mira.GetStatusOutput, error)
@@ -47,6 +58,17 @@ func RunQualityTrackWithWarmupsProgress(ctx context.Context, app *mira.Applicati
 		return QualityTrack{}, err
 	}
 
+	// Local-only instrumentation: disabled unless MIRA_BENCH_POOL_DUMP is set.
+	// The dump is never referenced by QualityTrack or by any report.
+	dump, err := newPoolDumpCollectorFromEnv()
+	if err != nil {
+		return QualityTrack{}, err
+	}
+	if dump != nil {
+		defer func() { _ = dump.close() }()
+	}
+	tracePools := dump != nil
+
 	track := QualityTrack{Status: TrackAvailable, QueryCount: len(dataset.Queries), Results: make([]QueryResult, 0, len(dataset.Queries))}
 	successfulQueries := 0
 	if progress != nil {
@@ -61,13 +83,13 @@ func RunQualityTrackWithWarmupsProgress(ctx context.Context, app *mira.Applicati
 			room = &query.Room
 		}
 		for warmup := 0; warmup < warmups; warmup++ {
-			if _, err := app.Recall(ctx, query.Text, query.Budget, query.Wing, room, nil, nil); err != nil {
+			if _, err := qualityRecall(ctx, app, query, room, tracePools); err != nil {
 				return QualityTrack{}, fmt.Errorf("warm up quality query %q: %w", query.ID, err)
 			}
 		}
 		for rep := 0; rep < repetitions; rep++ {
 			started := time.Now()
-			out, err := app.Recall(ctx, query.Text, query.Budget, query.Wing, room, nil, nil)
+			out, err := qualityRecall(ctx, app, query, room, tracePools)
 			result.LatencySamplesMS = append(result.LatencySamplesMS, float64(time.Since(started).Nanoseconds())/1e6)
 			if err != nil {
 				result.Error = err.Error()
@@ -87,7 +109,19 @@ func RunQualityTrackWithWarmupsProgress(ctx context.Context, app *mira.Applicati
 			}
 			result.SelectedMemoryCount = len(out.Memories)
 			result.EstimatedTokens = out.TotalTokens
-			metricTotals = addMetrics(metricTotals, EvaluateRanking(judgmentsForQuery(dataset, query.ID), latestIDs))
+			queryJudgments := judgmentsForQuery(dataset, query.ID)
+			metricTotals = addMetrics(metricTotals, EvaluateRanking(queryJudgments, latestIDs))
+			if tracePools && rep == repetitions-1 && out.PoolDiagnostics != nil {
+				dump.add(buildPoolDumpRecord(query.ID, queryJudgments,
+					mapPoolIDs(out.PoolDiagnostics.DenseIDs, stableIDs),
+					mapPoolIDs(out.PoolDiagnostics.LexicalIDs, stableIDs),
+					mapPoolIDs(out.PoolDiagnostics.FusedIDs, stableIDs),
+					mapPoolIDs(out.PoolDiagnostics.ScoredIDs, stableIDs),
+					mapPoolIDs(out.PoolDiagnostics.PrunedIDs, stableIDs),
+					mapPoolIDs(out.PoolDiagnostics.SelectedIDs, stableIDs),
+					out.PoolDiagnostics.FallbackUsed,
+				))
+			}
 		}
 		if result.Error != "" {
 			track.FailedQueries++
@@ -106,6 +140,12 @@ func RunQualityTrackWithWarmupsProgress(ctx context.Context, app *mira.Applicati
 		track.Metrics = scaleMetrics(track.Metrics, 1/float64(successfulQueries))
 	}
 	track.MetricsByLanguage = aggregateLanguageMetrics(track.Results)
+	if dump != nil {
+		fmt.Println(dump.summary().String())
+		if err := dump.close(); err != nil {
+			return QualityTrack{}, err
+		}
+	}
 	return track, nil
 }
 
@@ -139,10 +179,6 @@ func ingestQualityMemoriesProgress(ctx context.Context, app qualityMemoryStore, 
 		}
 	}
 	return stableIDs, nil
-}
-
-func ingestQualityMemoriesWithProvenance(ctx context.Context, app qualityMemoryStore, memories []Memory) (map[string]string, error) {
-	return ingestQualityMemoriesWithProvenanceProgress(ctx, app, memories, nil)
 }
 
 func ingestQualityMemoriesWithProvenanceProgress(ctx context.Context, app qualityMemoryStore, memories []Memory, progress QualityProgressFunc) (map[string]string, error) {

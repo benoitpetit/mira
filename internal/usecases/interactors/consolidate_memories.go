@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
@@ -34,13 +36,8 @@ type ConsolidateMemories struct {
 	extractor   ports.Extractor //nolint:staticcheck // extractor methods are consumed together by consolidation
 }
 
-type lifecycleWriter interface {
-	SetVerbatimLifecycle(ctx context.Context, id uuid.UUID, state string, supersededBy *uuid.UUID) error
-}
-
-type transactionalLifecycleWriter interface {
-	lifecycleWriter
-	SetVerbatimLifecycleTx(ctx context.Context, tx *sql.Tx, id uuid.UUID, state string, supersededBy *uuid.UUID) error
+type consolidationSourceClaimer interface {
+	SupersedeConsolidationSourceTx(context.Context, *sql.Tx, *entities.Verbatim, uuid.UUID, uuid.UUID, time.Time) error
 }
 
 type activeConsolidationCandidateReader interface {
@@ -67,6 +64,7 @@ func NewConsolidateMemories(
 // Execute scans session notes in the given wing, clusters highly similar items,
 // and creates a synthetic fact for each cluster.
 func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMemoriesInput) (*ConsolidateMemoriesOutput, error) {
+	referenceTime := time.Now()
 	threshold := input.SimilarityThreshold
 	if threshold <= 0 || threshold > 1 {
 		threshold = 0.92
@@ -115,7 +113,7 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 			continue
 		}
 		v, err := uc.repository.GetVerbatimByID(ctx, uid)
-		if err != nil {
+		if err != nil || v == nil || !v.IsValidAt(referenceTime) || (v.LifecycleState != "" && v.LifecycleState != entities.LifecycleActive) {
 			continue
 		}
 		emb, err := uc.repository.GetEmbeddingByID(ctx, uid)
@@ -161,6 +159,11 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 	}
 
 	output := &ConsolidateMemoriesOutput{}
+	if len(clusters) > 0 {
+		if _, ok := uc.vectorStore.(ports.VectorStoreRepairer); !ok {
+			return nil, fmt.Errorf("vector store does not support rebuild required for consolidation")
+		}
+	}
 
 	// For each cluster, create a synthetic fact
 	for _, cluster := range clusters {
@@ -194,6 +197,12 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 		sourceIDs := make([]string, 0, len(cluster))
 		for _, n := range cluster {
 			sourceIDs = append(sourceIDs, n.verbatim.ID.String())
+			if n.verbatim.ValidFrom != nil && (verbatim.ValidFrom == nil || n.verbatim.ValidFrom.After(*verbatim.ValidFrom)) {
+				verbatim.ValidFrom = n.verbatim.ValidFrom
+			}
+			if n.verbatim.ValidUntil != nil && (verbatim.ValidUntil == nil || n.verbatim.ValidUntil.Before(*verbatim.ValidUntil)) {
+				verbatim.ValidUntil = n.verbatim.ValidUntil
+			}
 		}
 		verbatim.Metadata["consolidated_from"] = sourceIDs
 		verbatim.Metadata["consolidation_similarity_threshold"] = threshold
@@ -229,54 +238,35 @@ func (uc *ConsolidateMemories) Execute(ctx context.Context, input ConsolidateMem
 		for _, n := range cluster {
 			idsToSupersede = append(idsToSupersede, n.verbatim.ID)
 		}
-		writer, hasWriter := uc.repository.(lifecycleWriter)
-		txWriter, hasTxWriter := uc.repository.(transactionalLifecycleWriter)
-		if !hasWriter {
+		sort.Slice(cluster, func(i, j int) bool { return cluster[i].verbatim.ID.String() < cluster[j].verbatim.ID.String() })
+		claimer, ok := uc.repository.(consolidationSourceClaimer)
+		if !ok {
 			_ = tx.Rollback()
-			return nil, fmt.Errorf("repository does not support reversible consolidation")
+			return nil, fmt.Errorf("repository does not support atomic consolidation source claims")
 		}
-		if hasTxWriter {
-			for _, id := range idsToSupersede {
-				if err := txWriter.SetVerbatimLifecycleTx(ctx, tx, id, entities.LifecycleSuperseded, &verbatim.ID); err != nil {
-					_ = tx.Rollback()
-					return nil, fmt.Errorf("failed to supersede consolidated source memory: %w", err)
-				}
+		for _, n := range cluster {
+			fingerprintID, err := uuid.Parse(n.item.CursorID)
+			if err != nil {
+				_ = tx.Rollback()
+				return nil, fmt.Errorf("invalid source fingerprint ID: %w", err)
+			}
+			if err := claimer.SupersedeConsolidationSourceTx(ctx, tx, n.verbatim, fingerprintID, verbatim.ID, referenceTime); err != nil {
+				_ = tx.Rollback()
+				return nil, fmt.Errorf("failed to supersede consolidated source memory: %w", err)
 			}
 		}
 		if err := tx.Commit(); err != nil {
 			_ = tx.Rollback()
 			return nil, fmt.Errorf("failed to commit consolidation transaction: %w", err)
 		}
-		if !hasTxWriter {
-			for _, id := range idsToSupersede {
-				if err := writer.SetVerbatimLifecycle(ctx, id, entities.LifecycleSuperseded, &verbatim.ID); err != nil {
-					return nil, fmt.Errorf("failed to supersede consolidated source memory: %w", err)
-				}
-			}
-		}
+
 		reindexMemoryDerivedData(ctx, uc.repository, fp, verbatim, syntheticContent, uc.extractor, nil)
 
-		candidate := entities.NewCandidate(fp, verbatim, emb.Vector)
-		if err := uc.vectorStore.AddCandidate(ctx, candidate); err != nil {
-			// The SQL transaction is already coherent. Repair the derived index before
-			// reporting failure, but never delete the committed synthesis as a
-			// compensation: deletion would strand superseded source lineage.
-			if repairErr := repairVectorStore(ctx, uc.vectorStore); repairErr != nil {
-				return nil, fmt.Errorf("failed to index consolidated memory: %w (repair failed: %v)", err, repairErr)
-			}
+		if err := repairVectorStore(ctx, uc.vectorStore); err != nil {
+			return nil, fmt.Errorf("consolidation committed but vector index repair failed; run mira reindex with the same configuration to rebuild the index: %w", err)
 		}
-
 		output.ConsolidatedCount++
 
-		// Keep original notes for provenance and rollback. Normal recall filters
-		// superseded rows, while the authoritative SQL lineage remains intact.
-		for _, id := range idsToSupersede {
-			if err := uc.vectorStore.Delete(ctx, id); err != nil {
-				if repairErr := repairVectorStore(ctx, uc.vectorStore); repairErr != nil {
-					return nil, fmt.Errorf("source memory superseded but vector index repair failed: %w", repairErr)
-				}
-			}
-		}
 		output.RemovedCount += len(idsToSupersede)
 	}
 

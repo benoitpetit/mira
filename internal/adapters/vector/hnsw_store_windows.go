@@ -66,6 +66,11 @@ func (h *HNSWStore) AddCandidate(ctx context.Context, c *entities.Candidate) err
 	return errors.New("HNSW vector store is not supported on Windows")
 }
 
+// GetCausalCandidates is not supported on Windows.
+func (h *HNSWStore) GetCausalCandidates(context.Context, []uuid.UUID) ([]*entities.Candidate, error) {
+	return nil, errors.New("HNSW vector store is not supported on Windows")
+}
+
 // Delete removes a vector from the index (not supported on Windows)
 func (h *HNSWStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return errors.New("HNSW vector store is not supported on Windows")
@@ -84,6 +89,11 @@ func (h *HNSWStore) ClearByRoom(ctx context.Context, wing string, room *string) 
 // Stats returns index statistics (not supported on Windows)
 func (h *HNSWStore) Stats() int {
 	return 0
+}
+
+// CompareEmbeddingIDs reports no HNSW entries on the unsupported platform.
+func (h *HNSWStore) CompareEmbeddingIDs(authoritativeIDs []uuid.UUID) (missing, orphaned int) {
+	return len(authoritativeIDs), 0
 }
 
 // IsReady returns whether the index is ready (not supported on Windows)
