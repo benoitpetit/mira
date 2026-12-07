@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/benoitpetit/mira/internal/adapters/storage"
-	"github.com/benoitpetit/mira/internal/adapters/vector"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/benoitpetit/mira/internal/adapters/storage"
+	"github.com/benoitpetit/mira/internal/adapters/vector"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
@@ -2445,6 +2447,9 @@ func (g *gatedRebuildStore) Rebuild(ctx context.Context) error {
 }
 
 func TestConcurrentConsolidationRevocationRebuildsAuthoritativeIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("HNSW persistence is not supported on Windows")
+	}
 	ctx := context.Background()
 	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
 	if err != nil {

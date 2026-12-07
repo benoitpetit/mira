@@ -29,11 +29,11 @@ func TestPostgreSQLConsolidationConditionalTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if err := repo.Close(); err != nil {
 			t.Errorf("close repository: %v", err)
 		}
-	}()
+	})
 	ctx := context.Background()
 	source := entities.NewVerbatim("source", "test", nil)
 	synth := entities.NewVerbatim("synthesis", "test", nil)

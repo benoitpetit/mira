@@ -279,6 +279,9 @@ func TestHealthChecker_ReadinessHandler_Unhealthy(t *testing.T) {
 }
 
 func TestHealthReportsEqualCountMissingAndOrphanedIndexEntries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("HNSW persistence is not supported on Windows")
+	}
 	app, cleanup := createTestApp(t)
 	defer cleanup()
 	ctx := context.Background()

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -244,6 +245,9 @@ func TestGitHubReleaseSourceSurfacesErrors(t *testing.T) {
 // --- unit: installBinary replaces the running executable atomically (unix) ---
 
 func TestInstallBinaryReplacesExecutableOnUnix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix executable mode bits are not preserved on Windows")
+	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "mira")
 	if err := os.WriteFile(target, []byte("old-binary"), 0o755); err != nil {

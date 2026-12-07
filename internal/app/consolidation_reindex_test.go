@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -37,6 +38,9 @@ func (reindexTestExtractor) Summarize(context.Context, []string) (string, error)
 }
 
 func TestConsolidationCommittedFailureCanBeRepairedByReindex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("HNSW persistence is not supported on Windows")
+	}
 	ctx := context.Background()
 	repo, err := storage.NewSQLiteRepository(filepath.Join(t.TempDir(), "db"), storage.DefaultSQLiteOptions())
 	if err != nil {
