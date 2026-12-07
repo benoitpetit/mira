@@ -21,7 +21,7 @@ const (
 	TransportSSE                      = "sse"
 	TransportHTTP                     = "http"
 	StoragePostgres                   = "postgres"
-	CurrentVersion                    = "0.9.1"
+	CurrentVersion                    = "0.9.2"
 	EmbeddingProviderCybertron        = "cybertron"
 	EmbeddingProviderOpenAICompatible = "openai-compatible"
 	ToolProfileFull                   = "full"

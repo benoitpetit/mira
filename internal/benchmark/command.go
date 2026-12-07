@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/adapters/storage"
+	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/util"
 	mira "github.com/benoitpetit/mira/pkg/mira"
 )
@@ -416,7 +417,7 @@ func collectEnvironment(backend, databaseURL string) RuntimeEnvironment {
 	host, _ := os.Hostname()
 	version := mira.DefaultConfig().System.Version
 	if version == "" {
-		version = "0.9.1"
+		version = config.CurrentVersion
 	}
 	if backend == "" {
 		backend = backendSQLite
