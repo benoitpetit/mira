@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/benoitpetit/mira/internal/agentinstall"
 	"github.com/benoitpetit/mira/internal/config"
 	"github.com/spf13/cobra"
 	"github.com/benoitpetit/mira/internal/domain/entities"
@@ -938,5 +939,27 @@ func TestVisibleCommandsHaveExamples(t *testing.T) {
 	walk(root)
 	if strings.TrimSpace(root.Example) == "" {
 		t.Error("root command has no Example")
+	}
+}
+
+func TestAgentInstallHelpListsEveryClient(t *testing.T) {
+	var out bytes.Buffer
+	cmd := newAgentInstallCmd()
+	cmd.SetOut(&out)
+	if err := cmd.ParseFlags(nil); err != nil {
+		t.Fatal(err)
+	}
+	help := cmd.Flag("client").Usage
+	for _, id := range agentinstall.SupportedClientIDs() {
+		if !strings.Contains(help, id) {
+			t.Errorf("--client help is missing %q: %s", id, help)
+		}
+	}
+}
+
+func TestSetupIsMarkedLegacy(t *testing.T) {
+	cmd := newSetupCmd()
+	if !strings.Contains(strings.ToLower(cmd.Long), "legacy") {
+		t.Fatalf("setup help does not mark it legacy:\n%s", cmd.Long)
 	}
 }

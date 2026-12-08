@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -616,6 +617,9 @@ func configureWindsurfMemoryHooks(path, binaryPath, miraConfigPath, wing string,
 	return append(data, '\n'), nil
 }
 
+// setupClients are the clients handled by the legacy mira setup command.
+var setupClients = []string{clientCodex, clientClaudeCode, "cursor", clientWindsurf, "claude-desktop"}
+
 func newSetupCmd() *cobra.Command {
 	var (
 		client           string
@@ -639,7 +643,10 @@ func newSetupCmd() *cobra.Command {
 Codex and Claude Code are configured through their respective official CLI
 commands. Cursor, Windsurf and Claude Desktop use a protected JSON merge that
 preserves other MCP servers. MIRA project configuration must already exist;
-create it first with mira init.`,
+create it first with mira init.
+
+Legacy: prefer "mira agent install", which also installs the native skill,
+managed instructions and lifecycle hooks.`,
 		Example: `  mira init
   mira setup --client codex
   mira setup --client codex --dry-run
@@ -649,8 +656,8 @@ create it first with mira init.`,
   mira setup --client windsurf
   mira setup --client claude-desktop`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if client != clientCodex && client != clientClaudeCode && client != "cursor" && client != clientWindsurf && client != "claude-desktop" {
-				return fmt.Errorf("unsupported client %q; supported: codex, claude-code, cursor, windsurf, claude-desktop", client)
+			if !slices.Contains(setupClients, client) {
+				return fmt.Errorf("unsupported client %q; supported: %s", client, strings.Join(setupClients, ", "))
 			}
 			if client == clientClaudeCode && scope != claudeScopeLocal && scope != defaultProjectWing && scope != hookRoleUser {
 				return fmt.Errorf("invalid --scope %q; supported values: local, project, user", scope)
@@ -915,7 +922,7 @@ create it first with mira init.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&client, "client", clientCodex, "MCP client to configure: codex, claude-code, cursor, windsurf, claude-desktop")
+	cmd.Flags().StringVar(&client, "client", clientCodex, "MCP client to configure: "+strings.Join(setupClients, ", "))
 	cmd.Flags().StringVar(&miraConfig, "mira-config", ".mira/config.yaml", "path to the MIRA project configuration")
 	cmd.Flags().StringVar(&binaryPath, "mira-binary", "", "path to the MIRA executable (default: current executable)")
 	cmd.Flags().StringVar(&clientConfig, "client-config", "", "override the target client JSON configuration path (or Codex hook path with --automatic-memory)")

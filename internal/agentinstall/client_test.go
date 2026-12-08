@@ -76,3 +76,16 @@ func TestClientExecutableContract(t *testing.T) {
 		})
 	}
 }
+
+func TestSupportedClientIDsAreStable(t *testing.T) {
+	ids := SupportedClientIDs()
+	want := []string{"claude-code", "claude-desktop", "codex", "cursor", "hermes", "opencode", "pi", "windsurf"}
+	if len(ids) != len(want) {
+		t.Fatalf("ids = %v, want %v", ids, want)
+	}
+	for i := range want {
+		if ids[i] != want[i] {
+			t.Fatalf("ids = %v, want %v", ids, want)
+		}
+	}
+}

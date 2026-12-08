@@ -58,6 +58,16 @@ func SupportedClients() []Client {
 	return result
 }
 
+// SupportedClientIDs returns the sorted public client IDs.
+func SupportedClientIDs() []string {
+	clients := SupportedClients()
+	ids := make([]string, len(clients))
+	for i, client := range clients {
+		ids[i] = client.ID
+	}
+	return ids
+}
+
 func (c Client) SupportsScope(scope string) bool {
 	return (scope == ScopeProject && c.ProjectScope) || (scope == ScopeUser && c.UserScope)
 }

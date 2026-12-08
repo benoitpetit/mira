@@ -68,7 +68,7 @@ recorded in .mira/agent.yaml.`,
 			})
 		},
 	}
-	cmd.Flags().StringVar(&client, "client", clientAuto, "agent client: auto, codex, claude-code, windsurf, cursor, claude-desktop, hermes, opencode, pi")
+	cmd.Flags().StringVar(&client, "client", clientAuto, "agent client: auto, "+strings.Join(agentinstall.SupportedClientIDs(), ", "))
 	cmd.Flags().StringVar(&scope, "scope", agentinstall.ScopeProject, "installation scope: project or user")
 	cmd.Flags().StringVar(&policyName, "policy", string(agentinstall.PolicyStandard), "capture policy: minimal, standard, or complete")
 	cmd.Flags().StringVar(&captureMode, "capture-mode", agentinstall.CaptureModeClassified, "capture classification mode: classified or full")
