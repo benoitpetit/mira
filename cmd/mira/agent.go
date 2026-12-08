@@ -147,6 +147,15 @@ func newAgentDoctorCmd() *cobra.Command {
 					issues = append(issues, "client hook configuration is missing")
 				}
 			}
+			if manifest.Client == agentClientHermes {
+				if pairs, err := hermesHookPairs(manifest.HookConfigPath); err == nil {
+					if approved, missing := hermesHooksApproved(pairs); !approved {
+						for _, pair := range missing {
+							fmt.Fprintf(cmd.OutOrStdout(), "warning: Hermes hook is installed but not approved: %s\n", pair)
+						}
+					}
+				}
+			}
 			if client, ok := agentinstall.LookupClient(manifest.Client); ok && client.NativeSkill {
 				if _, err := os.Stat(agentSkillPath(manifest.Client, root, home, manifest.Scope)); err != nil {
 					issues = append(issues, "managed MIRA skill is missing")
@@ -176,12 +185,16 @@ func newAgentDoctorCmd() *cobra.Command {
 
 func newAgentUninstallCmd() *cobra.Command {
 	var manifestPath string
-	var dryRun bool
+	var dryRun, purge bool
 	cmd := &cobra.Command{
 		Use:   "uninstall",
 		Short: "Remove MIRA-managed agent integration material",
+		Long: `Removes MIRA-managed instructions, skill, hooks and MCP registration for
+one agent. Shared profile-level entries (for example Hermes hooks used by every
+project) are kept unless --purge is given.`,
 		Example: `  mira agent uninstall
-  mira agent uninstall --dry-run`,
+  mira agent uninstall --dry-run
+  mira agent uninstall --purge`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
 			if err != nil {
@@ -200,7 +213,7 @@ func newAgentUninstallCmd() *cobra.Command {
 			if err := removeManagedSkill(agentSkillPath(manifest.Client, root, home, manifest.Scope), dryRun, cmd.OutOrStdout()); err != nil {
 				return err
 			}
-			if err := removeAgentClientFiles(manifest, root, home, path, dryRun, cmd.OutOrStdout()); err != nil {
+			if err := removeAgentClientFiles(manifest, root, home, path, purge, dryRun, cmd.OutOrStdout()); err != nil {
 				return err
 			}
 			if dryRun {
@@ -216,6 +229,7 @@ func newAgentUninstallCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&manifestPath, "manifest", "", "path to .mira/agent.yaml")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show removals without changing files")
+	cmd.Flags().BoolVar(&purge, "purge", false, "also remove shared profile-level MCP and hook entries")
 	return cmd
 }
 
@@ -458,7 +472,16 @@ func agentInstructionPath(client, projectRoot, home, scope string) string {
 		return filepath.Join(base, ".cursor", "rules", "mira.mdc")
 	case agentClientPi:
 		return filepath.Join(base, ".pi", "APPEND_SYSTEM.md")
-	case agentClientHermes, agentClientOpenCode:
+	case agentClientHermes:
+		if scope == agentinstall.ScopeUser {
+			home, err := hermesHome()
+			if err != nil {
+				return ""
+			}
+			return filepath.Join(home, "SOUL.md")
+		}
+		return filepath.Join(base, "AGENTS.md")
+	case agentClientOpenCode:
 		return filepath.Join(base, "AGENTS.md")
 	default:
 		return filepath.Join(base, ".mira", "claude-desktop-instructions.md")
@@ -480,6 +503,13 @@ func agentSkillPath(client, projectRoot, home, scope string) string {
 	case agentClientCursor:
 		return filepath.Join(base, ".cursor", "skills", commandMira, "SKILL.md")
 	case agentClientHermes:
+		if scope == agentinstall.ScopeUser {
+			home, err := hermesHome()
+			if err != nil {
+				return ""
+			}
+			return filepath.Join(home, "skills", commandMira, "SKILL.md")
+		}
 		return filepath.Join(base, ".hermes", "skills", commandMira, "SKILL.md")
 	case agentClientOpenCode:
 		return filepath.Join(base, ".opencode", "skills", commandMira, "SKILL.md")
@@ -631,8 +661,22 @@ func removeManagedSkill(path string, dryRun bool, out io.Writer) error {
 	return writeAgentFile(path, []byte(updated), 0o644)
 }
 
-func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, manifestPath string, dryRun bool, out io.Writer) error {
+func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, manifestPath string, purge, dryRun bool, out io.Writer) error {
 	client := manifest.Client
+	if client == agentClientHermes {
+		path := manifest.ClientConfigPath
+		if path == "" {
+			path, _ = hermesConfigPath()
+		}
+		if path == "" {
+			return nil
+		}
+		if !purge && manifest.Scope != agentinstall.ScopeUser {
+			fmt.Fprintf(out, "Kept shared Hermes entries in %s (use --purge to remove them)\n", path)
+			return nil
+		}
+		return removeHermesIntegration(path, dryRun, out)
+	}
 	paths := make([]string, 0, 2)
 	switch client {
 	case agentClientCursor:
@@ -680,6 +724,63 @@ func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, m
 		}
 	}
 	return nil
+}
+
+// removeHermesIntegration removes MIRA hooks and the MIRA MCP entry from the
+// shared Hermes profile configuration, leaving everything else untouched.
+func removeHermesIntegration(path string, dryRun bool, out io.Writer) error {
+	if data, changed, err := removeHermesHooks(path); err != nil {
+		return err
+	} else if changed {
+		if dryRun {
+			fmt.Fprintf(out, "Would update %s\n", path)
+		} else if err := writeAgentFile(path, data, 0o600); err != nil {
+			return err
+		}
+	}
+	data, changed, err := removeHermesMCP(path)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	if dryRun {
+		fmt.Fprintf(out, "Would update %s\n", path)
+		return nil
+	}
+	return writeAgentFile(path, data, 0o600)
+}
+
+// removeHermesMCP deletes mcp_servers.mira from a Hermes configuration.
+func removeHermesMCP(path string) ([]byte, bool, error) {
+	doc, err := loadYAMLDocument(path)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
+	}
+	root := yamlRootMapping(doc)
+	serversIndex := -1
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "mcp_servers" && root.Content[i+1].Kind == yaml.MappingNode {
+			serversIndex = i + 1
+			break
+		}
+	}
+	if serversIndex < 0 {
+		return nil, false, nil
+	}
+	servers := root.Content[serversIndex]
+	if !yamlMappingDelete(servers, commandMira) {
+		return nil, false, nil
+	}
+	if len(servers.Content) == 0 {
+		yamlMappingDelete(root, "mcp_servers")
+	}
+	data, err := encodeYAMLDocument(doc)
+	if err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
 }
 
 func removeAgentMCP(path string, dryRun bool, out io.Writer) error {
@@ -1155,6 +1256,75 @@ func miraServerArgs(miraConfigPath string) []string {
 		return []string{commandServer}
 	}
 	return []string{flagConfig, miraConfigPath, commandServer}
+}
+
+type hookPair struct {
+	event   string
+	command string
+}
+
+// hermesHookPairs lists the MIRA shell hooks installed in a Hermes config.
+func hermesHookPairs(path string) ([]hookPair, error) {
+	if path == "" {
+		return nil, nil
+	}
+	doc, err := loadYAMLDocument(path)
+	if err != nil {
+		return nil, err
+	}
+	root := yamlRootMapping(doc)
+	var hooks *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "hooks" && root.Content[i+1].Kind == yaml.MappingNode {
+			hooks = root.Content[i+1]
+			break
+		}
+	}
+	if hooks == nil {
+		return nil, nil
+	}
+	var pairs []hookPair
+	for i := 0; i+1 < len(hooks.Content); i += 2 {
+		event := hooks.Content[i].Value
+		for _, item := range hooks.Content[i+1].Content {
+			if item.Kind != yaml.MappingNode {
+				continue
+			}
+			command := yamlScalar(item, mcpConfigCommandField)
+			if strings.Contains(command, "agent event --client "+agentClientHermes) {
+				pairs = append(pairs, hookPair{event: event, command: command})
+			}
+		}
+	}
+	return pairs, nil
+}
+
+// hermesHooksApproved reports whether Hermes's shell-hook allowlist covers
+// every pair. Unreadable or malformed allowlists approve nothing.
+func hermesHooksApproved(pairs []hookPair) (bool, []string) {
+	approved := make(map[hookPair]bool)
+	if home, err := hermesHome(); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(home, "shell-hooks-allowlist.json")); err == nil {
+			var allowlist struct {
+				Approvals []struct {
+					Event   string `json:"event"`
+					Command string `json:"command"`
+				} `json:"approvals"`
+			}
+			if json.Unmarshal(raw, &allowlist) == nil {
+				for _, entry := range allowlist.Approvals {
+					approved[hookPair{event: entry.Event, command: entry.Command}] = true
+				}
+			}
+		}
+	}
+	missing := make([]string, 0, len(pairs))
+	for _, pair := range pairs {
+		if !approved[pair] {
+			missing = append(missing, pair.event+": "+pair.command)
+		}
+	}
+	return len(missing) == 0, missing
 }
 
 func installAgentHooks(cmd *cobra.Command, client, home string, options agentInstallOptions) error {

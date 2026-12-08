@@ -669,3 +669,72 @@ func TestUserScopeArtifactsAreProjectAgnostic(t *testing.T) {
 		t.Fatalf("user-scope Codex registration must not pin a config: %v", args)
 	}
 }
+
+func TestHermesArtifactPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))
+	root := t.TempDir()
+	if got := agentInstructionPath("hermes", root, home, "project"); got != filepath.Join(root, "AGENTS.md") {
+		t.Fatalf("project instructions = %q", got)
+	}
+	if got := agentInstructionPath("hermes", root, home, "user"); got != filepath.Join(home, ".hermes", "SOUL.md") {
+		t.Fatalf("user instructions = %q", got)
+	}
+	if got := agentSkillPath("hermes", root, home, "user"); got != filepath.Join(home, ".hermes", "skills", "mira", "SKILL.md") {
+		t.Fatalf("user skill = %q", got)
+	}
+}
+
+func TestHermesDoctorReportsUnapprovedHooks(t *testing.T) {
+	hermesHome := t.TempDir()
+	t.Setenv("HERMES_HOME", hermesHome)
+	command := hermesAgentHookCommand("/bin/mira", agentbridge.EventPromptSubmit)
+	if err := os.WriteFile(filepath.Join(hermesHome, "shell-hooks-allowlist.json"), []byte(`{"approvals":[{"event":"pre_llm_call","command":"`+command+`"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	approved, missing := hermesHooksApproved([]hookPair{{"pre_llm_call", command}, {"post_llm_call", "other"}})
+	if approved || len(missing) != 1 {
+		t.Fatalf("approved=%v missing=%v", approved, missing)
+	}
+	approved, missing = hermesHooksApproved([]hookPair{{"pre_llm_call", command}})
+	if !approved || len(missing) != 0 {
+		t.Fatalf("approved=%v missing=%v", approved, missing)
+	}
+}
+
+func TestHermesUninstallKeepsSharedEntriesUnlessPurged(t *testing.T) {
+	hermesHome := t.TempDir()
+	t.Setenv("HERMES_HOME", hermesHome)
+	path := filepath.Join(hermesHome, "config.yaml")
+	command := hermesAgentHookCommand("/bin/mira", agentbridge.EventPromptSubmit)
+	initial := "mcp_servers:\n  mira:\n    command: /bin/mira\n    args:\n      - server\nhooks:\n  pre_llm_call:\n    - command: \"" + command + "\"\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	manifest := agentinstall.DefaultManifest("hermes", project)
+	manifest.Scope = agentinstall.ScopeProject
+	manifest.ClientConfigPath = path
+	manifest.HookConfigPath = path
+	manifestPath := filepath.Join(project, ".mira", "agent.yaml")
+	if err := removeAgentClientFiles(manifest, project, hermesHome, manifestPath, false, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "mira:") || !strings.Contains(string(data), "pre_llm_call") {
+		t.Fatalf("project uninstall removed shared entries:\n%s", data)
+	}
+	if err := removeAgentClientFiles(manifest, project, hermesHome, manifestPath, true, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "mira:") || strings.Contains(string(data), "pre_llm_call") {
+		t.Fatalf("purge kept shared entries:\n%s", data)
+	}
+}
