@@ -594,3 +594,22 @@ func TestRemoveHermesHooksKeepsOtherHooks(t *testing.T) {
 		t.Fatalf("unexpected removal result:\n%s", text)
 	}
 }
+
+func TestNormalizeHermesAgentEvent(t *testing.T) {
+	payload := `{"hook_event_name":"pre_llm_call","session_id":"s1","extra":{"user_message":"we decided to use postgres"}}`
+	event, err := normalizeAgentEvent(strings.NewReader(payload), "hermes", agentbridge.EventPromptSubmit, "/tmp/agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Role != agentbridge.RoleUser || event.Content != "we decided to use postgres" || event.SessionID != "s1" {
+		t.Fatalf("unexpected event: %#v", event)
+	}
+	payload = `{"hook_event_name":"post_llm_call","session_id":"s1","extra":{"assistant_response":"done"}}`
+	event, err = normalizeAgentEvent(strings.NewReader(payload), "hermes", agentbridge.EventResponseComplete, "/tmp/agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Role != agentbridge.RoleAssistant || event.Content != "done" {
+		t.Fatalf("unexpected event: %#v", event)
+	}
+}

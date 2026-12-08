@@ -1328,7 +1328,11 @@ func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string
 		SessionID     string `json:"session_id"`
 		ThreadID      string `json:"thread_id"`
 		AgentAction   string `json:"agent_action_name"`
-		ToolInfo      struct {
+		Extra         struct {
+			UserMessage       string `json:"user_message"`
+			AssistantResponse string `json:"assistant_response"`
+		} `json:"extra"`
+		ToolInfo struct {
 			UserPrompt     string `json:"user_prompt"`
 			Response       string `json:"response"`
 			TranscriptPath string `json:"transcript_path"`
@@ -1362,10 +1366,10 @@ func normalizeAgentEvent(input io.Reader, client, eventName, manifestPath string
 			event.Role = agentbridge.RoleAssistant
 			// Windsurf's post_cascade_response contains assistant turns mixed
 			// with tool actions. Only a separate assistant field is safe here.
-			event.Content = payload.LastAssistant
+			event.Content = firstNonEmpty(payload.LastAssistant, payload.Extra.AssistantResponse)
 		} else {
 			event.Role = agentbridge.RoleUser
-			event.Content = firstNonEmpty(payload.Prompt, payload.UserInput, payload.Message, payload.ToolInfo.UserPrompt)
+			event.Content = firstNonEmpty(payload.Prompt, payload.UserInput, payload.Message, payload.ToolInfo.UserPrompt, payload.Extra.UserMessage)
 		}
 	}
 	if payload.AgentAction == "pre_user_prompt" {

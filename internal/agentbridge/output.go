@@ -20,6 +20,14 @@ func RenderHookOutput(client, event string, result Result) ([]byte, error) {
 	}
 
 	output := hookOutput{Continue: result.Continue, Captured: result.Captured, Diagnostics: result.Diagnostics}
+	// Hermes shell hooks consume {"context": ...} on pre_llm_call and ignore
+	// anything else, so other events stay silent no-ops.
+	if client == "hermes" {
+		if event == EventPromptSubmit && result.Context != "" {
+			return json.Marshal(map[string]string{"context": result.Context})
+		}
+		return []byte("{}"), nil
+	}
 	if result.Context != "" {
 		hookEventName, ok := hookEventName(client, event)
 		if ok {

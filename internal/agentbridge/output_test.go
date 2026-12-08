@@ -37,3 +37,24 @@ func TestRenderHookOutputDoesNotInjectCaptureOnlyClientContext(t *testing.T) {
 		t.Fatalf("unexpected capture-only output: %s", output)
 	}
 }
+
+func TestRenderHermesHookOutput(t *testing.T) {
+	out, err := RenderHookOutput("hermes", EventPromptSubmit, Result{Continue: true, Context: "<MIRA_CONTEXT>x</MIRA_CONTEXT>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(out, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["context"] != "<MIRA_CONTEXT>x</MIRA_CONTEXT>" {
+		t.Fatalf("context = %q", payload["context"])
+	}
+	out, err = RenderHookOutput("hermes", EventResponseComplete, Result{Continue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "{}" {
+		t.Fatalf("no-op output = %s, want {}", out)
+	}
+}
