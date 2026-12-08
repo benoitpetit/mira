@@ -23,6 +23,12 @@ func newAgentCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Install and operate MIRA inside an AI agent",
+		Long: `Installs MIRA into a supported AI agent: MCP server registration, managed
+instructions, a native skill and lifecycle hooks when the client exposes them.`,
+		Example: `  mira agent install --client auto
+  mira agent status
+  mira agent doctor
+  mira agent uninstall`,
 	}
 	cmd.AddCommand(newAgentEventCmd())
 	cmd.AddCommand(newAgentInstallCmd())
@@ -47,6 +53,12 @@ func newAgentInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Install MIRA into an AI agent",
+		Long: `Registers the MCP server, writes managed instructions and a native skill,
+and enables lifecycle hooks when the client supports them. The installation is
+recorded in .mira/agent.yaml.`,
+		Example: `  mira agent install --client auto --scope project --policy standard --wing auto
+  mira agent install --client hermes --dry-run
+  mira agent install --client claude-code --scope user --policy complete`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runAgentInstall(cmd, agentInstallOptions{
 				Client: client, Scope: scope, Policy: policyName, Wing: wing,
@@ -77,6 +89,7 @@ func newAgentStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   commandStatus,
 		Short: "Show the installed MIRA agent integration",
+		Example: `  mira agent status`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
 			if err != nil {
@@ -99,6 +112,7 @@ func newAgentDoctorCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   commandDoctor,
 		Short: "Check the installed MIRA agent integration",
+		Example: `  mira agent doctor`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
 			if err != nil {
@@ -165,6 +179,8 @@ func newAgentUninstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "uninstall",
 		Short: "Remove MIRA-managed agent integration material",
+		Example: `  mira agent uninstall
+  mira agent uninstall --dry-run`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
 			if err != nil {

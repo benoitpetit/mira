@@ -34,10 +34,16 @@ func shouldUseDaemonProxy(transport string, standalone bool) bool {
 }
 
 func newDaemonCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "daemon", Short: "Manage the project-local MIRA daemon"}
+	cmd := &cobra.Command{Use: "daemon", Short: "Manage the project-local MIRA daemon",
+		Long: `Starts, inspects and stops the project-local daemon that owns the database,
+embedding model and live vector index for all MCP clients and hooks.`,
+		Example: `  mira daemon start
+  mira daemon status
+  mira daemon stop`}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "start",
 		Short: "Start the project-local MIRA daemon",
+		Example: `  mira daemon start`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig()
 			if err != nil {
@@ -55,6 +61,7 @@ func newDaemonCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   commandStatus,
 		Short: "Show whether the project-local MIRA daemon is running",
+		Example: `  mira daemon status`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig()
 			if err != nil {
@@ -87,6 +94,7 @@ func newDaemonCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "stop",
 		Short: "Stop the project-local MIRA daemon",
+		Example: `  mira daemon stop`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig()
 			if err != nil {

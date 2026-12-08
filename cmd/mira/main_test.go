@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/benoitpetit/mira/internal/config"
+	"github.com/spf13/cobra"
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/testsupport"
@@ -912,5 +913,30 @@ func TestRootHelpShowsCommandGroups(t *testing.T) {
 		if !strings.Contains(out.String(), title) {
 			t.Fatalf("root help is missing group %q:\n%s", title, out.String())
 		}
+	}
+}
+
+func TestVisibleCommandsHaveExamples(t *testing.T) {
+	root := newRootCommand()
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		for _, child := range cmd.Commands() {
+			if child.Hidden || !child.IsAvailableCommand() || child.Name() == "help" || child.Name() == "completion" {
+				continue
+			}
+			if strings.TrimSpace(child.Example) == "" {
+				t.Errorf("command %q has no Example", child.CommandPath())
+			}
+			for _, line := range strings.Split(child.Example, "\n") {
+				if strings.HasPrefix(line, "\t") {
+					t.Errorf("%q example line starts with a tab: %q", child.CommandPath(), line)
+				}
+			}
+			walk(child)
+		}
+	}
+	walk(root)
+	if strings.TrimSpace(root.Example) == "" {
+		t.Error("root command has no Example")
 	}
 }

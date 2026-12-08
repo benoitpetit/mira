@@ -512,6 +512,9 @@ checksum never interrupts a running instance. User data is never touched.
 
 Use --check to only report the available version, or --version to pin a
 specific release. User data is preserved.`,
+		Example: `  mira update --check
+  mira update
+  mira update --version 0.9.2`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig()
 			if err != nil {

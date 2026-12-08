@@ -29,6 +29,8 @@ func newGCCmd() *cobra.Command {
 		Long: `Previews memories eligible for archival without changing data by default.
 Pass --apply to mark eligible records archived. Archived records are retained
 and can be restored; MIRA does not delete them.`,
+		Example: `  mira gc
+  mira gc --apply`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if apply && dryRun {
 				return fmt.Errorf("--apply and --dry-run cannot be used together")
