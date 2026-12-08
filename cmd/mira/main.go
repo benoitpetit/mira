@@ -98,6 +98,12 @@ func newRootCommand() *cobra.Command {
   mira query -q "search term" --wing my-wing`,
 	}
 	root.SetVersionTemplate("mira {{.Version}}\n")
+	// Runtime failures print their error only; flag mistakes keep the usage block.
+	root.SilenceUsage = true
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		fmt.Fprintln(cmd.ErrOrStderr(), cmd.UsageString())
+		return err
+	})
 
 	// Persistent flags shared by all subcommands.
 	root.PersistentFlags().StringVarP(&globalFlags.configPath, "config", "c",

@@ -963,3 +963,31 @@ func TestSetupIsMarkedLegacy(t *testing.T) {
 		t.Fatalf("setup help does not mark it legacy:\n%s", cmd.Long)
 	}
 }
+
+func TestRuntimeErrorDoesNotPrintUsage(t *testing.T) {
+	root := newRootCommand()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"query"}) // missing -q
+	if err := root.Execute(); err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(out.String(), "Usage:") {
+		t.Fatalf("runtime error printed usage:\n%s", out.String())
+	}
+}
+
+func TestUnknownFlagPrintsUsageOnce(t *testing.T) {
+	root := newRootCommand()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"doctor", "--nope"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Count(out.String(), "Usage:") != 1 {
+		t.Fatalf("want usage once, got:\n%s", out.String())
+	}
+}
