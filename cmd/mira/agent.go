@@ -820,11 +820,11 @@ func resolvedAgentMCPPath(client, projectRoot, home string, options agentInstall
 		}
 		return ""
 	case agentClientHermes:
-		base := projectRoot
-		if options.Scope == agentinstall.ScopeUser {
-			base = home
+		path, err := hermesConfigPath()
+		if err != nil {
+			return ""
 		}
-		return filepath.Join(base, ".hermes", "config.yaml")
+		return path
 	case agentClientOpenCode:
 		base := projectRoot
 		if options.Scope == agentinstall.ScopeUser {
@@ -842,6 +842,134 @@ func resolvedAgentMCPPath(client, projectRoot, home string, options agentInstall
 	return ""
 }
 
+// hermesHome is the active Hermes profile home (HERMES_HOME or ~/.hermes).
+func hermesHome() (string, error) {
+	if configured := strings.TrimSpace(os.Getenv("HERMES_HOME")); configured != "" {
+		return filepath.Abs(configured)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user home: %w", err)
+	}
+	return filepath.Join(home, ".hermes"), nil
+}
+
+// hermesConfigPath is the only configuration file Hermes reads, at any scope.
+func hermesConfigPath() (string, error) {
+	home, err := hermesHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "config.yaml"), nil
+}
+
+func hermesAgentHookCommand(binaryPath, event string) string {
+	return strings.Join([]string{
+		shellQuote(binaryPath), "agent", "event",
+		"--client", agentClientHermes, "--event", event,
+	}, " ")
+}
+
+type hermesHookSpec struct {
+	event   string
+	command string
+}
+
+// configureHermesHooks merges MIRA shell hooks into the hooks block of a
+// Hermes profile config while preserving the rest of the document.
+func configureHermesHooks(path string, specs ...hermesHookSpec) ([]byte, error) {
+	doc, err := loadYAMLDocument(path)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Hermes hook configuration %q: %w", path, err)
+	}
+	hooks, err := yamlChild(yamlRootMapping(doc), "hooks", yaml.MappingNode)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Hermes hook configuration %q: %w", path, err)
+	}
+	for _, spec := range specs {
+		events, err := yamlChild(hooks, spec.event, yaml.SequenceNode)
+		if err != nil {
+			return nil, fmt.Errorf("invalid Hermes hook configuration %q: %w", path, err)
+		}
+		duplicate := false
+		for _, item := range events.Content {
+			if item.Kind == yaml.MappingNode && yamlScalar(item, mcpConfigCommandField) == spec.command {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		yamlSequenceAppend(events, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: mcpConfigCommandField},
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: spec.command},
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "timeout"},
+			{Kind: yaml.ScalarNode, Tag: "!!int", Value: "30"},
+		}})
+	}
+	return encodeYAMLDocument(doc)
+}
+
+// removeHermesHooks deletes MIRA's shell hooks from a Hermes config and
+// reports whether anything changed.
+func removeHermesHooks(path string) ([]byte, bool, error) {
+	doc, err := loadYAMLDocument(path)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid Hermes hook configuration %q: %w", path, err)
+	}
+	root := yamlRootMapping(doc)
+	hooksIndex := -1
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "hooks" && root.Content[i+1].Kind == yaml.MappingNode {
+			hooksIndex = i + 1
+			break
+		}
+	}
+	if hooksIndex < 0 {
+		return nil, false, nil
+	}
+	hooks := root.Content[hooksIndex]
+	changed := false
+	for i := 0; i+1 < len(hooks.Content); i += 2 {
+		events := hooks.Content[i+1]
+		if events.Kind != yaml.SequenceNode {
+			continue
+		}
+		before := len(events.Content)
+		yamlSequenceFilter(events, func(item *yaml.Node) bool {
+			if item.Kind != yaml.MappingNode {
+				return true
+			}
+			return !strings.Contains(yamlScalar(item, mcpConfigCommandField), "agent event --client "+agentClientHermes)
+		})
+		if len(events.Content) != before {
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	// Drop empty event sequences, then an empty hooks mapping.
+	kept := make([]*yaml.Node, 0, len(hooks.Content))
+	for i := 0; i+1 < len(hooks.Content); i += 2 {
+		value := hooks.Content[i+1]
+		if value.Kind == yaml.SequenceNode && len(value.Content) == 0 {
+			continue
+		}
+		kept = append(kept, hooks.Content[i], value)
+	}
+	hooks.Content = kept
+	if len(hooks.Content) == 0 {
+		yamlMappingDelete(root, "hooks")
+	}
+	data, err := encodeYAMLDocument(doc)
+	if err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
 func resolvedAgentHookPath(client string, options agentInstallOptions, home string) string {
 	switch client {
 	case clientCodex:
@@ -857,6 +985,12 @@ func resolvedAgentHookPath(client string, options agentInstallOptions, home stri
 			return filepath.Join(projectRootFromMiraConfig(options.MiraConfig), ".windsurf", "hooks.json")
 		}
 		return windsurfHooksConfigPath(home)
+	case agentClientHermes:
+		path, err := hermesConfigPath()
+		if err != nil {
+			return ""
+		}
+		return path
 	default:
 		return ""
 	}
@@ -921,7 +1055,7 @@ func installAgentMCP(cmd *cobra.Command, client, projectRoot, home string, optio
 			data, err = configureMCPConfig(path, "Claude Desktop", options.BinaryPath, options.MiraConfig, options.Force)
 		}
 	case agentClientHermes:
-		data, err = configureHermesMCP(path, options.BinaryPath, options.MiraConfig, options.Force)
+		data, err = configureHermesMCP(path, options.BinaryPath, "", options.Force)
 	case agentClientOpenCode:
 		data, err = configureOpenCodeMCP(path, options.BinaryPath, options.MiraConfig, options.Force)
 	case agentClientPi:
@@ -998,12 +1132,21 @@ func configureHermesMCP(path, binaryPath, miraConfigPath string, force bool) ([]
 	if err != nil {
 		return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
 	}
-	setYAMLSequence(args, []string{flagConfig, miraConfigPath, commandServer})
+	setYAMLSequence(args, miraServerArgs(miraConfigPath))
 	return encodeYAMLDocument(doc)
 }
 
+// miraServerArgs is the MCP stdio argv for the server. An empty config path
+// lets the server resolve the configuration from its working directory.
+func miraServerArgs(miraConfigPath string) []string {
+	if miraConfigPath == "" {
+		return []string{commandServer}
+	}
+	return []string{flagConfig, miraConfigPath, commandServer}
+}
+
 func installAgentHooks(cmd *cobra.Command, client, home string, options agentInstallOptions) error {
-	if client != clientCodex && client != clientClaudeCode && client != clientWindsurf {
+	if client != clientCodex && client != clientClaudeCode && client != clientWindsurf && client != agentClientHermes {
 		return nil
 	}
 	manifestPath := options.ManifestPath
@@ -1038,6 +1181,18 @@ func installAgentHooks(cmd *cobra.Command, client, home string, options agentIns
 	case clientWindsurf:
 		path = resolvedAgentHookPath(client, options, home)
 		data, err = configureWindsurfAgentHooks(path, commandFor(agentbridge.EventPromptSubmit), includeAssistant, commandFor(agentbridge.EventResponseComplete))
+	case agentClientHermes:
+		specs := []hermesHookSpec{{
+			event:   "pre_llm_call",
+			command: hermesAgentHookCommand(options.BinaryPath, agentbridge.EventPromptSubmit),
+		}}
+		if includeAssistant {
+			specs = append(specs, hermesHookSpec{
+				event:   "post_llm_call",
+				command: hermesAgentHookCommand(options.BinaryPath, agentbridge.EventResponseComplete),
+			})
+		}
+		data, err = configureHermesHooks(path, specs...)
 	}
 	if err != nil {
 		return err

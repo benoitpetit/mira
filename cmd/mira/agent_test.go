@@ -362,7 +362,8 @@ func TestAgentInstallDoctorMatrixUsesProjectOwnedArtifacts(t *testing.T) {
 			if client != clientClaudeCode && manifest.ClientConfigPath != clientConfig {
 				t.Fatalf("client config path = %q, want %q", manifest.ClientConfigPath, clientConfig)
 			}
-			if manifest.HookConfigPath != "" && !strings.HasPrefix(manifest.HookConfigPath, projectDir+string(filepath.Separator)) {
+			// Hermes hooks live in the active profile configuration by design.
+			if client != agentClientHermes && manifest.HookConfigPath != "" && !strings.HasPrefix(manifest.HookConfigPath, projectDir+string(filepath.Separator)) {
 				t.Fatalf("hook config escaped project scope: %q", manifest.HookConfigPath)
 			}
 			doctor := newAgentCmd()
@@ -518,5 +519,78 @@ func TestResolveAgentProjectWalksUp(t *testing.T) {
 	}
 	if gotRoot != root || gotConfig != configPath {
 		t.Fatalf("resolveAgentProject = %q, %q; want %q, %q", gotRoot, gotConfig, root, configPath)
+	}
+}
+
+func TestInstallHermesHooks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	initial := "# keep\nmcp_servers: {}\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := hermesAgentHookCommand("/bin/mira", agentbridge.EventPromptSubmit)
+	data, err := configureHermesHooks(path, hermesHookSpec{event: "pre_llm_call", command: command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "pre_llm_call") || !strings.Contains(string(data), "# keep") {
+		t.Fatalf("hooks not merged or comments lost:\n%s", data)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again, err := configureHermesHooks(path, hermesHookSpec{event: "pre_llm_call", command: command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Hooks map[string][]struct {
+			Command string `yaml:"command"`
+		} `yaml:"hooks"`
+	}
+	if err := yaml.Unmarshal(again, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, entries := range parsed.Hooks {
+		for _, entry := range entries {
+			if entry.Command == command {
+				count++
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("hook stored %d times:\n%s", count, again)
+	}
+}
+
+func TestHermesAgentHookCommand(t *testing.T) {
+	got := hermesAgentHookCommand("/bin/mira", agentbridge.EventPromptSubmit)
+	want := "'/bin/mira' agent event --client hermes --event prompt-submit"
+	if got != want {
+		t.Fatalf("command = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "--config") || strings.Contains(got, "--manifest") {
+		t.Fatalf("hook command must be project-agnostic: %q", got)
+	}
+}
+
+func TestRemoveHermesHooksKeepsOtherHooks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	command := hermesAgentHookCommand("/bin/mira", agentbridge.EventPromptSubmit)
+	initial := "hooks:\n  pre_llm_call:\n    - command: other-hook\n    - command: \"" + command + "\"\n  on_session_end:\n    - command: other-end\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, changed, err := removeHermesHooks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("expected a change")
+	}
+	text := string(data)
+	if strings.Contains(text, command) || !strings.Contains(text, "other-hook") || !strings.Contains(text, "other-end") {
+		t.Fatalf("unexpected removal result:\n%s", text)
 	}
 }

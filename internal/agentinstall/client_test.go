@@ -14,7 +14,7 @@ func TestLookupClientDeclaresEverySupportedAgent(t *testing.T) {
 		{"windsurf", IntegrationSkillGuided, IntegrationHook, true},
 		{"cursor", IntegrationSkillGuided, IntegrationNone, true},
 		{"claude-desktop", IntegrationSkillGuided, IntegrationNone, false},
-		{"hermes", IntegrationSkillGuided, IntegrationNone, true},
+		{"hermes", IntegrationHook, IntegrationHook, true},
 		{"opencode", IntegrationSkillGuided, IntegrationNone, true},
 		{"pi", IntegrationSkillGuided, IntegrationNone, true},
 	}

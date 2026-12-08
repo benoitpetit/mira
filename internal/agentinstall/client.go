@@ -37,7 +37,7 @@ var clients = map[string]Client{
 	"windsurf":       {ID: "windsurf", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationHook, ProjectScope: true, UserScope: true, NativeSkill: true, AssistantHook: true},
 	"cursor":         {ID: "cursor", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationNone, ProjectScope: true, UserScope: true, NativeSkill: true},
 	"claude-desktop": {ID: "claude-desktop", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationNone, UserScope: true},
-	"hermes":         {ID: "hermes", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationNone, ProjectScope: true, UserScope: true, NativeSkill: true},
+	"hermes":         {ID: "hermes", RecallMode: IntegrationHook, CaptureMode: IntegrationHook, ProjectScope: true, UserScope: true, NativeSkill: true, AssistantHook: true},
 	"opencode":       {ID: "opencode", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationNone, ProjectScope: true, UserScope: true, NativeSkill: true},
 	"pi":             {ID: "pi", RecallMode: IntegrationSkillGuided, CaptureMode: IntegrationNone, ProjectScope: true, UserScope: true, NativeSkill: true},
 }
