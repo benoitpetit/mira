@@ -649,3 +649,23 @@ func TestAgentEventUserManifestUsesCurrentProjectWing(t *testing.T) {
 		t.Fatalf("wing = %q, want %q", got, wing)
 	}
 }
+
+func TestUserScopeArtifactsAreProjectAgnostic(t *testing.T) {
+	body := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeUser, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml")
+	if strings.Contains(body, "project-abc") || strings.Contains(body, "/project/.mira/config.yaml") {
+		t.Fatalf("user-scope instructions leak the install project:\n%s", body)
+	}
+	project := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeProject, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml")
+	if !strings.Contains(project, "project-abc") || !strings.Contains(project, "/project/.mira/config.yaml") {
+		t.Fatalf("project-scope instructions lost their wing/config:\n%s", project)
+	}
+	if args := miraServerArgs(""); len(args) != 1 || args[0] != "server" {
+		t.Fatalf("user MCP args = %v, want [server]", args)
+	}
+	if args := miraServerArgs("/p/.mira/config.yaml"); strings.Join(args, " ") != "--config /p/.mira/config.yaml server" {
+		t.Fatalf("project MCP args = %v", args)
+	}
+	if args := codexSetupArgs("/bin/mira", ""); strings.Contains(strings.Join(args, " "), "--config") {
+		t.Fatalf("user-scope Codex registration must not pin a config: %v", args)
+	}
+}

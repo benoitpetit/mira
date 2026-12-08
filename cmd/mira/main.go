@@ -168,13 +168,13 @@ func assignCommandGroups(root *cobra.Command) {
 // local MIRA stdio server. Keeping this separate makes the command easy to
 // inspect and test without modifying a user's Codex configuration.
 func codexSetupArgs(binaryPath, configPath string) []string {
-	return []string{"mcp", "add", commandMira, "--", binaryPath, flagConfig, configPath, commandServer}
+	return append([]string{"mcp", "add", commandMira, "--", binaryPath}, miraServerArgs(configPath)...)
 }
 
 // claudeCodeSetupArgs follows the official Claude Code MCP CLI syntax. Scope
 // is local by default so a one-click setup stays private to the current project.
 func claudeCodeSetupArgs(binaryPath, configPath, scope string) []string {
-	return []string{"mcp", "add", commandMira, "--scope", scope, "--", binaryPath, flagConfig, configPath, commandServer}
+	return append([]string{"mcp", "add", commandMira, "--scope", scope, "--", binaryPath}, miraServerArgs(configPath)...)
 }
 
 type mcpStdioServerConfig struct {
@@ -244,7 +244,7 @@ func configureMCPConfig(path, client, binaryPath, miraConfigPath string, force b
 	if existing, ok := servers[commandMira].(map[string]any); ok && !force {
 		existingCommand, _ := existing["command"].(string)
 		existingArgs, _ := existing["args"].([]any)
-		wantedArgs := []string{flagConfig, miraConfigPath, commandServer}
+		wantedArgs := miraServerArgs(miraConfigPath)
 		argsMatch := len(existingArgs) == len(wantedArgs)
 		for i, arg := range existingArgs {
 			if argsMatch {
@@ -261,7 +261,7 @@ func configureMCPConfig(path, client, binaryPath, miraConfigPath string, force b
 		entry = make(map[string]any)
 	}
 	entry["command"] = binaryPath
-	entry["args"] = []string{flagConfig, miraConfigPath, commandServer}
+	entry["args"] = miraServerArgs(miraConfigPath)
 	servers[commandMira] = entry
 	settings["mcpServers"] = servers
 	data, err := json.MarshalIndent(settings, "", "  ")
@@ -346,7 +346,7 @@ func configureCodexProjectMCP(path, binaryPath, miraConfigPath string, force boo
 	}
 	servers[commandMira] = map[string]any{
 		mcpConfigCommandField: binaryPath,
-		mcpConfigArgsField:    []string{flagConfig, miraConfigPath, commandServer},
+		mcpConfigArgsField:    miraServerArgs(miraConfigPath),
 	}
 	settings["mcp_servers"] = servers
 	data, err := toml.Marshal(settings)

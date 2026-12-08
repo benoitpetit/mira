@@ -28,3 +28,16 @@ func TestMergeManagedSkillKeepsFrontMatterAndUserContent(t *testing.T) {
 		t.Fatalf("unexpected skill content: %q", merged)
 	}
 }
+
+func TestNativeSkillWithoutWing(t *testing.T) {
+	generic := NativeSkill("")
+	if strings.Contains(generic, `wing ""`) {
+		t.Fatalf("generic skill still names an empty wing:\n%s", generic)
+	}
+	if !strings.Contains(generic, "current project") {
+		t.Fatalf("generic skill does not explain wing resolution:\n%s", generic)
+	}
+	if project := NativeSkill("api"); !strings.Contains(project, `"api"`) {
+		t.Fatalf("project skill lost its wing:\n%s", project)
+	}
+}
