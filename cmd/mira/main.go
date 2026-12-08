@@ -298,23 +298,21 @@ func codexMemoryHookCommand(binaryPath, miraConfigPath, wing string) string {
 }
 
 func codexHooksConfigPath(homeDir string) string {
-	return filepath.Join(homeDir, ".codex", "hooks.json")
+	return filepath.Join(codexHome(homeDir), "hooks.json")
 }
 
 func codexMCPConfigPath(projectRoot, homeDir, scope string) string {
-	base := projectRoot
 	if scope == agentinstall.ScopeUser {
-		base = homeDir
+		return filepath.Join(codexHome(homeDir), "config.toml")
 	}
-	return filepath.Join(base, ".codex", "config.toml")
+	return filepath.Join(projectRoot, ".codex", "config.toml")
 }
 
 func codexHooksConfigPathForScope(projectRoot, homeDir, scope string) string {
-	base := projectRoot
 	if scope == agentinstall.ScopeUser {
-		base = homeDir
+		return codexHooksConfigPath(homeDir)
 	}
-	return filepath.Join(base, ".codex", "hooks.json")
+	return filepath.Join(projectRoot, ".codex", "hooks.json")
 }
 
 // configureCodexProjectMCP updates only MIRA's stdio entry in Codex's native

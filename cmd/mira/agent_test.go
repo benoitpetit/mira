@@ -738,3 +738,48 @@ func TestHermesUninstallKeepsSharedEntriesUnlessPurged(t *testing.T) {
 		t.Fatalf("purge kept shared entries:\n%s", data)
 	}
 }
+
+func TestUserScopeInstructionAndSkillPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", "")
+	root := t.TempDir()
+	cases := []struct{ client, instruction, skill string }{
+		{"codex", filepath.Join(home, ".codex", "AGENTS.md"), filepath.Join(home, ".agents", "skills", "mira", "SKILL.md")},
+		{"claude-code", filepath.Join(home, ".claude", "CLAUDE.md"), filepath.Join(home, ".claude", "skills", "mira", "SKILL.md")},
+		{"opencode", filepath.Join(home, ".config", "opencode", "AGENTS.md"), filepath.Join(home, ".config", "opencode", "skills", "mira", "SKILL.md")},
+		{"pi", filepath.Join(home, ".pi", "agent", "APPEND_SYSTEM.md"), filepath.Join(home, ".pi", "agent", "skills", "mira", "SKILL.md")},
+	}
+	for _, c := range cases {
+		if got := agentInstructionPath(c.client, root, home, "user"); got != c.instruction {
+			t.Errorf("%s instruction = %q, want %q", c.client, got, c.instruction)
+		}
+		if got := agentSkillPath(c.client, root, home, "user"); got != c.skill {
+			t.Errorf("%s skill = %q, want %q", c.client, got, c.skill)
+		}
+	}
+	if got := resolvedAgentMCPPath("pi", root, home, agentInstallOptions{Scope: agentinstall.ScopeUser}); got != filepath.Join(home, ".pi", "agent", "mcp.json") {
+		t.Errorf("pi user MCP = %q", got)
+	}
+}
+
+func TestOpenCodeMCPUsesCommandArray(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	data, err := configureOpenCodeMCP(path, "/bin/mira", "/p/.mira/config.yaml", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		MCP map[string]struct {
+			Type    string   `json:"type"`
+			Command []string `json:"command"`
+			Enabled bool     `json:"enabled"`
+		} `json:"mcp"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	entry := settings.MCP["mira"]
+	if entry.Type != "local" || !entry.Enabled || strings.Join(entry.Command, " ") != "/bin/mira --config /p/.mira/config.yaml server" {
+		t.Fatalf("unexpected OpenCode entry: %#v", entry)
+	}
+}

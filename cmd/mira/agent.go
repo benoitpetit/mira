@@ -457,40 +457,67 @@ func resolveAgentProject(projectRoot, miraConfig string) (string, string, error)
 }
 
 func agentInstructionPath(client, projectRoot, home, scope string) string {
-	base := projectRoot
-	if scope == agentinstall.ScopeUser {
-		base = home
-	}
+	user := scope == agentinstall.ScopeUser
 	switch client {
 	case clientCodex:
-		return filepath.Join(base, "AGENTS.md")
+		if user {
+			return filepath.Join(codexHome(home), "AGENTS.md")
+		}
+		return filepath.Join(projectRoot, "AGENTS.md")
 	case clientClaudeCode:
-		return filepath.Join(base, "CLAUDE.md")
+		if user {
+			return filepath.Join(home, ".claude", "CLAUDE.md")
+		}
+		return filepath.Join(projectRoot, "CLAUDE.md")
 	case clientWindsurf:
-		return filepath.Join(base, ".windsurf", "rules", "mira.md")
+		if user {
+			return filepath.Join(home, ".windsurf", "rules", "mira.md")
+		}
+		return filepath.Join(projectRoot, ".windsurf", "rules", "mira.md")
 	case agentClientCursor:
-		return filepath.Join(base, ".cursor", "rules", "mira.mdc")
+		if user {
+			return filepath.Join(home, ".cursor", "rules", "mira.mdc")
+		}
+		return filepath.Join(projectRoot, ".cursor", "rules", "mira.mdc")
 	case agentClientPi:
-		return filepath.Join(base, ".pi", "APPEND_SYSTEM.md")
+		if user {
+			return filepath.Join(home, ".pi", "agent", "APPEND_SYSTEM.md")
+		}
+		return filepath.Join(projectRoot, ".pi", "APPEND_SYSTEM.md")
 	case agentClientHermes:
-		if scope == agentinstall.ScopeUser {
-			home, err := hermesHome()
+		if user {
+			profile, err := hermesHome()
 			if err != nil {
 				return ""
 			}
-			return filepath.Join(home, "SOUL.md")
+			return filepath.Join(profile, "SOUL.md")
 		}
-		return filepath.Join(base, "AGENTS.md")
+		return filepath.Join(projectRoot, "AGENTS.md")
 	case agentClientOpenCode:
-		return filepath.Join(base, "AGENTS.md")
+		if user {
+			return filepath.Join(home, ".config", "opencode", "AGENTS.md")
+		}
+		return filepath.Join(projectRoot, "AGENTS.md")
 	default:
-		return filepath.Join(base, ".mira", "claude-desktop-instructions.md")
+		if user {
+			return filepath.Join(home, ".mira", "claude-desktop-instructions.md")
+		}
+		return filepath.Join(projectRoot, ".mira", "claude-desktop-instructions.md")
 	}
 }
 
+// codexHome is the Codex profile directory (CODEX_HOME or ~/.codex).
+func codexHome(home string) string {
+	if configured := strings.TrimSpace(os.Getenv("CODEX_HOME")); configured != "" {
+		return configured
+	}
+	return filepath.Join(home, ".codex")
+}
+
 func agentSkillPath(client, projectRoot, home, scope string) string {
+	user := scope == agentinstall.ScopeUser
 	base := projectRoot
-	if scope == agentinstall.ScopeUser {
+	if user {
 		base = home
 	}
 	switch client {
@@ -503,18 +530,30 @@ func agentSkillPath(client, projectRoot, home, scope string) string {
 	case agentClientCursor:
 		return filepath.Join(base, ".cursor", "skills", commandMira, "SKILL.md")
 	case agentClientHermes:
-		if scope == agentinstall.ScopeUser {
-			home, err := hermesHome()
+		if user {
+			profile, err := hermesHome()
 			if err != nil {
 				return ""
 			}
-			return filepath.Join(home, "skills", commandMira, "SKILL.md")
+			base = profile
+		} else {
+			base = filepath.Join(projectRoot, ".hermes")
 		}
-		return filepath.Join(base, ".hermes", "skills", commandMira, "SKILL.md")
+		return filepath.Join(base, "skills", commandMira, "SKILL.md")
 	case agentClientOpenCode:
-		return filepath.Join(base, ".opencode", "skills", commandMira, "SKILL.md")
+		if user {
+			base = filepath.Join(home, ".config", "opencode")
+		} else {
+			base = filepath.Join(projectRoot, ".opencode")
+		}
+		return filepath.Join(base, "skills", commandMira, "SKILL.md")
 	case agentClientPi:
-		return filepath.Join(base, ".pi", "skills", commandMira, "SKILL.md")
+		if user {
+			base = filepath.Join(home, ".pi", "agent")
+		} else {
+			base = filepath.Join(projectRoot, ".pi")
+		}
+		return filepath.Join(base, "skills", commandMira, "SKILL.md")
 	default:
 		return ""
 	}
@@ -939,11 +978,11 @@ func resolvedAgentMCPPath(client, projectRoot, home string, options agentInstall
 		}
 		return filepath.Join(base, "opencode.json")
 	case agentClientPi:
-		base := projectRoot
+		base := filepath.Join(projectRoot, ".pi")
 		if options.Scope == agentinstall.ScopeUser {
-			base = home
+			base = filepath.Join(home, ".pi", "agent")
 		}
-		return filepath.Join(base, ".pi", "mcp.json")
+		return filepath.Join(base, "mcp.json")
 	}
 	_ = projectRoot
 	return ""
@@ -1202,12 +1241,13 @@ func configureOpenCodeMCP(path, binaryPath, miraConfigPath string, force bool) (
 		}
 		mcp = make(map[string]any)
 	}
+	wantedCommand := append([]string{binaryPath}, miraServerArgs(miraConfigPath)...)
 	if existing, ok := mcp[commandMira].(map[string]any); ok && !force {
-		if command, _ := existing["command"].(string); command != "" && command != binaryPath {
+		if command, exists := existing[mcpConfigCommandField]; exists && fmt.Sprint(command) != fmt.Sprint(wantedCommand) {
 			return nil, fmt.Errorf("OpenCode already has a different MIRA server in %q; use --force to replace it", path)
 		}
 	}
-	mcp[commandMira] = map[string]any{"type": "local", mcpConfigCommandField: binaryPath, mcpConfigArgsField: miraServerArgs(miraConfigPath)}
+	mcp[commandMira] = map[string]any{"type": "local", mcpConfigCommandField: wantedCommand, "enabled": true}
 	settings["mcp"] = mcp
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
