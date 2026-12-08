@@ -14,6 +14,7 @@ import (
 
 	"github.com/benoitpetit/mira/internal/agentbridge"
 	"github.com/benoitpetit/mira/internal/agentinstall"
+	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/daemon"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -227,8 +228,7 @@ func resolveAgentManifest(explicit string) (string, error) {
 		return path, nil
 	}
 	root, _ := os.Getwd()
-	projectPath := defaultAgentManifestPath(root)
-	if _, err := os.Stat(projectPath); err == nil {
+	if projectPath, ok := findUpFile(root, filepath.Join(".mira", "agent.yaml")); ok {
 		return projectPath, nil
 	}
 	configDir, err := os.UserConfigDir()
@@ -237,9 +237,29 @@ func resolveAgentManifest(explicit string) (string, error) {
 	}
 	path := filepath.Join(configDir, commandMira, "agent.yaml")
 	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("agent manifest not found at %q", projectPath)
+		return "", fmt.Errorf("agent manifest not found in the current project or at %q", path)
 	}
 	return path, nil
+}
+
+// findUpFile walks from start to the filesystem root and returns the first
+// existing relative path, so agent commands work from any subdirectory.
+func findUpFile(start, relative string) (string, bool) {
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return "", false
+	}
+	for {
+		candidate := filepath.Join(dir, relative)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
 }
 
 func projectRootFromAgentManifest(path string) string {
@@ -400,7 +420,12 @@ func resolveAgentProject(projectRoot, miraConfig string) (string, string, error)
 		return root, configPath, err
 	}
 	if projectRoot == "" {
-		projectRoot, _ = os.Getwd()
+		cwd, _ := os.Getwd()
+		if dir, ok := config.FindProjectMiraDir(cwd); ok {
+			projectRoot = dir
+		} else {
+			projectRoot = cwd
+		}
 	}
 	root, err := filepath.Abs(projectRoot)
 	if err != nil {

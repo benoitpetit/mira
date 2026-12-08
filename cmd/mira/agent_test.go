@@ -477,3 +477,46 @@ func TestAgentDryRunReportsHookChanges(t *testing.T) {
 		t.Fatalf("dry-run did not report hook changes: %s", output.String())
 	}
 }
+
+func TestAgentManifestResolutionWalksUp(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(root, ".mira", "agent.yaml")
+	if err := os.WriteFile(manifestPath, []byte("agent: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "pkg", "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	got, err := resolveAgentManifest("")
+	if err != nil || got != manifestPath {
+		t.Fatalf("resolveAgentManifest = %q, %v; want %q", got, err, manifestPath)
+	}
+}
+
+func TestResolveAgentProjectWalksUp(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, ".mira", "config.yaml")
+	if err := os.WriteFile(configPath, []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	gotRoot, gotConfig, err := resolveAgentProject("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotRoot != root || gotConfig != configPath {
+		t.Fatalf("resolveAgentProject = %q, %q; want %q, %q", gotRoot, gotConfig, root, configPath)
+	}
+}
