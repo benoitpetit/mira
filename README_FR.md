@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.1-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.2-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [Référence API](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [English](README.md)
 
@@ -27,7 +27,7 @@
 > source au sens de l'OSI.
 
 > **État du code et des releases :** le badge de version et l’installateur
-> désignent la dernière release publiée du core, v0.9.1. Le code checkouté peut
+> désignent la dernière release publiée du core, v0.9.2. Le code checkouté peut
 > contenir des changements ultérieurs non publiés ; sauf mention contraire, la
 > documentation du code décrit ce checkout. Ces changements ne constituent pas
 > une release.
@@ -475,6 +475,8 @@ irm https://mira.devbyben.fr/install.ps1 | iex
 
 Téléchargez les binaires pré-compilés depuis la page [Releases](https://github.com/benoitpetit/mira/releases) :
 
+Déjà utilisateur de MIRA ? À partir de la v0.9.2, lancez `mira update` ; avec une version antérieure, utilisez l’[installateur Linux/macOS](https://mira.devbyben.fr/install) ou [Windows](https://mira.devbyben.fr/install.ps1).
+
 ```bash
 # Linux/macOS
 tar -xzf mira-linux-amd64.tar.gz
@@ -851,7 +853,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 100
+  fts5_limit: 200
   rrf_k: 60
   query_expansion:
     enabled: true
@@ -1184,15 +1186,16 @@ Voir [docs/API_REFERENCES.md](docs/API_REFERENCES.md) pour la référence compl�
 
 ### Benchmarks
 
-Les rapports officiels de la release v0.9.1 sont publiés sur la
-[page benchmarks de MIRA](https://mira.devbyben.fr/benchmarks). La qualité du
-rappel est évaluée sur un jeu synthétique fixe ; les latences distinguent les
-préparations, les recherches, la construction HNSW et le rappel complet. Les
-rapports SQLite et PostgreSQL pgvector sont distincts et identifient chacun la
-source, le modèle, l'hôte, la version de base et les échantillons. Ces mesures
-décrivent un run sur une machine donnée et ne prédisent pas toutes les charges.
-`make bench-locomo` reste un microbenchmark local du sélecteur CBA ; malgré son
-nom, il ne lance pas le jeu LoCoMo et ne mesure pas le rappel complet.
+Le rapport LoCoMo de MIRA 0.9.1 mesure un rappel@10 de 29,9 % (0.298752037)
+sur 1 976 requêtes, avec 0 échauffement et 1 répétition. Il s'agit du rappel
+des éléments pertinents, pas de la qualité des réponses. Consultez le
+[rapport versionné](https://mira.devbyben.fr/benchmarks/locomo#core-0.9.1).
+Les autres rapports officiels v0.9.1 sont publiés sur la
+[page benchmarks de MIRA](https://mira.devbyben.fr/benchmarks). Les résultats
+SQLite et PostgreSQL pgvector sont séparés et décrivent un run sur une machine ;
+ils ne prédisent pas toutes les charges. `make bench-locomo` reste un
+microbenchmark local du sélecteur CBA ; malgré son nom, il ne lance pas le jeu
+LoCoMo et ne mesure pas le rappel complet.
 
 Le protocole reproductible sépare la qualité du rappel des latences de
 composants et de l'application. Il conserve les échantillons bruts et la

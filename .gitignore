@@ -1,6 +1,7 @@
 # Development/internal documentation (not for public release)
 docs/adr/
 docs/dev/
+docs/superpowers/
 
 # Build artifacts
 /mira

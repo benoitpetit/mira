@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.1-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.2-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [API Reference](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [Français](README_FR.md)
 
@@ -26,7 +26,7 @@
 > [BRAND_POLICY.md](BRAND_POLICY.md). This is not an OSI Open Source license.
 
 > **Source and release status:** the version badge and downloadable installer refer
-> to the latest published core release, v0.9.1. The checked-out source may contain
+> to the latest published core release, v0.9.2. The checked-out source may contain
 > later, unreleased changes; source documentation describes that checkout unless
 > it explicitly names a release. No release is implied by those changes.
 
@@ -466,6 +466,8 @@ irm https://mira.devbyben.fr/install.ps1 | iex
 
 Download pre-compiled binaries from the [Releases](https://github.com/benoitpetit/mira/releases) page:
 
+Already using MIRA? On v0.9.2 or later, run `mira update`; older versions can use the [Linux/macOS installer](https://mira.devbyben.fr/install) or [Windows installer](https://mira.devbyben.fr/install.ps1).
+
 ```bash
 # Linux/macOS
 tar -xzf mira-linux-amd64.tar.gz
@@ -855,7 +857,7 @@ recall:
   adaptive_threshold_floor: 0.15
   adaptive_threshold_ceiling: 0.75
   enable_fts5: true
-  fts5_limit: 100
+  fts5_limit: 200
   rrf_k: 60
   query_expansion:
     enabled: true
@@ -1187,7 +1189,7 @@ See [docs/API_REFERENCES.md](docs/API_REFERENCES.md) for full request/response s
 
 ### Benchmarking
 
-The official v0.9.1 release reports are published on the [MIRA benchmarks page](https://mira.devbyben.fr/benchmarks). Recall quality is evaluated on a fixed synthetic dataset; latency cases separate setup, search, HNSW construction, and full recall. SQLite and PostgreSQL pgvector are reported separately, each with its own source, model, host, database version, and samples. These results describe one run on one machine and do not predict every workload. `make bench-locomo` remains a local CBA selector microbenchmark; despite its name, it does not run the LoCoMo dataset or measure full recall.
+MIRA 0.9.1's LoCoMo retrieval report records 29.9% recall@10 (0.298752037) over 1,976 queries, with 0 warmups and 1 repetition. This is retrieval recall, not answer quality. See the [versioned report](https://mira.devbyben.fr/benchmarks/locomo#core-0.9.1). Other official v0.9.1 release reports are on the [MIRA benchmarks page](https://mira.devbyben.fr/benchmarks). SQLite and PostgreSQL pgvector results are separate and describe one run on one machine; they do not predict every workload. `make bench-locomo` remains a local CBA selector microbenchmark; despite its name, it does not run the LoCoMo dataset or measure full recall.
 
 The reproducible public protocol separates recall quality from component and
 application latency. It records raw samples and host, model, backend, dataset,

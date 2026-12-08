@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-07
+
 ### Added
 - Composable query-intent facets, need-aware recall ranking, and bounded multi-hop causal candidate expansion; benchmark reports can measure need utility without publishing conversation text.
 - `mira update` installs the latest GitHub release with SHA-256 verification against the published SHA256SUMS file, replaces the running binary atomically on Unix (rename-aside on Windows), and restarts the project-local daemon when one is running (`--check`, `--version` and `--repo` flags).
@@ -27,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Concurrent exact stores, including MCP, agent captures and imports, reuse the active memory ID and append provenance. Identity includes redacted content, wing, effective room, type, kind and validity bounds. Existing duplicates and their evidence are preserved.
 - MiniLM/BERT encoders no longer race on released inference tensors under concurrent use; full-vector and real-chunk regressions are covered by tests.
 - Persisted HNSW indexes with stale vectors are rejected at load, and a failed rebuild marks the index not-ready so recall falls back to SQL instead of serving an outdated graph.
+
+### Benchmarks
+- MIRA 0.9.1 recorded LoCoMo retrieval recall@10 of 29.9% (0.298752037), not answer quality: 1,976 queries, 0 warmups and 1 repetition. See the [versioned report](https://mira.devbyben.fr/benchmarks/locomo#core-0.9.1).
 
 ## [0.9.1] - 2026-12-01
 

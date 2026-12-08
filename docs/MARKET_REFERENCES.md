@@ -10,8 +10,8 @@ embedded in a MIRA benchmark report.
 MIRA's legacy `make bench-locomo` command is a CBA selector microbenchmark; it
 does not run LoCoMo or represent full-system recall. The versioned public
 protocol uses a separate synthetic fixture of 20 memories, 6 queries, and 8
-judgments, with no LLM call. No official MIRA result has been published yet.
-Published competitors commonly
+judgments, with no LLM call. MIRA's published reports measure retrieval, not
+end-to-end answer quality. Published competitors commonly
 measure end-to-end answer quality using a particular hosted model, prompt,
 judge, managed service, data split, and retrieval budget. Comparing their
 seconds or accuracy percentages directly would be misleading.

@@ -155,7 +155,7 @@ webhooks:
   
 # No application events are currently emitted, including store.completed.
 # Event names and payloads are not yet a stable producer contract; see
-# docs/WEBHOOKS_AND_BUILD_STATUS.md before relying on notifications.
+# docs/WEBHOOKS.md before relying on notifications.
 #
 # Webhook payload format:
 #   {

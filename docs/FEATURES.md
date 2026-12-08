@@ -190,7 +190,7 @@ the server.
 | Health Endpoints | `/health`, `/health/live`, `/health/ready` |
 | Health Check Tool | `mira_health` MCP tool for quick liveness probes |
 | Structured Metrics Output | Latency percentiles (p50/p90/p95/p99) in `mira_status` |
-| Webhook Notifications | Delivery infrastructure exists, but no application events are emitted; see [status](WEBHOOKS_AND_BUILD_STATUS.md) |
+| Webhook Notifications | Delivery infrastructure exists, but no application events are emitted; see [status](WEBHOOKS.md) |
 | Circuit Breaker | Resilience pattern for webhook HTTP calls |
 | Retry Logic | DLQ retry loop every 60s + exponential backoff |
 | Structured Logging | `SimpleLogger` with prefix support integrated into StoreMemory and RecallMemory |
@@ -278,5 +278,5 @@ the server.
 
 ---
 
-*Describes the current source checkout; the latest published core release remains v0.9.1.*
-*Last updated: 2026-11-30*
+*Describes the current source checkout; the latest published core release is v0.9.2.*
+*Last updated: 2026-12-08*
