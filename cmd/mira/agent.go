@@ -1272,13 +1272,24 @@ func newAgentEventCmd() *cobra.Command {
 		SilenceUsage: true,
 		Short:        "Process one normalized agent event",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if client == "" || eventName == "" || manifestPath == "" {
-				return fmt.Errorf("agent event requires --client, --event, and --manifest")
+			if client == "" || eventName == "" {
+				return fmt.Errorf("agent event requires --client and --event")
 			}
-			event, err := normalizeAgentEvent(cmd.InOrStdin(), client, eventName, manifestPath)
+			resolvedManifest := manifestPath
+			if resolvedManifest == "" {
+				if path, err := resolveAgentManifest(""); err == nil {
+					resolvedManifest = path
+				}
+			}
+			if resolvedManifest == "" {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "{}")
+				return err
+			}
+			event, err := normalizeAgentEvent(cmd.InOrStdin(), client, eventName, resolvedManifest)
 			if err != nil {
 				return err
 			}
+			event.Wing = agentEventWing(resolvedManifest)
 			cfg, err := loadConfig()
 			if err != nil {
 				return err
@@ -1303,9 +1314,32 @@ func newAgentEventCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&client, "client", "", "agent client name")
 	cmd.Flags().StringVar(&eventName, "event", "", "normalized event name")
-	cmd.Flags().StringVar(&manifestPath, "manifest", "", "path to .mira/agent.yaml")
+	cmd.Flags().StringVar(&manifestPath, "manifest", "", "path to .mira/agent.yaml (default: nearest project manifest, then user manifest)")
 	cmd.Flags().DurationVar(&timeout, "timeout", daemonHookTimeout, "maximum time to wait for the local MIRA daemon")
 	return cmd
+}
+
+// isProjectAgentManifest reports whether a manifest belongs to a project
+// install (<root>/.mira/agent.yaml) rather than the user configuration.
+func isProjectAgentManifest(path string) bool {
+	return filepath.Base(filepath.Dir(filepath.Clean(path))) == ".mira"
+}
+
+// agentEventWing pins project installs to their manifest wing and lets a
+// user-scope manifest follow the project the session runs in.
+func agentEventWing(manifestPath string) string {
+	if isProjectAgentManifest(manifestPath) {
+		return ""
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	wing, err := agentinstall.ResolveProjectWing(cwd)
+	if err != nil {
+		return ""
+	}
+	return wing
 }
 
 func forwardAgentEvent(ctx context.Context, client *daemon.Client, event agentbridge.Event) agentbridge.Result {

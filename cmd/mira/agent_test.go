@@ -613,3 +613,39 @@ func TestNormalizeHermesAgentEvent(t *testing.T) {
 		t.Fatalf("unexpected event: %#v", event)
 	}
 }
+
+func TestAgentEventWithoutManifestIsSilentNoOp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Chdir(t.TempDir())
+	cmd := newAgentEventCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetIn(strings.NewReader(`{"hook_event_name":"pre_llm_call","extra":{"user_message":"hello"}}`))
+	cmd.SetArgs([]string{"--client", "hermes", "--event", "prompt-submit"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("output = %q, want {}", out.String())
+	}
+}
+
+func TestAgentEventUserManifestUsesCurrentProjectWing(t *testing.T) {
+	root := t.TempDir()
+	wing, err := agentinstall.ResolveProjectWing(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isProjectAgentManifest(filepath.Join(root, ".mira", "agent.yaml")) {
+		t.Fatal("project manifest not recognized")
+	}
+	userManifest := filepath.Join(t.TempDir(), ".config", "mira", "agent.yaml")
+	if isProjectAgentManifest(userManifest) {
+		t.Fatal("user manifest recognized as project manifest")
+	}
+	t.Chdir(root)
+	if got := agentEventWing(userManifest); got != wing {
+		t.Fatalf("wing = %q, want %q", got, wing)
+	}
+}
