@@ -10,7 +10,7 @@ import (
 )
 
 func TestCurrentCandidateVersion(t *testing.T) {
-	if got, want := Default().System.Version, "0.9.2"; got != want {
+	if got, want := Default().System.Version, "0.9.3"; got != want {
 		t.Fatalf("Default().System.Version = %q, want candidate %q", got, want)
 	}
 }

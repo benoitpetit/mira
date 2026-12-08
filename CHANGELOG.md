@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-08
+
+### Added
+- Project-local configuration discovery: MIRA finds the nearest `.mira/config.yaml` from the current directory, and agent manifests and project configuration resolve from subdirectories too, so `--config` no longer has to be repeated.
+- Hermes hook integration: `mira agent install` writes recall and capture shell hooks, normalizes their payloads, injects recall context, and prints the approval hint Hermes requires; `mira agent doctor` reports hooks that are installed but not yet approved.
+- CLI help overhaul: MIRA banner, grouped commands, a shared version template, and examples for every visible command.
+
+### Changed
+- Agent client lists are generated from the agent registry; `mira setup` is now the legacy client setup command.
+- `mira agent uninstall` removes artifacts from every detected client and cleans legacy files; shared configuration (such as Hermes profile MCP entries and hooks) is kept unless `--purge` is passed.
+- User-scope artifacts are project-agnostic: they no longer embed a project's wing or configuration path, the MCP entry is registered as `mira server`, and the active wing follows the project the session runs in.
+- Hermes YAML configuration is edited in place without losing comments.
+- Runtime errors print the error alone instead of dumping the command usage.
+
+### Fixed
+- Correct user-scope paths across clients and the OpenCode MCP entry format.
+- MCP ownership is matched exactly, user hooks stay project-agnostic, and the Hermes approval hint and stable wing are reported correctly.
+
 ## [0.9.2] - 2026-12-07
 
 ### Added

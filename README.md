@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.2-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.3-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [API Reference](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [Français](README_FR.md)
 
@@ -26,7 +26,7 @@
 > [BRAND_POLICY.md](BRAND_POLICY.md). This is not an OSI Open Source license.
 
 > **Source and release status:** the version badge and downloadable installer refer
-> to the latest published core release, v0.9.2. The checked-out source may contain
+> to the latest published core release, v0.9.3. The checked-out source may contain
 > later, unreleased changes; source documentation describes that checkout unless
 > it explicitly names a release. No release is implied by those changes.
 

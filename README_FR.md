@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.2-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.3-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [Référence API](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [English](README.md)
 
@@ -27,7 +27,7 @@
 > source au sens de l'OSI.
 
 > **État du code et des releases :** le badge de version et l’installateur
-> désignent la dernière release publiée du core, v0.9.2. Le code checkouté peut
+> désignent la dernière release publiée du core, v0.9.3. Le code checkouté peut
 > contenir des changements ultérieurs non publiés ; sauf mention contraire, la
 > documentation du code décrit ce checkout. Ces changements ne constituent pas
 > une release.
