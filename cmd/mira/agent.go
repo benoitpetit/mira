@@ -216,6 +216,9 @@ project) are kept unless --purge is given.`,
 			if err := removeAgentClientFiles(manifest, root, home, path, purge, dryRun, cmd.OutOrStdout()); err != nil {
 				return err
 			}
+			if err := cleanupLegacyAgentArtifacts(manifest.Client, home, root, dryRun, cmd.OutOrStdout()); err != nil {
+				return err
+			}
 			if dryRun {
 				fmt.Fprintf(cmd.OutOrStdout(), "Would remove manifest %s\n", path)
 				return nil
@@ -357,6 +360,9 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 	if err != nil {
 		return fmt.Errorf("resolve user home: %w", err)
 	}
+	if err := cleanupLegacyAgentArtifacts(client, home, root, options.DryRun, cmd.OutOrStdout()); err != nil {
+		return err
+	}
 	if options.ManifestPath == "" {
 		if options.Scope == agentinstall.ScopeUser {
 			configDir, configErr := os.UserConfigDir()
@@ -408,9 +414,11 @@ func detectAgentClient(root string) string {
 	for _, candidate := range []struct{ name, marker string }{
 		{agentClientCursor, filepath.Join(root, ".cursor")},
 		{clientWindsurf, filepath.Join(root, ".windsurf")},
+		{agentClientHermes, filepath.Join(root, ".hermes")},
 		{clientClaudeCode, filepath.Join(root, ".claude")},
 		{agentClientOpenCode, filepath.Join(root, "opencode.json")},
 		{agentClientPi, filepath.Join(root, ".pi")},
+		{clientCodex, filepath.Join(root, ".codex")},
 	} {
 		if _, err := os.Stat(candidate.marker); err == nil {
 			return candidate.name
@@ -716,14 +724,18 @@ func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, m
 		}
 		return removeHermesIntegration(path, dryRun, out)
 	}
-	paths := make([]string, 0, 2)
+	type removal struct {
+		path      string
+		container string // MCP container key; empty for hook files
+	}
+	paths := make([]removal, 0, 2)
 	switch client {
 	case agentClientCursor:
 		path := manifest.ClientConfigPath
 		if path == "" {
 			path = filepath.Join(projectRoot, ".cursor", "mcp.json")
 		}
-		paths = append(paths, path)
+		paths = append(paths, removal{path: path, container: "mcpServers"})
 	case clientWindsurf:
 		mcpPath := manifest.ClientConfigPath
 		if mcpPath == "" {
@@ -733,32 +745,50 @@ func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, m
 		if hookPath == "" {
 			hookPath = windsurfHooksConfigPath(home)
 		}
-		paths = append(paths, mcpPath, hookPath)
+		paths = append(paths, removal{path: mcpPath, container: "mcpServers"}, removal{path: hookPath})
 	case agentClientClaudeDesktop:
 		if path, err := claudeDesktopMCPConfigPath(runtime.GOOS, home, os.Getenv("APPDATA")); err == nil {
-			paths = append(paths, path)
+			paths = append(paths, removal{path: path, container: "mcpServers"})
 		}
 	case clientCodex:
 		hookPath := manifest.HookConfigPath
 		if hookPath == "" {
 			hookPath = codexHooksConfigPath(home)
 		}
-		paths = append(paths, hookPath)
+		paths = append(paths, removal{path: hookPath})
 	case clientClaudeCode:
 		hookPath := manifest.HookConfigPath
 		if hookPath == "" {
 			hookPath = claudeCodeHooksConfigPath(filepath.Join(projectRoot, ".mira", "config.yaml"), "project", home)
 		}
-		paths = append(paths, hookPath)
+		paths = append(paths, removal{path: hookPath})
+	case agentClientOpenCode:
+		path := manifest.ClientConfigPath
+		if path == "" {
+			path = filepath.Join(projectRoot, "opencode.json")
+			if manifest.Scope == agentinstall.ScopeUser {
+				path = filepath.Join(home, ".config", "opencode", "opencode.json")
+			}
+		}
+		paths = append(paths, removal{path: path, container: "mcp"})
+	case agentClientPi:
+		path := manifest.ClientConfigPath
+		if path == "" {
+			path = filepath.Join(projectRoot, ".pi", "mcp.json")
+			if manifest.Scope == agentinstall.ScopeUser {
+				path = filepath.Join(home, ".pi", "agent", "mcp.json")
+			}
+		}
+		paths = append(paths, removal{path: path, container: "mcpServers"})
 	}
-	for _, path := range paths {
-		if strings.HasSuffix(path, "hooks.json") || strings.HasSuffix(path, "settings.json") || strings.HasSuffix(path, "settings.local.json") {
-			if err := removeAgentHooks(path, manifestPath, dryRun, out); err != nil {
+	for _, target := range paths {
+		if target.container == "" {
+			if err := removeAgentHooks(target.path, manifestPath, dryRun, out); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := removeAgentMCP(path, dryRun, out); err != nil {
+		if err := removeAgentMCP(target.path, target.container, dryRun, out); err != nil {
 			return err
 		}
 	}
@@ -822,7 +852,7 @@ func removeHermesMCP(path string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
-func removeAgentMCP(path string, dryRun bool, out io.Writer) error {
+func removeAgentMCP(path, container string, dryRun bool, out io.Writer) error {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -834,7 +864,7 @@ func removeAgentMCP(path string, dryRun bool, out io.Writer) error {
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return fmt.Errorf("client config %q is not valid JSON: %w", path, err)
 	}
-	servers, ok := settings["mcpServers"].(map[string]any)
+	servers, ok := settings[container].(map[string]any)
 	if !ok {
 		return nil
 	}
@@ -1646,4 +1676,56 @@ func firstNonEmpty(values ...string) string {
 
 func defaultAgentManifestPath(projectRoot string) string {
 	return filepath.Join(projectRoot, ".mira", "agent.yaml")
+}
+
+// cleanupLegacyAgentArtifacts removes MIRA-owned material the installer wrote
+// to locations that are no longer used. It only touches MIRA markers and
+// entries, never user content.
+func cleanupLegacyAgentArtifacts(client, home, projectRoot string, dryRun bool, out io.Writer) error {
+	switch client {
+	case clientCodex:
+		return removeManagedInstructions(filepath.Join(home, "AGENTS.md"), dryRun, out)
+	case clientClaudeCode:
+		return removeManagedInstructions(filepath.Join(home, "CLAUDE.md"), dryRun, out)
+	case agentClientOpenCode:
+		if err := removeManagedInstructions(filepath.Join(home, "AGENTS.md"), dryRun, out); err != nil {
+			return err
+		}
+		return removeLegacySkillDir(filepath.Join(home, ".opencode", "skills", commandMira), dryRun, out)
+	case agentClientPi:
+		if err := removeManagedInstructions(filepath.Join(home, "AGENTS.md"), dryRun, out); err != nil {
+			return err
+		}
+		if err := removeAgentMCP(filepath.Join(home, ".pi", "mcp.json"), "mcpServers", dryRun, out); err != nil {
+			return err
+		}
+		return removeLegacySkillDir(filepath.Join(home, ".pi", "skills", commandMira), dryRun, out)
+	case agentClientHermes:
+		if err := removeManagedInstructions(filepath.Join(home, "AGENTS.md"), dryRun, out); err != nil {
+			return err
+		}
+		path := filepath.Join(projectRoot, ".hermes", "config.yaml")
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return nil
+		}
+		return removeHermesIntegration(path, dryRun, out)
+	}
+	return nil
+}
+
+func removeLegacySkillDir(dir string, dryRun bool, out io.Writer) error {
+	skill := filepath.Join(dir, "SKILL.md")
+	if _, err := os.Stat(skill); os.IsNotExist(err) {
+		return nil
+	}
+	if err := removeManagedSkill(skill, dryRun, out); err != nil {
+		return err
+	}
+	if dryRun {
+		return nil
+	}
+	if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
+		return os.Remove(dir)
+	}
+	return nil
 }

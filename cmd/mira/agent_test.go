@@ -783,3 +783,81 @@ func TestOpenCodeMCPUsesCommandArray(t *testing.T) {
 		t.Fatalf("unexpected OpenCode entry: %#v", entry)
 	}
 }
+
+func managedBlockForTest(body string) string {
+	block, err := agentinstall.MergeManagedBlock("", body)
+	if err != nil {
+		panic(err)
+	}
+	return block
+}
+
+func TestDetectAgentClientHermes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".hermes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("PATH", t.TempDir())
+	if got := detectAgentClient(root); got != "hermes" {
+		t.Fatalf("detected %q, want hermes", got)
+	}
+}
+
+func TestLegacyInstructionCleanupKeepsUserContent(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, "AGENTS.md")
+	body := "# user notes\n\n" + managedBlockForTest("MIRA guidance") + "\nuser tail\n"
+	if err := os.WriteFile(legacy, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupLegacyAgentArtifacts("hermes", home, t.TempDir(), false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "MIRA guidance") || !strings.Contains(string(data), "user notes") || !strings.Contains(string(data), "user tail") {
+		t.Fatalf("legacy cleanup damaged the file:\n%s", data)
+	}
+}
+
+func TestUninstallRemovesOpenCodeAndPiMCPEntries(t *testing.T) {
+	home := t.TempDir()
+	opencodePath := filepath.Join(home, ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(opencodePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(opencodePath, []byte(`{"mcp":{"mira":{"type":"local","command":["mira","server"]},"other":{"type":"local"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	piPath := filepath.Join(home, ".pi", "agent", "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(piPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(piPath, []byte(`{"mcpServers":{"mira":{"command":"mira"},"other":{"command":"other"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := agentinstall.DefaultManifest("opencode", t.TempDir())
+	manifest.Scope = agentinstall.ScopeUser
+	manifest.ClientConfigPath = opencodePath
+	if err := removeAgentClientFiles(manifest, "", home, "/tmp/agent.yaml", false, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	manifestPi := agentinstall.DefaultManifest("pi", t.TempDir())
+	manifestPi.Scope = agentinstall.ScopeUser
+	manifestPi.ClientConfigPath = piPath
+	if err := removeAgentClientFiles(manifestPi, "", home, "/tmp/agent.yaml", false, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{opencodePath, piPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), `"mira"`) || !strings.Contains(string(data), `"other"`) {
+			t.Fatalf("uninstall did not remove only MIRA from %s:\n%s", path, data)
+		}
+	}
+}
