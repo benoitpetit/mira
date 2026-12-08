@@ -46,36 +46,65 @@ var globalFlags struct {
 	storagePath string
 }
 
-const rootLong = `MIRA – Memory with Information-theoretic Relevance Allocation
+const banner = `▄█▀█▄▀█▄ ▄▄ ██▀▄▄ ██▀▄▄
+██ ██ ██ ██ ██ █▀ ██ ██
+██ ██ ██ ██ ██▀█▄ ██▀██
+██ ██ ██ ██ ██ ██ ██ ██
+██ ▀▀ ██ ██ ██ ██ ██ ██`
+
+const rootLong = banner + `
+
+MIRA – Memory with Information-theoretic Relevance Allocation
 
 MIRA is an MCP (Model Context Protocol) memory server that stores, retrieves,
 and manages memories using HNSW vector search, Cybertron embeddings, and
-built-in agent-memory continuity.
+built-in agent-memory continuity.`
 
-Usage: mira <command> [flags]
+const (
+	groupStart       = "start"
+	groupMemory      = "memory"
+	groupMaintenance = "maintenance"
+)
 
-Examples:
-  mira init                                      # Initialize a project-local store
-  mira start                                     # Start MCP server
-  mira server --with-api --api-addr 127.0.0.1:8080 # Local REST API
-  mira doctor                                   # Health check
-  mira query -q "search term" --wing my-wing   # Recall memories
-
-For detailed help on any command: mira <command> --help`
+// commandGroups places each public command in one help section.
+var commandGroups = map[string]string{
+	"init": groupStart, "setup": groupStart, "agent": groupStart,
+	"server": groupStart, "daemon": groupStart,
+	"store": groupMemory, "query": groupMemory, "delete": groupMemory,
+	"export": groupMemory, "import": groupMemory, "ingest": groupMemory,
+	"gc": groupMemory,
+	"doctor": groupMaintenance, "status": groupMaintenance,
+	"config": groupMaintenance, "migrate": groupMaintenance,
+	"reindex": groupMaintenance, "reembed": groupMaintenance,
+	"optimize": groupMaintenance, "update": groupMaintenance,
+}
 
 func main() {
+	if err := newRootCommand().Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:     commandMira,
 		Short:   "MIRA – Memory with Information-theoretic Relevance Allocation",
 		Long:    rootLong,
 		Version: miraVersion,
 	}
+	root.SetVersionTemplate("mira {{.Version}}\n")
 
 	// Persistent flags shared by all subcommands.
 	root.PersistentFlags().StringVarP(&globalFlags.configPath, "config", "c",
 		config.ResolveConfigPath(""), "path to configuration file")
 	root.PersistentFlags().StringVar(&globalFlags.storagePath, "storage-path", "",
 		"override storage data directory (also: MIRA_DATA_PATH env)")
+
+	root.AddGroup(
+		&cobra.Group{ID: groupStart, Title: "Getting started:"},
+		&cobra.Group{ID: groupMemory, Title: "Memory:"},
+		&cobra.Group{ID: groupMaintenance, Title: "Maintenance:"},
+	)
 
 	root.AddCommand(
 		newInitCmd(),
@@ -101,8 +130,22 @@ func main() {
 		newUpdateCmd(),
 	)
 
-	if err := root.Execute(); err != nil {
-		os.Exit(1)
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	assignCommandGroups(root)
+	for _, name := range []string{"help", "completion"} {
+		if command, _, err := root.Find([]string{name}); err == nil {
+			command.GroupID = groupMaintenance
+		}
+	}
+	return root
+}
+
+func assignCommandGroups(root *cobra.Command) {
+	for _, command := range root.Commands() {
+		if group, ok := commandGroups[command.Name()]; ok {
+			command.GroupID = group
+		}
 	}
 }
 

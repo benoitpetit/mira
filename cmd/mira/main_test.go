@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -883,5 +884,33 @@ func TestImportValidationUsesRedactedContentLength(t *testing.T) {
 	}
 	if strings.Contains(output, strings.Repeat("x", 10)) || strings.Contains(output, `api_key="x"`) {
 		t.Fatalf("dry-run output leaked secret input: %q", output)
+	}
+}
+
+func TestRootHelpShowsBanner(t *testing.T) {
+	root := newRootCommand()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), banner) {
+		t.Fatalf("root help is missing the banner:\n%s", out.String())
+	}
+}
+
+func TestRootHelpShowsCommandGroups(t *testing.T) {
+	var out bytes.Buffer
+	root := newRootCommand()
+	root.SetOut(&out)
+	root.SetArgs([]string{"--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Getting started:", "Memory:", "Maintenance:"} {
+		if !strings.Contains(out.String(), title) {
+			t.Fatalf("root help is missing group %q:\n%s", title, out.String())
+		}
 	}
 }
