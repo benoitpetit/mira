@@ -517,3 +517,42 @@ func TestLocalAuthTokenConcurrentCreation(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveConfigPath_FindsProjectMiraConfigFromSubdirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projectConfig := filepath.Join(root, ".mira", "config.yaml")
+	if err := os.WriteFile(projectConfig, []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	t.Setenv("MIRA_CONFIG", "")
+	if got := ResolveConfigPath(""); got != projectConfig {
+		t.Fatalf("ResolveConfigPath = %q, want %q", got, projectConfig)
+	}
+}
+
+func TestResolveConfigPath_KeepsLocalConfigYAMLPrecedence(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(local, []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("MIRA_CONFIG", "")
+	if got := ResolveConfigPath(""); got != local {
+		t.Fatalf("ResolveConfigPath = %q, want %q", got, local)
+	}
+}

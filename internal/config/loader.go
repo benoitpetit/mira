@@ -46,11 +46,35 @@ func ResolveConfigPath(preferred string) string {
 			return cwdPath
 		}
 	}
+	if cwd, err := os.Getwd(); err == nil {
+		if root, ok := FindProjectMiraDir(cwd); ok {
+			return filepath.Join(root, ".mira", "config.yaml")
+		}
+	}
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		configDir = fallbackConfigDir()
 	}
 	return filepath.Join(configDir, "mira", "config.yaml")
+}
+
+// FindProjectMiraDir walks up from start and returns the nearest directory
+// containing .mira/config.yaml.
+func FindProjectMiraDir(start string) (string, bool) {
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return "", false
+	}
+	for {
+		if info, err := os.Stat(filepath.Join(dir, ".mira", "config.yaml")); err == nil && !info.IsDir() {
+			return dir, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
 }
 
 // fallbackConfigDir returns a reasonable config directory when os.UserConfigDir fails.

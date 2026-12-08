@@ -963,8 +963,8 @@ a different working directory. Existing configuration is never overwritten
 unless --force is supplied.`,
 		Example: `  mira init
   mira init --dir ../my-project
-  mira --config .mira/config.yaml doctor
-  mira --config .mira/config.yaml start`,
+  mira doctor
+  mira server`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			projectDir, err := filepath.Abs(dir)
 			if err != nil {
@@ -999,7 +999,7 @@ unless --force is supplied.`,
 			fmt.Printf("MIRA initialized for %s\n", projectDir)
 			fmt.Printf("  Configuration : %s\n", configPath)
 			fmt.Printf("  Data directory: %s\n", dataDir)
-			fmt.Printf("\nNext steps:\n  mira --config %s doctor\n  mira --config %s start\n", configPath, configPath)
+			fmt.Printf("\nNext steps:\n  mira doctor\n  mira server\n")
 			return nil
 		},
 	}
