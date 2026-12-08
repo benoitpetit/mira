@@ -7,6 +7,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	yamlMapTag = "!!map"
+	yamlSeqTag = "!!seq"
+	yamlStrTag = "!!str"
+)
+
 // loadYAMLDocument parses path into a document node. A missing or empty file
 // yields an empty mapping document so callers can create the file.
 func loadYAMLDocument(path string) (*yaml.Node, error) {
@@ -16,7 +22,7 @@ func loadYAMLDocument(path string) (*yaml.Node, error) {
 	}
 	if len(raw) == 0 {
 		return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{
-			{Kind: yaml.MappingNode, Tag: "!!map"},
+			{Kind: yaml.MappingNode, Tag: yamlMapTag},
 		}}, nil
 	}
 	var doc yaml.Node
@@ -49,7 +55,7 @@ func yamlChild(mapping *yaml.Node, key string, kind yaml.Kind) (*yaml.Node, erro
 	}
 	value := &yaml.Node{Kind: kind, Tag: yamlTag(kind)}
 	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: yamlStrTag, Value: key}, value)
 	return value, nil
 }
 
@@ -62,15 +68,15 @@ func yamlKindName(kind yaml.Kind) string {
 
 func yamlTag(kind yaml.Kind) string {
 	if kind == yaml.SequenceNode {
-		return "!!seq"
+		return yamlSeqTag
 	}
-	return "!!map"
+	return yamlMapTag
 }
 
-// yamlScalar returns the string value stored under key, or "".
-func yamlScalar(mapping *yaml.Node, key string) string {
+// yamlCommand returns the string value stored under "command", or "".
+func yamlCommand(mapping *yaml.Node) string {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		if mapping.Content[i].Value == key && mapping.Content[i+1].Kind == yaml.ScalarNode {
+		if mapping.Content[i].Value == mcpConfigCommandField && mapping.Content[i+1].Kind == yaml.ScalarNode {
 			return mapping.Content[i+1].Value
 		}
 	}
@@ -79,7 +85,7 @@ func yamlScalar(mapping *yaml.Node, key string) string {
 
 func setYAMLScalar(node *yaml.Node, value string) {
 	node.Kind = yaml.ScalarNode
-	node.Tag = "!!str"
+	node.Tag = yamlStrTag
 	node.Value = value
 	node.Content = nil
 	node.Style = 0
@@ -87,12 +93,12 @@ func setYAMLScalar(node *yaml.Node, value string) {
 
 func setYAMLSequence(node *yaml.Node, values []string) {
 	node.Kind = yaml.SequenceNode
-	node.Tag = "!!seq"
+	node.Tag = yamlSeqTag
 	node.Value = ""
 	node.Style = 0
 	node.Content = make([]*yaml.Node, 0, len(values))
 	for _, value := range values {
-		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
+		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: yamlStrTag, Value: value})
 	}
 }
 

@@ -69,14 +69,14 @@ const (
 
 // commandGroups places each public command in one help section.
 var commandGroups = map[string]string{
-	"init": groupStart, "setup": groupStart, "agent": groupStart,
+	"init": groupStart, "setup": groupStart, commandAgent: groupStart,
 	"server": groupStart, "daemon": groupStart,
-	"store": groupMemory, "query": groupMemory, "delete": groupMemory,
-	"export": groupMemory, "import": groupMemory, "ingest": groupMemory,
+	"store": groupMemory, commandQuery: groupMemory, "delete": groupMemory,
+	"export": groupMemory, commandImport: groupMemory, "ingest": groupMemory,
 	"gc":     groupMemory,
 	"doctor": groupMaintenance, "status": groupMaintenance,
-	"config": groupMaintenance, "migrate": groupMaintenance,
-	"reindex": groupMaintenance, "reembed": groupMaintenance,
+	"config": groupMaintenance, commandMigrate: groupMaintenance,
+	"reindex": groupMaintenance, commandReembed: groupMaintenance,
 	"optimize": groupMaintenance, "update": groupMaintenance,
 }
 
@@ -168,13 +168,13 @@ func assignCommandGroups(root *cobra.Command) {
 // local MIRA stdio server. Keeping this separate makes the command easy to
 // inspect and test without modifying a user's Codex configuration.
 func codexSetupArgs(binaryPath, configPath string) []string {
-	return append([]string{"mcp", "add", commandMira, "--", binaryPath}, miraServerArgs(configPath)...)
+	return append([]string{mcpField, "add", commandMira, "--", binaryPath}, miraServerArgs(configPath)...)
 }
 
 // claudeCodeSetupArgs follows the official Claude Code MCP CLI syntax. Scope
 // is local by default so a one-click setup stays private to the current project.
 func claudeCodeSetupArgs(binaryPath, configPath, scope string) []string {
-	return append([]string{"mcp", "add", commandMira, "--scope", scope, "--", binaryPath}, miraServerArgs(configPath)...)
+	return append([]string{mcpField, "add", commandMira, "--scope", scope, "--", binaryPath}, miraServerArgs(configPath)...)
 }
 
 type mcpStdioServerConfig struct {
@@ -192,7 +192,7 @@ func cursorMCPConfigPath(miraConfigPath string) string {
 
 func projectRootFromMiraConfig(miraConfigPath string) string {
 	configDir := filepath.Dir(miraConfigPath)
-	if filepath.Base(configDir) == ".mira" {
+	if filepath.Base(configDir) == miraDirName {
 		return filepath.Dir(configDir)
 	}
 	return configDir
@@ -416,13 +416,13 @@ func configureMemoryHooks(path, client string, specs ...memoryHookSpec) ([]byte,
 		}
 	}
 
-	hooks, ok := settings["hooks"].(map[string]any)
+	hooks, ok := settings[hooksField].(map[string]any)
 	if !ok {
-		if _, exists := settings["hooks"]; exists {
+		if _, exists := settings[hooksField]; exists {
 			return nil, fmt.Errorf("setup: %s hooks in %q must be a JSON object", client, path)
 		}
 		hooks = make(map[string]any)
-		settings["hooks"] = hooks
+		settings[hooksField] = hooks
 	}
 	for _, spec := range specs {
 		events, ok := hooks[spec.event].([]any)
@@ -438,7 +438,7 @@ func configureMemoryHooks(path, client string, specs ...memoryHookSpec) ([]byte,
 			if !ok {
 				continue
 			}
-			entries, _ := group["hooks"].([]any)
+			entries, _ := group[hooksField].([]any)
 			for _, entry := range entries {
 				hook, ok := entry.(map[string]any)
 				if ok && hook["type"] == "command" && hook["command"] == spec.command {
@@ -453,7 +453,7 @@ func configureMemoryHooks(path, client string, specs ...memoryHookSpec) ([]byte,
 		if !duplicate {
 			hooks[spec.event] = append(events, map[string]any{
 				"matcher": "",
-				"hooks": []any{map[string]any{
+				hooksField: []any{map[string]any{
 					"type":                "command",
 					mcpConfigCommandField: spec.command,
 				}},
@@ -529,13 +529,13 @@ func configureWindsurfMemoryHooks(path, binaryPath, miraConfigPath, wing string,
 			return nil, fmt.Errorf("setup: Windsurf hook settings %q are not valid JSON: %w", path, err)
 		}
 	}
-	hooks, ok := settings["hooks"].(map[string]any)
+	hooks, ok := settings[hooksField].(map[string]any)
 	if !ok {
-		if _, exists := settings["hooks"]; exists {
+		if _, exists := settings[hooksField]; exists {
 			return nil, fmt.Errorf("setup: Windsurf hooks in %q must be a JSON object", path)
 		}
 		hooks = make(map[string]any)
-		settings["hooks"] = hooks
+		settings[hooksField] = hooks
 	}
 	command := windsurfMemoryHookCommand(binaryPath, miraConfigPath, wing)
 	addHook := func(event string) error {
@@ -976,7 +976,7 @@ unless --force is supplied.`,
 				return fmt.Errorf("init: %q is not a directory", projectDir)
 			}
 
-			dataDir := filepath.Join(projectDir, ".mira")
+			dataDir := filepath.Join(projectDir, miraDirName)
 			configPath := filepath.Join(dataDir, "config.yaml")
 			if _, err := os.Stat(configPath); err == nil && !force {
 				return fmt.Errorf("init: configuration already exists at %q (use --force to replace it)", configPath)
@@ -1128,7 +1128,7 @@ Optional subsystems:
 
 func newMigrateCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "migrate",
+		Use:   commandMigrate,
 		Short: "Run database migrations and exit",
 		Long:  "Initializes the SQLite schema to the latest version, then exits.",
 		Example: `  mira migrate
@@ -1140,7 +1140,7 @@ func newMigrateCmd() *cobra.Command {
 			}
 			applyStoragePath(cfg)
 			var daemonReady map[string]bool
-			if handled, err := runDaemonOperation(cmd.Context(), cfg, "migrate", nil, &daemonReady); err != nil {
+			if handled, err := runDaemonOperation(cmd.Context(), cfg, commandMigrate, nil, &daemonReady); err != nil {
 				return fmt.Errorf("migration failed: %w", err)
 			} else if handled {
 				fmt.Println("Database migrations completed successfully.")
@@ -1197,7 +1197,7 @@ migration workflow before changing the configured embedding model.`,
 func newReembedCmd() *cobra.Command {
 	var confirm bool
 	cmd := &cobra.Command{
-		Use:   "reembed",
+		Use:   commandReembed,
 		Short: "Regenerate all embeddings with the configured model",
 		Long: `Regenerates T2 embeddings from stored T0 content, updates the model hash
 in T1/T2, and rebuilds HNSW. This can be expensive and requires --yes.
@@ -1224,7 +1224,7 @@ unchanged. The configured model must be available to this running application.`,
 				ModelHash string `json:"model_hash"`
 				Dimension int    `json:"dimension"`
 			}{cfg.Embeddings.CurrentModel, cfg.Embeddings.ModelHash, cfg.Embeddings.Dimension}
-			if handled, err := runDaemonOperation(cmd.Context(), cfg, "reembed", target, &result); err != nil {
+			if handled, err := runDaemonOperation(cmd.Context(), cfg, commandReembed, target, &result); err != nil {
 				return fmt.Errorf("reembed: %w", err)
 			} else if handled {
 				fmt.Printf("Reembedded %d memories successfully.\n", result.Count)
@@ -1455,7 +1455,7 @@ func newQueryCmd() *cobra.Command {
 		asJSON        bool
 	)
 	cmd := &cobra.Command{
-		Use:   "query",
+		Use:   commandQuery,
 		Short: "Run a one-shot memory recall query",
 		Long:  `Encodes the query, searches the vector index, and prints selected memories.`,
 		Example: `  mira query -q "Which database was chosen?"
@@ -1492,7 +1492,7 @@ func newQueryCmd() *cobra.Command {
 			}
 
 			var out *interactors.RecallMemoryOutput
-			handled, err := runDaemonOperation(cmd.Context(), cfg, "query", input, &out)
+			handled, err := runDaemonOperation(cmd.Context(), cfg, commandQuery, input, &out)
 			if err != nil {
 				return fmt.Errorf("query failed: %w", err)
 			}
@@ -1527,7 +1527,7 @@ func newQueryCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&query, "query", "q", "", "query text (required)")
+	cmd.Flags().StringVarP(&query, commandQuery, "q", "", "query text (required)")
 	cmd.Flags().StringVarP(&wing, "wing", "w", "", "restrict search to this wing")
 	cmd.Flags().StringVarP(&room, "room", "r", "", "restrict search to this room")
 	cmd.Flags().StringVar(&memoryKind, "kind", "", "restrict search to a memory kind: identity, user, project, task, knowledge, history")
@@ -1961,7 +1961,7 @@ func importMemoryInput(rec importRecord, overrideWing string, maxContentLength i
 	if wing == "" {
 		wing = "imported"
 	}
-	input := interactors.StoreMemoryInput{Provenance: &entities.MemoryProvenance{Source: "import", Role: "unknown", Client: "cli", SessionID: "unknown"}, Content: rec.Content, Wing: wing, Room: rec.Room, ValidFrom: rec.ValidFrom, ValidUntil: rec.ValidUntil}
+	input := interactors.StoreMemoryInput{Provenance: &entities.MemoryProvenance{Source: commandImport, Role: "unknown", Client: "cli", SessionID: "unknown"}, Content: rec.Content, Wing: wing, Room: rec.Room, ValidFrom: rec.ValidFrom, ValidUntil: rec.ValidUntil}
 	if rec.Type != "" {
 		mt := valueobjects.MemoryType(rec.Type)
 		if !mt.IsValid() {
@@ -1991,7 +1991,7 @@ func newImportCmd() *cobra.Command {
 		dryRun bool
 	)
 	cmd := &cobra.Command{
-		Use:   "import",
+		Use:   commandImport,
 		Short: "Import memories from JSON or MIRA Markdown",
 		Long: `Reads a JSON export or a MIRA Markdown export and stores each memory.
 

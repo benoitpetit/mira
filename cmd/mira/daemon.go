@@ -437,13 +437,13 @@ func runDaemonProcess(cmd *cobra.Command, _ []string) error {
 
 func daemonOperationHandler(application *app.Application) daemon.OperationHandler {
 	return func(ctx context.Context, name string, payload json.RawMessage) (any, error) {
-		if name == "reindex" {
+		if name == commandReindex {
 			if err := application.RebuildVectorIndex(ctx); err != nil {
 				return nil, err
 			}
 			return map[string]bool{"rebuilt": true}, nil
 		}
-		if name == "reembed" {
+		if name == commandReembed {
 			var target struct {
 				Model     string `json:"model"`
 				ModelHash string `json:"model_hash"`
@@ -463,7 +463,7 @@ func daemonOperationHandler(application *app.Application) daemon.OperationHandle
 		release := application.BeginOperation()
 		defer release()
 		switch name {
-		case "migrate":
+		case commandMigrate:
 			return map[string]bool{"ready": true}, nil
 		case "gc":
 			var input struct {
@@ -478,13 +478,13 @@ func daemonOperationHandler(application *app.Application) daemon.OperationHandle
 			return application.ArchiveMemoriesUC().Preview(ctx)
 		case commandStatus, commandDoctor:
 			return application.GetStatus(ctx)
-		case "query":
+		case commandQuery:
 			var input interactors.RecallMemoryInput
 			if err := json.Unmarshal(payload, &input); err != nil {
 				return nil, fmt.Errorf("decode query input: %w", err)
 			}
 			return application.RecallMemoryUC().Execute(ctx, input)
-		case "store":
+		case commandStore:
 			var input interactors.StoreMemoryInput
 			if err := json.Unmarshal(payload, &input); err != nil {
 				return nil, fmt.Errorf("decode store input: %w", err)

@@ -1,7 +1,18 @@
 package main
 
 const (
+	commandAgent          = "agent"
 	commandDoctor         = "doctor"
+	commandImport         = "import"
+	commandMigrate        = "migrate"
+	commandQuery          = "query"
+	commandReembed        = "reembed"
+	commandReindex        = "reindex"
+	commandStore          = "store"
+	hooksField            = "hooks"
+	mcpField              = "mcp"
+	mcpServersField       = "mcpServers"
+	miraDirName           = ".mira"
 	clientAuto            = "auto"
 	flagConfig            = "--config"
 	flagWing              = "--wing"

@@ -22,7 +22,7 @@ import (
 
 func newAgentCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "agent",
+		Use:   commandAgent,
 		Short: "Install and operate MIRA inside an AI agent",
 		Long: `Installs MIRA into a supported AI agent: MCP server registration, managed
 instructions, a native skill and lifecycle hooks when the client exposes them.`,
@@ -128,7 +128,7 @@ func newAgentDoctorCmd() *cobra.Command {
 			instructionPath := agentInstructionPath(manifest.Client, root, home, manifest.Scope)
 			issues := make([]string, 0)
 			if manifest.Scope == agentinstall.ScopeProject {
-				if _, err := os.Stat(filepath.Join(root, ".mira", "config.yaml")); err != nil {
+				if _, err := os.Stat(filepath.Join(root, miraDirName, "config.yaml")); err != nil {
 					issues = append(issues, "project MIRA config is missing")
 				}
 			}
@@ -245,7 +245,7 @@ func resolveAgentManifest(explicit string) (string, error) {
 		return path, nil
 	}
 	root, _ := os.Getwd()
-	if projectPath, ok := findUpFile(root, filepath.Join(".mira", "agent.yaml")); ok {
+	if projectPath, ok := findUpFile(root, filepath.Join(miraDirName, "agent.yaml")); ok {
 		return projectPath, nil
 	}
 	configDir, err := os.UserConfigDir()
@@ -281,7 +281,7 @@ func findUpFile(start, relative string) (string, bool) {
 
 func projectRootFromAgentManifest(path string) string {
 	dir := filepath.Dir(path)
-	if filepath.Base(dir) == ".mira" {
+	if filepath.Base(dir) == miraDirName {
 		return filepath.Dir(dir)
 	}
 	root, _ := os.Getwd()
@@ -457,7 +457,7 @@ func resolveAgentProject(projectRoot, miraConfig string) (string, string, error)
 	if err != nil {
 		return "", "", err
 	}
-	configPath := filepath.Join(root, ".mira", "config.yaml")
+	configPath := filepath.Join(root, miraDirName, "config.yaml")
 	if _, err := os.Stat(configPath); err != nil {
 		return "", "", fmt.Errorf("MIRA config not found at %q; run `mira init` first or pass --mira-config", configPath)
 	}
@@ -489,7 +489,7 @@ func agentInstructionPath(client, projectRoot, home, scope string) string {
 		return filepath.Join(projectRoot, ".cursor", "rules", "mira.mdc")
 	case agentClientPi:
 		if user {
-			return filepath.Join(home, ".pi", "agent", "APPEND_SYSTEM.md")
+			return filepath.Join(home, ".pi", commandAgent, "APPEND_SYSTEM.md")
 		}
 		return filepath.Join(projectRoot, ".pi", "APPEND_SYSTEM.md")
 	case agentClientHermes:
@@ -508,9 +508,9 @@ func agentInstructionPath(client, projectRoot, home, scope string) string {
 		return filepath.Join(projectRoot, "AGENTS.md")
 	default:
 		if user {
-			return filepath.Join(home, ".mira", "claude-desktop-instructions.md")
+			return filepath.Join(home, miraDirName, "claude-desktop-instructions.md")
 		}
-		return filepath.Join(projectRoot, ".mira", "claude-desktop-instructions.md")
+		return filepath.Join(projectRoot, miraDirName, "claude-desktop-instructions.md")
 	}
 }
 
@@ -557,7 +557,7 @@ func agentSkillPath(client, projectRoot, home, scope string) string {
 		return filepath.Join(base, "skills", commandMira, "SKILL.md")
 	case agentClientPi:
 		if user {
-			base = filepath.Join(home, ".pi", "agent")
+			base = filepath.Join(home, ".pi", commandAgent)
 		} else {
 			base = filepath.Join(projectRoot, ".pi")
 		}
@@ -568,9 +568,9 @@ func agentSkillPath(client, projectRoot, home, scope string) string {
 }
 
 func agentManagedInstructions(manifest agentinstall.Manifest, configPath string) string {
-	context := fmt.Sprintf("The installed policy is %q and the active wing is %q.\n\nMIRA configuration: %s", manifest.Policy, manifest.Wing, configPath)
+	details := fmt.Sprintf("The installed policy is %q and the active wing is %q.\n\nMIRA configuration: %s", manifest.Policy, manifest.Wing, configPath)
 	if manifest.Scope == agentinstall.ScopeUser {
-		context = fmt.Sprintf("The installed policy is %q. The active wing follows the project the session runs in.\n\nMIRA configuration is resolved from the current project (.mira/config.yaml) or the user configuration.", manifest.Policy)
+		details = fmt.Sprintf("The installed policy is %q. The active wing follows the project the session runs in.\n\nMIRA configuration is resolved from the current project (.mira/config.yaml) or the user configuration.", manifest.Policy)
 	}
 	return strings.TrimSpace(fmt.Sprintf(`MIRA is installed as the local memory and continuity layer for this project.
 
@@ -580,7 +580,7 @@ When the user expresses a durable project fact, decision, preference, constraint
 
 Keep user and assistant roles distinct. Assistant style and identity observations are evidence only; never apply a normative trait from a single observation. %s
 
-MIRA event integration is local and fail-open. If memory is unavailable, continue the task normally and do not invent remembered context.`, context))
+MIRA event integration is local and fail-open. If memory is unavailable, continue the task normally and do not invent remembered context.`, details))
 }
 
 func installManagedInstructions(path, body string, dryRun bool, out io.Writer) error {
@@ -735,7 +735,7 @@ func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, m
 		if path == "" {
 			path = filepath.Join(projectRoot, ".cursor", "mcp.json")
 		}
-		paths = append(paths, removal{path: path, container: "mcpServers"})
+		paths = append(paths, removal{path: path, container: mcpServersField})
 	case clientWindsurf:
 		mcpPath := manifest.ClientConfigPath
 		if mcpPath == "" {
@@ -745,10 +745,10 @@ func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, m
 		if hookPath == "" {
 			hookPath = windsurfHooksConfigPath(home)
 		}
-		paths = append(paths, removal{path: mcpPath, container: "mcpServers"}, removal{path: hookPath})
+		paths = append(paths, removal{path: mcpPath, container: mcpServersField}, removal{path: hookPath})
 	case agentClientClaudeDesktop:
 		if path, err := claudeDesktopMCPConfigPath(runtime.GOOS, home, os.Getenv("APPDATA")); err == nil {
-			paths = append(paths, removal{path: path, container: "mcpServers"})
+			paths = append(paths, removal{path: path, container: mcpServersField})
 		}
 	case clientCodex:
 		hookPath := manifest.HookConfigPath
@@ -759,7 +759,7 @@ func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, m
 	case clientClaudeCode:
 		hookPath := manifest.HookConfigPath
 		if hookPath == "" {
-			hookPath = claudeCodeHooksConfigPath(filepath.Join(projectRoot, ".mira", "config.yaml"), "project", home)
+			hookPath = claudeCodeHooksConfigPath(filepath.Join(projectRoot, miraDirName, "config.yaml"), "project", home)
 		}
 		paths = append(paths, removal{path: hookPath})
 	case agentClientOpenCode:
@@ -770,16 +770,16 @@ func removeAgentClientFiles(manifest agentinstall.Manifest, projectRoot, home, m
 				path = filepath.Join(home, ".config", "opencode", "opencode.json")
 			}
 		}
-		paths = append(paths, removal{path: path, container: "mcp"})
+		paths = append(paths, removal{path: path, container: mcpField})
 	case agentClientPi:
 		path := manifest.ClientConfigPath
 		if path == "" {
 			path = filepath.Join(projectRoot, ".pi", "mcp.json")
 			if manifest.Scope == agentinstall.ScopeUser {
-				path = filepath.Join(home, ".pi", "agent", "mcp.json")
+				path = filepath.Join(home, ".pi", commandAgent, "mcp.json")
 			}
 		}
-		paths = append(paths, removal{path: path, container: "mcpServers"})
+		paths = append(paths, removal{path: path, container: mcpServersField})
 	}
 	for _, target := range paths {
 		if target.container == "" {
@@ -896,7 +896,7 @@ func removeAgentHooks(path, manifestPath string, dryRun bool, out io.Writer) err
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return fmt.Errorf("hook config %q is not valid JSON: %w", path, err)
 	}
-	hooks, ok := settings["hooks"].(map[string]any)
+	hooks, ok := settings[hooksField].(map[string]any)
 	if !ok {
 		return nil
 	}
@@ -913,7 +913,7 @@ func removeAgentHooks(path, manifestPath string, dryRun bool, out io.Writer) err
 				keptGroups = append(keptGroups, rawGroup)
 				continue
 			}
-			entries, _ := group["hooks"].([]any)
+			entries, _ := group[hooksField].([]any)
 			keptEntries := make([]any, 0, len(entries))
 			for _, rawEntry := range entries {
 				entry, ok := rawEntry.(map[string]any)
@@ -928,7 +928,7 @@ func removeAgentHooks(path, manifestPath string, dryRun bool, out io.Writer) err
 				changed = true
 				continue
 			}
-			group["hooks"] = keptEntries
+			group[hooksField] = keptEntries
 			keptGroups = append(keptGroups, group)
 		}
 		if len(keptGroups) == 0 {
@@ -1010,7 +1010,7 @@ func resolvedAgentMCPPath(client, projectRoot, home string, options agentInstall
 	case agentClientPi:
 		base := filepath.Join(projectRoot, ".pi")
 		if options.Scope == agentinstall.ScopeUser {
-			base = filepath.Join(home, ".pi", "agent")
+			base = filepath.Join(home, ".pi", commandAgent)
 		}
 		return filepath.Join(base, "mcp.json")
 	}
@@ -1041,7 +1041,7 @@ func hermesConfigPath() (string, error) {
 
 func hermesAgentHookCommand(binaryPath, event string) string {
 	return strings.Join([]string{
-		shellQuote(binaryPath), "agent", "event",
+		shellQuote(binaryPath), commandAgent, "event",
 		"--client", agentClientHermes, "--event", event,
 	}, " ")
 }
@@ -1058,7 +1058,7 @@ func configureHermesHooks(path string, specs ...hermesHookSpec) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("invalid Hermes hook configuration %q: %w", path, err)
 	}
-	hooks, err := yamlChild(yamlRootMapping(doc), "hooks", yaml.MappingNode)
+	hooks, err := yamlChild(yamlRootMapping(doc), hooksField, yaml.MappingNode)
 	if err != nil {
 		return nil, fmt.Errorf("invalid Hermes hook configuration %q: %w", path, err)
 	}
@@ -1069,7 +1069,7 @@ func configureHermesHooks(path string, specs ...hermesHookSpec) ([]byte, error) 
 		}
 		duplicate := false
 		for _, item := range events.Content {
-			if item.Kind == yaml.MappingNode && yamlScalar(item, mcpConfigCommandField) == spec.command {
+			if item.Kind == yaml.MappingNode && yamlCommand(item) == spec.command {
 				duplicate = true
 				break
 			}
@@ -1077,10 +1077,10 @@ func configureHermesHooks(path string, specs ...hermesHookSpec) ([]byte, error) 
 		if duplicate {
 			continue
 		}
-		yamlSequenceAppend(events, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
-			{Kind: yaml.ScalarNode, Tag: "!!str", Value: mcpConfigCommandField},
-			{Kind: yaml.ScalarNode, Tag: "!!str", Value: spec.command},
-			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "timeout"},
+		yamlSequenceAppend(events, &yaml.Node{Kind: yaml.MappingNode, Tag: yamlMapTag, Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: yamlStrTag, Value: mcpConfigCommandField},
+			{Kind: yaml.ScalarNode, Tag: yamlStrTag, Value: spec.command},
+			{Kind: yaml.ScalarNode, Tag: yamlStrTag, Value: "timeout"},
 			{Kind: yaml.ScalarNode, Tag: "!!int", Value: "30"},
 		}})
 	}
@@ -1097,7 +1097,7 @@ func removeHermesHooks(path string) ([]byte, bool, error) {
 	root := yamlRootMapping(doc)
 	hooksIndex := -1
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "hooks" && root.Content[i+1].Kind == yaml.MappingNode {
+		if root.Content[i].Value == hooksField && root.Content[i+1].Kind == yaml.MappingNode {
 			hooksIndex = i + 1
 			break
 		}
@@ -1117,7 +1117,7 @@ func removeHermesHooks(path string) ([]byte, bool, error) {
 			if item.Kind != yaml.MappingNode {
 				return true
 			}
-			return !strings.Contains(yamlScalar(item, mcpConfigCommandField), "agent event --client "+agentClientHermes)
+			return !strings.Contains(yamlCommand(item), "agent event --client "+agentClientHermes)
 		})
 		if len(events.Content) != before {
 			changed = true
@@ -1137,7 +1137,7 @@ func removeHermesHooks(path string) ([]byte, bool, error) {
 	}
 	hooks.Content = kept
 	if len(hooks.Content) == 0 {
-		yamlMappingDelete(root, "hooks")
+		yamlMappingDelete(root, hooksField)
 	}
 	data, err := encodeYAMLDocument(doc)
 	if err != nil {
@@ -1264,9 +1264,9 @@ func configureOpenCodeMCP(path, binaryPath, miraConfigPath string, force bool) (
 			return nil, fmt.Errorf("OpenCode config %q is not valid JSON: %w", path, err)
 		}
 	}
-	mcp, ok := settings["mcp"].(map[string]any)
+	mcp, ok := settings[mcpField].(map[string]any)
 	if !ok {
-		if _, exists := settings["mcp"]; exists {
+		if _, exists := settings[mcpField]; exists {
 			return nil, fmt.Errorf("OpenCode mcp in %q must be a JSON object", path)
 		}
 		mcp = make(map[string]any)
@@ -1278,7 +1278,7 @@ func configureOpenCodeMCP(path, binaryPath, miraConfigPath string, force bool) (
 		}
 	}
 	mcp[commandMira] = map[string]any{"type": "local", mcpConfigCommandField: wantedCommand, "enabled": true}
-	settings["mcp"] = mcp
+	settings[mcpField] = mcp
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return nil, err
@@ -1303,7 +1303,7 @@ func configureHermesMCP(path, binaryPath, miraConfigPath string, force bool) ([]
 	if err != nil {
 		return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
 	}
-	if command := yamlScalar(entry, mcpConfigCommandField); command != "" && command != binaryPath && !force {
+	if command := yamlCommand(entry); command != "" && command != binaryPath && !force {
 		return nil, fmt.Errorf("a different MIRA server is already configured in Hermes %q; use --force to replace it", path)
 	}
 	command, err := yamlChild(entry, mcpConfigCommandField, yaml.ScalarNode)
@@ -1345,7 +1345,7 @@ func hermesHookPairs(path string) ([]hookPair, error) {
 	root := yamlRootMapping(doc)
 	var hooks *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "hooks" && root.Content[i+1].Kind == yaml.MappingNode {
+		if root.Content[i].Value == hooksField && root.Content[i+1].Kind == yaml.MappingNode {
 			hooks = root.Content[i+1]
 			break
 		}
@@ -1360,7 +1360,7 @@ func hermesHookPairs(path string) ([]hookPair, error) {
 			if item.Kind != yaml.MappingNode {
 				continue
 			}
-			command := yamlScalar(item, mcpConfigCommandField)
+			command := yamlCommand(item)
 			if strings.Contains(command, "agent event --client "+agentClientHermes) {
 				pairs = append(pairs, hookPair{event: event, command: command})
 			}
@@ -1467,13 +1467,13 @@ func configureWindsurfAgentHooks(path, promptCommand string, includeAssistant bo
 			return nil, fmt.Errorf("invalid Windsurf hooks %q: %w", path, err)
 		}
 	}
-	hooks, ok := settings["hooks"].(map[string]any)
+	hooks, ok := settings[hooksField].(map[string]any)
 	if !ok {
-		if _, exists := settings["hooks"]; exists {
+		if _, exists := settings[hooksField]; exists {
 			return nil, fmt.Errorf("invalid Windsurf hooks in %q: expected a JSON object", path)
 		}
 		hooks = make(map[string]any)
-		settings["hooks"] = hooks
+		settings[hooksField] = hooks
 	}
 	add := func(event, command string) {
 		entries, _ := hooks[event].([]any)
@@ -1574,7 +1574,7 @@ func newAgentEventCmd() *cobra.Command {
 // isProjectAgentManifest reports whether a manifest belongs to a project
 // install (<root>/.mira/agent.yaml) rather than the user configuration.
 func isProjectAgentManifest(path string) bool {
-	return filepath.Base(filepath.Dir(filepath.Clean(path))) == ".mira"
+	return filepath.Base(filepath.Dir(filepath.Clean(path))) == miraDirName
 }
 
 // agentEventWing pins project installs to their manifest wing and lets a
@@ -1675,7 +1675,7 @@ func firstNonEmpty(values ...string) string {
 }
 
 func defaultAgentManifestPath(projectRoot string) string {
-	return filepath.Join(projectRoot, ".mira", "agent.yaml")
+	return filepath.Join(projectRoot, miraDirName, "agent.yaml")
 }
 
 // cleanupLegacyAgentArtifacts removes MIRA-owned material the installer wrote
@@ -1696,7 +1696,7 @@ func cleanupLegacyAgentArtifacts(client, home, projectRoot string, dryRun bool, 
 		if err := removeManagedInstructions(filepath.Join(home, "AGENTS.md"), dryRun, out); err != nil {
 			return err
 		}
-		if err := removeAgentMCP(filepath.Join(home, ".pi", "mcp.json"), "mcpServers", dryRun, out); err != nil {
+		if err := removeAgentMCP(filepath.Join(home, ".pi", "mcp.json"), mcpServersField, dryRun, out); err != nil {
 			return err
 		}
 		return removeLegacySkillDir(filepath.Join(home, ".pi", "skills", commandMira), dryRun, out)

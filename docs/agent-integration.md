@@ -58,7 +58,7 @@ command, and other tool-action records are skipped. The older mixed
 | Windsurf | `.windsurf/skills/mira/SKILL.md` | skill-guided / hook | Cascade does not expose a compatible recall-injection result |
 | Cursor | `.cursor/skills/mira/SKILL.md` | skill-guided / none | `.cursor/mcp.json` plus a valid MDC rule |
 | Claude Desktop | generated local guide | skill-guided / none | user scope; platform MCP JSON |
-| Hermes | `.hermes/skills/mira/SKILL.md` | skill-guided / none | managed YAML MCP configuration |
+| Hermes | `.hermes/skills/mira/SKILL.md` | hook / hook | profile-level `$HERMES_HOME/config.yaml`; shell hooks need Hermes approval |
 | OpenCode | `.opencode/skills/mira/SKILL.md` | skill-guided / none | project `opencode.json` MCP entry |
 | Pi Agent | `.pi/skills/mira/SKILL.md` | skill-guided / none | project `.pi/mcp.json` and `APPEND_SYSTEM.md` |
 
@@ -75,6 +75,28 @@ lifecycle event. `skill-guided` means the MCP server and native skill are
 installed, while the agent follows the recall/store workflow itself. Check the
 result with `mira agent status`; `mira agent doctor` verifies every recorded
 MCP, hook, instruction and skill artifact.
+
+## Scopes and shared configuration
+
+`--scope project` writes the skill and managed instructions into the project.
+`--scope user` writes them into the client's user configuration: for Hermes that
+is `$HERMES_HOME/SOUL.md` (the only always-loaded prompt file) and
+`$HERMES_HOME/skills/`; for Codex `$CODEX_HOME/AGENTS.md`; for Claude Code
+`~/.claude/CLAUDE.md`; for OpenCode `~/.config/opencode/AGENTS.md` and
+`~/.config/opencode/skills/`; for Pi `~/.pi/agent/APPEND_SYSTEM.md` and
+`~/.pi/agent/skills/`.
+
+User-scope artifacts are project-agnostic: they do not embed one project's
+wing or configuration path, the MCP entry is registered as `mira server`, and
+the wing follows the project the session runs in. Some configuration is shared
+by every project (for example the Hermes profile's MCP entry and shell hooks):
+`mira agent uninstall` keeps those shared entries for project-scope
+installations unless you pass `--purge`.
+
+Hermes runs a shell hook only after approving its `(event, command)` pair.
+`mira agent install` prints the approval hint and `mira agent doctor` reports
+hooks that are installed but not yet approved. MIRA never edits Hermes's
+allowlist itself.
 
 The managed instruction block is delimited by stable markers. Reinstalling
 replaces only that block; uninstalling removes it without deleting surrounding
@@ -126,8 +148,13 @@ mira agent uninstall
 ```
 
 Use `--dry-run` on `install` or `uninstall` to inspect changes without
-writing. `mira setup` and existing hidden hook commands remain available for
-compatibility and explicit low-level configuration.
+writing. `mira setup` is the legacy client setup command and remains available
+for compatibility alongside the hidden hook commands; prefer
+`mira agent install`.
+
+The MIRA CLI also discovers a project store automatically: `mira` run inside a
+project initialized with `mira init` uses `.mira/config.yaml` (nearest ancestor
+wins) instead of repeating `--config` on every command.
 
 The manifest is separate from `config.yaml`. MIRA applies the additive session
 injection migration automatically when it opens the database.
