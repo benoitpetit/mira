@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Agent hooks and the MCP server now resolve the project config from the agent manifest instead of letting a root `config.yaml` shadow it. A development config with a non-loopback Prometheus address and no auth token no longer breaks Hermes recall/capture or MCP startup inside the project.
+- The Hermes case in the agent install matrix test now uses an isolated `HERMES_HOME`, so test-binary hooks can no longer be written into the real Hermes profile.
+
 ## [0.9.3] - 2026-12-08
 
 ### Added

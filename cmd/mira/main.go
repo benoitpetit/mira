@@ -1035,7 +1035,7 @@ Optional subsystems:
   mira server --no-metrics
   mira server --with-llm --llm-endpoint http://localhost:11434`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig()
+			cfg, err := loadConfigForServer(cmd)
 			if err != nil {
 				return err
 			}

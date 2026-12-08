@@ -1578,7 +1578,7 @@ func newAgentEventCmd() *cobra.Command {
 				return err
 			}
 			event.Wing = agentEventWing(resolvedManifest)
-			cfg, err := loadConfig()
+			cfg, err := loadConfigForManifest(resolvedManifest)
 			if err != nil {
 				return err
 			}

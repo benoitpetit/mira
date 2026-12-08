@@ -329,6 +329,9 @@ func TestAgentInstallDoctorMatrixUsesProjectOwnedArtifacts(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir)
 	t.Setenv("HOME", t.TempDir())
+	// Keep the Hermes subtest away from the real profile: it installs a
+	// profile-level hook pointing at the test binary.
+	t.Setenv("HERMES_HOME", filepath.Join(t.TempDir(), "hermes"))
 
 	for _, client := range []string{"codex", "claude-code", "windsurf", "cursor", "hermes", "opencode", "pi"} {
 		t.Run(client, func(t *testing.T) {
@@ -943,5 +946,51 @@ func TestAgentEventWingUsesProjectRootFromSubdirectory(t *testing.T) {
 	t.Chdir(sub)
 	if got := agentEventWing(filepath.Join(t.TempDir(), ".config", "mira", "agent.yaml")); got != rootWing {
 		t.Fatalf("wing = %q, want %q", got, rootWing)
+	}
+}
+
+func TestProjectConfigForManifestPrefersProjectConfig(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projectConfig := filepath.Join(root, ".mira", "config.yaml")
+	if err := os.WriteFile(projectConfig, []byte("storage:\n    path: "+filepath.Join(root, "store")+"\nmetrics:\n    prometheus_addr: 127.0.0.1:19090\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A development config at the repository root must not shadow the project one.
+	if err := os.WriteFile(filepath.Join(root, "config.yaml"), []byte("metrics:\n    prometheus_addr: \":9090\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(root, ".mira", "agent.yaml")
+	if err := os.WriteFile(manifestPath, []byte("agent:\n    client: hermes\n    scope: project\n    wing: project-test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok := projectConfigForManifest(manifestPath)
+	if !ok || got != projectConfig {
+		t.Fatalf("projectConfigForManifest = %q, %v; want %q", got, ok, projectConfig)
+	}
+	cfg, err := loadConfigForManifest(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Metrics.PrometheusAddr != "127.0.0.1:19090" {
+		t.Fatalf("loaded %q; want the project config 127.0.0.1:19090", cfg.Metrics.PrometheusAddr)
+	}
+}
+
+func TestProjectConfigForManifestIgnoresUserScope(t *testing.T) {
+	root := t.TempDir()
+	userConfigDir := filepath.Join(root, ".config", "mira")
+	if err := os.MkdirAll(userConfigDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(userConfigDir, "agent.yaml")
+	if err := os.WriteFile(manifestPath, []byte("agent:\n    client: hermes\n    scope: user\n    wing: project-test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := projectConfigForManifest(manifestPath); ok {
+		t.Fatalf("projectConfigForManifest = %q, true; want false for a user-scope manifest", got)
 	}
 }
