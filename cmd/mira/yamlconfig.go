@@ -73,6 +73,30 @@ func yamlTag(kind yaml.Kind) string {
 	return yamlMapTag
 }
 
+// yamlMappingValue returns the value stored under key, or nil.
+func yamlMappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// yamlStringSequence returns the scalar values of a sequence node.
+func yamlStringSequence(seq *yaml.Node) []string {
+	if seq == nil || seq.Kind != yaml.SequenceNode {
+		return nil
+	}
+	values := make([]string, 0, len(seq.Content))
+	for _, item := range seq.Content {
+		if item.Kind == yaml.ScalarNode {
+			values = append(values, item.Value)
+		}
+	}
+	return values
+}
+
 // yamlCommand returns the string value stored under "command", or "".
 func yamlCommand(mapping *yaml.Node) string {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
@@ -117,15 +141,14 @@ func yamlSequenceFilter(seq *yaml.Node, keep func(*yaml.Node) bool) {
 	seq.Content = kept
 }
 
-func yamlMappingDelete(mapping *yaml.Node, key string) bool {
+func yamlMappingDelete(mapping *yaml.Node, key string) {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value != key {
 			continue
 		}
 		mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
-		return true
+		return
 	}
-	return false
 }
 
 func encodeYAMLDocument(doc *yaml.Node) ([]byte, error) {

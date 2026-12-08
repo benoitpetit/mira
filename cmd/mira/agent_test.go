@@ -748,6 +748,7 @@ func TestUserScopeInstructionAndSkillPaths(t *testing.T) {
 		{"claude-code", filepath.Join(home, ".claude", "CLAUDE.md"), filepath.Join(home, ".claude", "skills", "mira", "SKILL.md")},
 		{"opencode", filepath.Join(home, ".config", "opencode", "AGENTS.md"), filepath.Join(home, ".config", "opencode", "skills", "mira", "SKILL.md")},
 		{"pi", filepath.Join(home, ".pi", "agent", "APPEND_SYSTEM.md"), filepath.Join(home, ".pi", "agent", "skills", "mira", "SKILL.md")},
+		{"windsurf", filepath.Join(home, ".codeium", "windsurf", "memories", "global_rules.md"), filepath.Join(home, ".windsurf", "skills", "mira", "SKILL.md")},
 	}
 	for _, c := range cases {
 		if got := agentInstructionPath(c.client, root, home, "user"); got != c.instruction {
@@ -859,5 +860,88 @@ func TestUninstallRemovesOpenCodeAndPiMCPEntries(t *testing.T) {
 		if strings.Contains(string(data), `"mira"`) || !strings.Contains(string(data), `"other"`) {
 			t.Fatalf("uninstall did not remove only MIRA from %s:\n%s", path, data)
 		}
+	}
+}
+
+func TestUserScopeAgentHookCommandIsProjectAgnostic(t *testing.T) {
+	user := agentHookCommand("/bin/mira", "codex", agentbridge.EventPromptSubmit, "/project/.mira/config.yaml", "/home/ben/.config/mira/agent.yaml", true)
+	if strings.Contains(user, "--config") || strings.Contains(user, "--manifest") || strings.Contains(user, "/project") {
+		t.Fatalf("user-scope hook pins the install project: %q", user)
+	}
+	project := agentHookCommand("/bin/mira", "codex", agentbridge.EventPromptSubmit, "/project/.mira/config.yaml", "/project/.mira/agent.yaml", false)
+	if !strings.Contains(project, "--config") || !strings.Contains(project, "--manifest") {
+		t.Fatalf("project-scope hook lost its paths: %q", project)
+	}
+}
+
+func TestRemoveHermesMCPKeepsForeignMiraEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	initial := "mcp_servers:\n  mira:\n    command: /usr/local/bin/not-mira\n    args:\n      - --custom\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := removeHermesMCP(path); err != nil {
+		t.Fatal(err)
+	} else if changed {
+		t.Fatal("foreign mira entry was removed")
+	}
+	initial = "mcp_servers:\n  mira:\n    command: /bin/mira\n    args:\n      - server\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, changed, err := removeHermesMCP(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || strings.Contains(string(data), "mira:") {
+		t.Fatalf("mira entry was kept:\n%s", data)
+	}
+}
+
+func TestHermesInstallPrintsApprovalHint(t *testing.T) {
+	miraBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectDir := t.TempDir()
+	initCmd := newInitCmd()
+	initCmd.SetArgs([]string{"--dir", projectDir})
+	if err := initCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERMES_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	install := newAgentCmd()
+	var out bytes.Buffer
+	install.SetOut(&out)
+	install.SetErr(&out)
+	install.SetArgs([]string{"install", "--client", "hermes", "--mira-config", filepath.Join(projectDir, ".mira", "config.yaml"), "--mira-binary", miraBinary})
+	if err := install.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "approve") {
+		t.Fatalf("install output has no approval hint:\n%s", out.String())
+	}
+}
+
+func TestAgentEventWingUsesProjectRootFromSubdirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rootWing, err := agentinstall.ResolveProjectWing(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	if got := agentEventWing(filepath.Join(t.TempDir(), ".config", "mira", "agent.yaml")); got != rootWing {
+		t.Fatalf("wing = %q, want %q", got, rootWing)
 	}
 }

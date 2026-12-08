@@ -479,7 +479,7 @@ func agentInstructionPath(client, projectRoot, home, scope string) string {
 		return filepath.Join(projectRoot, "CLAUDE.md")
 	case clientWindsurf:
 		if user {
-			return filepath.Join(home, ".windsurf", "rules", "mira.md")
+			return filepath.Join(home, ".codeium", "windsurf", "memories", "global_rules.md")
 		}
 		return filepath.Join(projectRoot, ".windsurf", "rules", "mira.md")
 	case agentClientCursor:
@@ -839,9 +839,11 @@ func removeHermesMCP(path string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	servers := root.Content[serversIndex]
-	if !yamlMappingDelete(servers, commandMira) {
+	entry := yamlMappingValue(servers, commandMira)
+	if entry == nil || !isMIRAServerEntry(entry) {
 		return nil, false, nil
 	}
+	yamlMappingDelete(servers, commandMira)
 	if len(servers.Content) == 0 {
 		yamlMappingDelete(root, "mcp_servers")
 	}
@@ -1044,6 +1046,34 @@ func hermesAgentHookCommand(binaryPath, event string) string {
 		shellQuote(binaryPath), commandAgent, "event",
 		"--client", agentClientHermes, "--event", event,
 	}, " ")
+}
+
+// agentHookCommand builds a lifecycle hook command. User-scope hooks are
+// project-agnostic: config and manifest are resolved from the session cwd.
+func agentHookCommand(binaryPath, client, event, miraConfig, manifestPath string, userScope bool) string {
+	parts := []string{shellQuote(binaryPath)}
+	if !userScope {
+		parts = append(parts, flagConfig, shellQuote(miraConfig))
+	}
+	parts = append(parts, commandAgent, "event", "--client", shellQuote(client), "--event", shellQuote(event))
+	if !userScope {
+		parts = append(parts, "--manifest", shellQuote(manifestPath))
+	}
+	return strings.Join(parts, " ")
+}
+
+// isMIRAServerEntry reports whether an MCP entry is one MIRA wrote: the
+// server argv with or without an explicit config path.
+func isMIRAServerEntry(entry *yaml.Node) bool {
+	args := yamlStringSequence(yamlMappingValue(entry, mcpConfigArgsField))
+	switch len(args) {
+	case 1:
+		return args[0] == commandServer
+	case 3:
+		return args[0] == flagConfig && args[2] == commandServer
+	default:
+		return false
+	}
 }
 
 type hermesHookSpec struct {
@@ -1403,7 +1433,7 @@ func installAgentHooks(cmd *cobra.Command, client, home string, options agentIns
 	}
 	manifestPath := options.ManifestPath
 	commandFor := func(event string) string {
-		return strings.Join([]string{shellQuote(options.BinaryPath), flagConfig, shellQuote(options.MiraConfig), "agent event --client", shellQuote(client), "--event", shellQuote(event), "--manifest", shellQuote(manifestPath)}, " ")
+		return agentHookCommand(options.BinaryPath, client, event, options.MiraConfig, manifestPath, options.Scope == agentinstall.ScopeUser)
 	}
 	includeAssistant := options.Policy == string(agentinstall.PolicyComplete)
 	path := resolvedAgentHookPath(client, options, home)
@@ -1453,7 +1483,13 @@ func installAgentHooks(cmd *cobra.Command, client, home string, options agentIns
 		fmt.Fprintf(cmd.OutOrStdout(), "Would write %s:\n%s", path, redactedSetupPreview(data))
 		return nil
 	}
-	return writeAgentFile(path, data, 0o600)
+	if err := writeAgentFile(path, data, 0o600); err != nil {
+		return err
+	}
+	if client == agentClientHermes {
+		fmt.Fprintf(cmd.OutOrStdout(), "Hermes must approve the MIRA hooks before they run (approve them at the next Hermes start or set hooks_auto_accept); check them with: mira agent doctor\n")
+	}
+	return nil
 }
 
 func configureWindsurfAgentHooks(path, promptCommand string, includeAssistant bool, assistantCommand string) ([]byte, error) {
@@ -1587,11 +1623,25 @@ func agentEventWing(manifestPath string) string {
 	if err != nil {
 		return ""
 	}
-	wing, err := agentinstall.ResolveProjectWing(cwd)
+	wing, err := agentinstall.ResolveProjectWing(projectRootForWing(cwd))
 	if err != nil {
 		return ""
 	}
 	return wing
+}
+
+// projectRootForWing stabilizes the wing across subdirectories: nearest MIRA
+// project first, then the git top level, then the directory itself.
+func projectRootForWing(dir string) string {
+	if root, ok := config.FindProjectMiraDir(dir); ok {
+		return root
+	}
+	if out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
+		if root := strings.TrimSpace(string(out)); root != "" {
+			return root
+		}
+	}
+	return dir
 }
 
 func forwardAgentEvent(ctx context.Context, client *daemon.Client, event agentbridge.Event) agentbridge.Result {
