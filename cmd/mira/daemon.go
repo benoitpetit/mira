@@ -41,8 +41,8 @@ embedding model and live vector index for all MCP clients and hooks.`,
   mira daemon status
   mira daemon stop`}
 	cmd.AddCommand(&cobra.Command{
-		Use:   "start",
-		Short: "Start the project-local MIRA daemon",
+		Use:     "start",
+		Short:   "Start the project-local MIRA daemon",
 		Example: `  mira daemon start`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig()
@@ -59,8 +59,8 @@ embedding model and live vector index for all MCP clients and hooks.`,
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use:   commandStatus,
-		Short: "Show whether the project-local MIRA daemon is running",
+		Use:     commandStatus,
+		Short:   "Show whether the project-local MIRA daemon is running",
 		Example: `  mira daemon status`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig()
@@ -92,8 +92,8 @@ embedding model and live vector index for all MCP clients and hooks.`,
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use:   "stop",
-		Short: "Stop the project-local MIRA daemon",
+		Use:     "stop",
+		Short:   "Stop the project-local MIRA daemon",
 		Example: `  mira daemon stop`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig()

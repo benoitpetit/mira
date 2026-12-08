@@ -15,12 +15,12 @@ import (
 
 	"github.com/benoitpetit/mira/internal/agentinstall"
 	"github.com/benoitpetit/mira/internal/config"
-	"github.com/spf13/cobra"
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/security"
 	"github.com/benoitpetit/mira/internal/testsupport"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/pelletier/go-toml/v2"
+	"github.com/spf13/cobra"
 )
 
 func TestInitCreatesProjectLocalConfiguration(t *testing.T) {

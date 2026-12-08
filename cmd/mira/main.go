@@ -73,7 +73,7 @@ var commandGroups = map[string]string{
 	"server": groupStart, "daemon": groupStart,
 	"store": groupMemory, "query": groupMemory, "delete": groupMemory,
 	"export": groupMemory, "import": groupMemory, "ingest": groupMemory,
-	"gc": groupMemory,
+	"gc":     groupMemory,
 	"doctor": groupMaintenance, "status": groupMaintenance,
 	"config": groupMaintenance, "migrate": groupMaintenance,
 	"reindex": groupMaintenance, "reembed": groupMaintenance,
@@ -1459,7 +1459,7 @@ func newQueryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "query",
 		Short: "Run a one-shot memory recall query",
-		Long: `Encodes the query, searches the vector index, and prints selected memories.`,
+		Long:  `Encodes the query, searches the vector index, and prints selected memories.`,
 		Example: `  mira query -q "Which database was chosen?"
   mira query -q "API design decisions" --wing backend-team --budget 4000
   mira query -q "latest session notes" --wing project --json`,
@@ -1558,7 +1558,7 @@ func newStoreCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "store",
 		Short: "Store a single memory from the command line",
-		Long: `Encodes and stores a memory without launching the MCP server.`,
+		Long:  `Encodes and stores a memory without launching the MCP server.`,
 		Example: `  mira store --content "PostgreSQL chosen for primary DB" --wing backend-team
   mira store --content "Prefer REST over gRPC for public APIs" -w arch --type decision
   mira store --content "User prefers French" --global --type preference

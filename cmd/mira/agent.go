@@ -88,8 +88,8 @@ recorded in .mira/agent.yaml.`,
 func newAgentStatusCmd() *cobra.Command {
 	var manifestPath string
 	cmd := &cobra.Command{
-		Use:   commandStatus,
-		Short: "Show the installed MIRA agent integration",
+		Use:     commandStatus,
+		Short:   "Show the installed MIRA agent integration",
 		Example: `  mira agent status`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
@@ -111,8 +111,8 @@ func newAgentStatusCmd() *cobra.Command {
 func newAgentDoctorCmd() *cobra.Command {
 	var manifestPath string
 	cmd := &cobra.Command{
-		Use:   commandDoctor,
-		Short: "Check the installed MIRA agent integration",
+		Use:     commandDoctor,
+		Short:   "Check the installed MIRA agent integration",
 		Example: `  mira agent doctor`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := resolveAgentManifest(manifestPath)
@@ -974,35 +974,32 @@ func configurePiMCP(path, binaryPath, miraConfigPath string, force bool) ([]byte
 }
 
 func configureHermesMCP(path, binaryPath, miraConfigPath string, force bool) ([]byte, error) {
-	settings := make(map[string]any)
-	raw, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read Hermes config %q: %w", path, err)
-	}
-	if err == nil && len(raw) > 0 {
-		if err := yaml.Unmarshal(raw, &settings); err != nil {
-			return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
-		}
-	}
-	servers, ok := settings["mcp_servers"].(map[string]any)
-	if !ok {
-		if _, exists := settings["mcp_servers"]; exists {
-			return nil, fmt.Errorf("invalid Hermes configuration %q: mcp_servers must be a YAML mapping", path)
-		}
-		servers = make(map[string]any)
-	}
-	if existing, ok := servers[commandMira].(map[string]any); ok && !force {
-		if command, _ := existing["command"].(string); command != "" && command != binaryPath {
-			return nil, fmt.Errorf("a different MIRA server is already configured in Hermes %q; use --force to replace it", path)
-		}
-	}
-	servers[commandMira] = map[string]any{mcpConfigCommandField: binaryPath, mcpConfigArgsField: []string{flagConfig, miraConfigPath, commandServer}}
-	settings["mcp_servers"] = servers
-	data, err := yaml.Marshal(settings)
+	doc, err := loadYAMLDocument(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
 	}
-	return data, nil
+	servers, err := yamlChild(yamlRootMapping(doc), "mcp_servers", yaml.MappingNode)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
+	}
+	entry, err := yamlChild(servers, commandMira, yaml.MappingNode)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
+	}
+	if command := yamlScalar(entry, mcpConfigCommandField); command != "" && command != binaryPath && !force {
+		return nil, fmt.Errorf("a different MIRA server is already configured in Hermes %q; use --force to replace it", path)
+	}
+	command, err := yamlChild(entry, mcpConfigCommandField, yaml.ScalarNode)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
+	}
+	setYAMLScalar(command, binaryPath)
+	args, err := yamlChild(entry, mcpConfigArgsField, yaml.SequenceNode)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Hermes configuration %q: %w", path, err)
+	}
+	setYAMLSequence(args, []string{flagConfig, miraConfigPath, commandServer})
+	return encodeYAMLDocument(doc)
 }
 
 func installAgentHooks(cmd *cobra.Command, client, home string, options agentInstallOptions) error {
