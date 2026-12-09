@@ -41,3 +41,17 @@ func TestNativeSkillWithoutWing(t *testing.T) {
 		t.Fatalf("project skill lost its wing:\n%s", project)
 	}
 }
+
+func TestNativeSkillDefaultsAgentSavedMemoryToEnglish(t *testing.T) {
+	skill := NativeSkill("api")
+	for _, want := range []string{
+		"write the memory content in English by default",
+		"soul/identity entry yourself",
+		"explicitly asks to save a memory or soul entry in another language",
+		"content captured automatically by MIRA keeps its original language",
+	} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("skill missing %q", want)
+		}
+	}
+}

@@ -685,6 +685,19 @@ func TestUserScopeArtifactsAreProjectAgnostic(t *testing.T) {
 	}
 }
 
+func TestAgentManagedInstructionsDefaultsAgentSavedMemoryToEnglish(t *testing.T) {
+	body := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeProject, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml")
+	for _, want := range []string{
+		"write the memory content in English by default",
+		"explicitly asks to save it in another language",
+		"Content captured automatically by MIRA keeps its original language.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("managed instructions missing %q", want)
+		}
+	}
+}
+
 func TestHermesArtifactPaths(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))

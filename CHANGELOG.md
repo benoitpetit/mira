@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Hook capture now uses the explicit assessment and persists the decision metrics instead of relying on a hidden classifier verdict. Full mode still captures substantive content with an expiry for transient items.
 - The agent bridge passes `recall.min_chars` alongside `min_score` and falls back to the unthresholded path only when both are zero; the eval set includes uncertain decisions and negation-aware constraints/preferences.
+- Agent-saved memory and soul/identity entries default to English, with an explicit user-language override; automatically captured content keeps its original language.
 - Soul recall is skipped when no soul snapshot exists and its budget is capped; assistant observations are limited by minimum length and interval unless explicitly configured.
 
 ### Fixed

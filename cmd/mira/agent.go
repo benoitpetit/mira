@@ -580,6 +580,8 @@ At the beginning of every substantive task, consult the MIRA memory tools with t
 
 When the user expresses a durable project fact, decision, preference, constraint, or recurring working pattern, store it in MIRA through the available tools without waiting for an explicit “remember this” request. Do not store transient chatter, credentials, tokens, private keys, cookies, or other secrets.
 
+When you store a memory or soul/identity entry yourself, write the memory content in English by default. If the user explicitly asks to save it in another language, use that language instead. Preserve code, identifiers, file paths, commands, numbers, dates, and exact quotes; do not translate those. Content captured automatically by MIRA keeps its original language.
+
 Keep user and assistant roles distinct. Assistant style and identity observations are evidence only; never apply a normative trait from a single observation. %s
 
 MIRA event integration is local and fail-open. If memory is unavailable, continue the task normally and do not invent remembered context.`, details))
