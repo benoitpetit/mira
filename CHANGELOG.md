@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mira agent status`, `doctor` and `event` select a manifest for the requested client; when the nearest project manifest belongs to another client they fall back to a matching user-scope manifest instead of failing or acting on the wrong integration.
 - `mira agent doctor` warns when only a user-scope manifest is available instead of failing a valid user install.
 - `mira agent status` and `doctor` default to `--client auto` behavior: they prefer an active hook integration in Hermes-marked projects, accept `--client auto`, and use one consistent user-scope warning. An explicit `--manifest` remains authoritative.
+- Windows CI tests now use per-test temporary directories and the platform user-config path, so the agent hook/manifest tests run on Windows instead of assuming `/tmp` and `~/.config`.
 
 ### Benchmarks
 - Synthetic recall quality: Recall@5/10/20 = 1.000, MRR = 0.917 and nDCG@10 = 0.905 over 6 queries and 5 repetitions on the fixed 20-memory fixture.

@@ -585,11 +585,7 @@ func TestUserManifestInMiraDirIsNotProjectManifest(t *testing.T) {
 }
 
 func TestAgentEventReturnsEmptyOnClientMismatch(t *testing.T) {
-	base, err := os.MkdirTemp("/tmp", "mira-client-mismatch-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := t.TempDir()
 	t.Chdir(base)
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
@@ -809,11 +805,7 @@ func TestAgentEventWithoutManifestIsSilentNoOp(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	// Keep the cwd outside any ancestor .mira project (the development home
 	// itself has one), otherwise the test would resolve an unrelated manifest.
-	base, err := os.MkdirTemp("/tmp", "mira-no-manifest-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := t.TempDir()
 	t.Chdir(base)
 	cmd := newAgentEventCmd()
 	var out bytes.Buffer
@@ -1050,10 +1042,13 @@ func TestAgentInstallHermesUserWritesGlobalGenericSkill(t *testing.T) {
 	if !strings.Contains(text, "current project's wing") {
 		t.Fatalf("global Hermes skill is not project-agnostic:\n%s", text)
 	}
-	manifestPath := filepath.Join(home, ".config", "mira", "agent.yaml")
+	manifestPath, err := userAgentManifestPath()
+	if err != nil {
+		t.Fatal(err)
+	}
 	manifest, err := agentinstall.LoadManifest(manifestPath)
 	if err != nil {
-		t.Fatalf("load user manifest: %v", err)
+		t.Fatalf("load user manifest %s: %v", manifestPath, err)
 	}
 	if manifest.Client != "hermes" || manifest.Scope != agentinstall.ScopeUser {
 		t.Fatalf("user manifest = %s/%s; want hermes/user", manifest.Client, manifest.Scope)
