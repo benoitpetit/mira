@@ -1,0 +1,617 @@
+{
+  "schema_version": "1",
+  "benchmark": {
+    "name": "mira-public",
+    "version": "1.0.0"
+  },
+  "run": {
+    "id": "20261209T225908.897492171Z",
+    "started_at_utc": "2026-12-09T22:59:08.897492171Z",
+    "track": "all"
+  },
+  "source": {
+    "commit": "da209372a0051fc77bd085d22a403587c722fd68",
+    "dirty": false,
+    "binary_sha256": "76bf66c1f5baf986dd76bd501612f992d7cf6458a62c83ad04133ca461cdf149"
+  },
+  "dataset": {
+    "name": "mira-synthetic",
+    "version": "1.0.0",
+    "sha256": "2202fb02f9154531a811e227773bba5df328b7203700adbb9d7688f795c2d396",
+    "seed": 42,
+    "memory_count": 20,
+    "query_count": 6,
+    "judgment_count": 8
+  },
+  "environment": {
+    "mira_version": "0.9.4",
+    "go_version": "go1.27.3",
+    "os": "linux",
+    "arch": "amd64",
+    "host": "elite",
+    "cpu_model": "AMD Ryzen 5 7535U with Radeon Graphics",
+    "logical_cpus": 12,
+    "gomaxprocs": 12,
+    "build_tags": [
+      "fts5"
+    ],
+    "storage_backend": "sqlite",
+    "database_version": "3.53.3"
+  },
+  "model": {
+    "name": "sentence-transformers/all-MiniLM-L6-v2",
+    "revision": "c21050a7ef692090620a6d037dd736908f9c7cf6",
+    "sha256": "d3ca8e9a40bf6d71b224b46079c23688e84bb770201d8006892db5835f558f4a"
+  },
+  "protocol": {
+    "warmups": 2,
+    "repetitions": 5,
+    "concurrency": 1,
+    "setup_excluded": true
+  },
+  "quality": {
+    "status": "available",
+    "query_count": 6,
+    "failed_queries": 0,
+    "metrics": {
+      "recall_at_5": 1,
+      "recall_at_10": 1,
+      "recall_at_20": 1,
+      "mrr": 0.9166666666666666,
+      "ndcg_at_10": 0.9046062224269941
+    },
+    "results": [
+      {
+        "query_id": "q-address",
+        "ranked_ids": [
+          "m-apartment",
+          "m-desk"
+        ],
+        "metrics": {
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "recall_at_20": 1,
+          "mrr": 1,
+          "ndcg_at_10": 1
+        },
+        "selected_memory_count": 2,
+        "estimated_tokens": 33,
+        "latency_samples_ms": [
+          1.535801,
+          1.395604,
+          1.667972,
+          1.676168,
+          1.625838
+        ]
+      },
+      {
+        "query_id": "q-desk-paraphrase",
+        "ranked_ids": [
+          "m-desk",
+          "m-apartment"
+        ],
+        "metrics": {
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "recall_at_20": 1,
+          "mrr": 1,
+          "ndcg_at_10": 1
+        },
+        "selected_memory_count": 2,
+        "estimated_tokens": 33,
+        "latency_samples_ms": [
+          1.880521,
+          1.952784,
+          1.826154,
+          1.861254,
+          1.78823
+        ]
+      },
+      {
+        "query_id": "q-coffee-update",
+        "ranked_ids": [
+          "m-coffee-old",
+          "m-coffee-new"
+        ],
+        "metrics": {
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "recall_at_20": 1,
+          "mrr": 0.5,
+          "ndcg_at_10": 0.6309297535714574
+        },
+        "selected_memory_count": 2,
+        "estimated_tokens": 30,
+        "latency_samples_ms": [
+          1.805503,
+          1.834771,
+          1.607012,
+          1.491985,
+          1.517685
+        ]
+      },
+      {
+        "query_id": "q-turin-dates",
+        "ranked_ids": [
+          "m-trip-train",
+          "m-trip-hotel"
+        ],
+        "metrics": {
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "recall_at_20": 1,
+          "mrr": 1,
+          "ndcg_at_10": 0.7967075809905069
+        },
+        "selected_memory_count": 2,
+        "estimated_tokens": 36,
+        "latency_samples_ms": [
+          2.843772,
+          2.257605,
+          1.897815,
+          1.726587,
+          2.22459
+        ]
+      },
+      {
+        "query_id": "q-atlas-owner",
+        "ranked_ids": [
+          "m-project-owner",
+          "m-project-date"
+        ],
+        "metrics": {
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "recall_at_20": 1,
+          "mrr": 1,
+          "ndcg_at_10": 1
+        },
+        "selected_memory_count": 2,
+        "estimated_tokens": 27,
+        "latency_samples_ms": [
+          2.121506,
+          2.16351,
+          1.507415,
+          1.47962,
+          1.687771
+        ]
+      },
+      {
+        "query_id": "q-atlas-review",
+        "ranked_ids": [
+          "m-project-date",
+          "m-project-owner"
+        ],
+        "metrics": {
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "recall_at_20": 1,
+          "mrr": 1,
+          "ndcg_at_10": 1
+        },
+        "selected_memory_count": 2,
+        "estimated_tokens": 27,
+        "latency_samples_ms": [
+          1.974486,
+          1.820714,
+          1.816876,
+          1.622642,
+          1.619917
+        ]
+      }
+    ]
+  },
+  "need_utility": {
+    "status": "unavailable",
+    "unavailable_reason": "dataset has no need-type, causal-chain, or contradiction annotations",
+    "scenario_count": 0,
+    "need_type_accuracy": 0,
+    "multi_hop_completeness": 0,
+    "contradiction_visibility": 0,
+    "useful_hits": 0,
+    "cost_per_useful_hit": 0
+  },
+  "performance": {
+    "status": "available",
+    "backend": "sqlite",
+    "concurrency": 1,
+    "cases": [
+      {
+        "name": "sqlite_fixture_setup_100",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 1,
+        "samples": [
+          48.169038
+        ],
+        "summary": {
+          "p50": 48.169038,
+          "p95": 48.169038,
+          "p99": 48.169038,
+          "median": 48.169038,
+          "spread": 0
+        }
+      },
+      {
+        "name": "hnsw_rebuild_100",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          18.395472,
+          17.865817,
+          17.133081,
+          17.82696,
+          17.007643
+        ],
+        "summary": {
+          "p50": 17.82696,
+          "p95": 18.289541,
+          "p99": 18.374285800000003,
+          "median": 17.82696,
+          "spread": 1.387829
+        }
+      },
+      {
+        "name": "hnsw_warm_search_100",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          0.288329,
+          0.282909,
+          0.301796,
+          0.291916,
+          0.300192
+        ],
+        "summary": {
+          "p50": 0.291916,
+          "p95": 0.3014752,
+          "p99": 0.30173184000000003,
+          "median": 0.291916,
+          "spread": 0.018886999999999987
+        }
+      },
+      {
+        "name": "sql_fallback_search_100",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          1.408399,
+          1.835121,
+          1.923666,
+          1.734533,
+          2.09789
+        ],
+        "summary": {
+          "p50": 1.835121,
+          "p95": 2.0630452,
+          "p99": 2.09092104,
+          "median": 1.835121,
+          "spread": 0.6894910000000001
+        }
+      },
+      {
+        "name": "mira_fixture_setup_100",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 1,
+        "samples": [
+          2845.970198
+        ],
+        "summary": {
+          "p50": 2845.970198,
+          "p95": 2845.970198,
+          "p99": 2845.970198,
+          "median": 2845.970198,
+          "spread": 0
+        }
+      },
+      {
+        "name": "mira_hnsw_rebuild_100",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          41.79519,
+          42.022498,
+          42.078568,
+          44.630444,
+          41.84148
+        ],
+        "summary": {
+          "p50": 42.022498,
+          "p95": 44.1200688,
+          "p99": 44.528368959999995,
+          "median": 42.022498,
+          "spread": 2.835253999999999
+        }
+      },
+      {
+        "name": "sqlite_full_recall_100",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          13.891223,
+          13.837929,
+          13.713542,
+          14.04166,
+          14.425638
+        ],
+        "summary": {
+          "p50": 13.891223,
+          "p95": 14.348842399999999,
+          "p99": 14.41027888,
+          "median": 13.891223,
+          "spread": 0.712095999999999
+        }
+      },
+      {
+        "name": "sqlite_fixture_setup_1000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 1,
+        "samples": [
+          160.635321
+        ],
+        "summary": {
+          "p50": 160.635321,
+          "p95": 160.635321,
+          "p99": 160.635321,
+          "median": 160.635321,
+          "spread": 0
+        }
+      },
+      {
+        "name": "hnsw_rebuild_1000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          368.605913,
+          342.342685,
+          323.034853,
+          291.146633,
+          356.88388
+        ],
+        "summary": {
+          "p50": 342.342685,
+          "p95": 366.2615064,
+          "p99": 368.13703168,
+          "median": 342.342685,
+          "spread": 77.45927999999998
+        }
+      },
+      {
+        "name": "hnsw_warm_search_1000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          0.608681,
+          0.613711,
+          0.482161,
+          0.418836,
+          0.36992
+        ],
+        "summary": {
+          "p50": 0.482161,
+          "p95": 0.612705,
+          "p99": 0.6135098,
+          "median": 0.482161,
+          "spread": 0.24379099999999998
+        }
+      },
+      {
+        "name": "sql_fallback_search_1000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          1.699895,
+          1.653573,
+          1.791906,
+          1.752378,
+          1.816505
+        ],
+        "summary": {
+          "p50": 1.752378,
+          "p95": 1.8115852000000001,
+          "p99": 1.8155210400000001,
+          "median": 1.752378,
+          "spread": 0.16293200000000008
+        }
+      },
+      {
+        "name": "mira_fixture_setup_1000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 1,
+        "samples": [
+          30804.156313
+        ],
+        "summary": {
+          "p50": 30804.156313,
+          "p95": 30804.156313,
+          "p99": 30804.156313,
+          "median": 30804.156313,
+          "spread": 0
+        }
+      },
+      {
+        "name": "mira_hnsw_rebuild_1000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          981.485662,
+          891.789135,
+          954.54626,
+          924.489816,
+          908.63153
+        ],
+        "summary": {
+          "p50": 924.489816,
+          "p95": 976.0977816000001,
+          "p99": 980.4080859200001,
+          "median": 924.489816,
+          "spread": 89.69652700000006
+        }
+      },
+      {
+        "name": "sqlite_full_recall_1000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          78.335468,
+          82.170707,
+          74.995266,
+          75.871355,
+          82.950725
+        ],
+        "summary": {
+          "p50": 78.335468,
+          "p95": 82.7947214,
+          "p99": 82.91952428,
+          "median": 78.335468,
+          "spread": 7.955459000000005
+        }
+      },
+      {
+        "name": "sqlite_fixture_setup_10000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 1,
+        "samples": [
+          1086.534286
+        ],
+        "summary": {
+          "p50": 1086.534286,
+          "p95": 1086.534286,
+          "p99": 1086.534286,
+          "median": 1086.534286,
+          "spread": 0
+        }
+      },
+      {
+        "name": "hnsw_rebuild_10000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          3177.738764,
+          3283.462767,
+          3190.670098,
+          3273.421897,
+          3447.50943
+        ],
+        "summary": {
+          "p50": 3273.421897,
+          "p95": 3414.7000974000002,
+          "p99": 3440.94756348,
+          "median": 3273.421897,
+          "spread": 269.7706659999999
+        }
+      },
+      {
+        "name": "hnsw_warm_search_10000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          0.414789,
+          0.391432,
+          0.402545,
+          0.378807,
+          0.38536
+        ],
+        "summary": {
+          "p50": 0.391432,
+          "p95": 0.4123402,
+          "p99": 0.41429924,
+          "median": 0.391432,
+          "spread": 0.035982000000000014
+        }
+      },
+      {
+        "name": "sql_fallback_search_10000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          1.599086,
+          1.617873,
+          1.548346,
+          1.54522,
+          1.45439
+        ],
+        "summary": {
+          "p50": 1.548346,
+          "p95": 1.6141155999999999,
+          "p99": 1.61712152,
+          "median": 1.548346,
+          "spread": 0.16348299999999982
+        }
+      },
+      {
+        "name": "mira_fixture_setup_10000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 1,
+        "samples": [
+          469619.883346
+        ],
+        "summary": {
+          "p50": 469619.883346,
+          "p95": 469619.883346,
+          "p99": 469619.883346,
+          "median": 469619.883346,
+          "spread": 0
+        }
+      },
+      {
+        "name": "mira_hnsw_rebuild_10000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          15652.835449,
+          12983.417049,
+          12525.326709,
+          12380.932005,
+          13054.793783
+        ],
+        "summary": {
+          "p50": 12983.417049,
+          "p95": 15133.2271158,
+          "p99": 15548.91378236,
+          "median": 12983.417049,
+          "spread": 3271.9034439999996
+        }
+      },
+      {
+        "name": "sqlite_full_recall_10000",
+        "status": "available",
+        "unit": "ms",
+        "repetitions": 5,
+        "samples": [
+          376.987772,
+          360.483245,
+          350.656598,
+          358.877429,
+          358.67587
+        ],
+        "summary": {
+          "p50": 358.877429,
+          "p95": 373.68686660000003,
+          "p99": 376.32759092000003,
+          "median": 358.877429,
+          "spread": 26.331174000000033
+        }
+      }
+    ]
+  }
+}

@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mira agent doctor` warns when only a user-scope manifest is available instead of failing a valid user install.
 - `mira agent status` and `doctor` default to `--client auto` behavior: they prefer an active hook integration in Hermes-marked projects, accept `--client auto`, and use one consistent user-scope warning. An explicit `--manifest` remains authoritative.
 
+### Benchmarks
+- Synthetic recall quality: Recall@5/10/20 = 1.000, MRR = 0.917 and nDCG@10 = 0.905 over 6 queries and 5 repetitions on the fixed 20-memory fixture.
+- Performance track at 100/1000/10000 memories: SQLite fixture setup, HNSW rebuild, warm HNSW search, SQL fallback and full MIRA recall. At 10,000 memories, the single fixture-ingestion observation is 469.6 s, HNSW rebuild p50 is 12.98 s, and full recall p50 is 358.9 ms; warm HNSW search p50 is 0.39 ms. The combined report and both tracks are published on the benchmark site.
+
 ## [0.9.3] - 2026-12-08
 
 ### Added
