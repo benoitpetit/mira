@@ -68,7 +68,7 @@ var (
 	captureFixRE           = regexp.MustCompile(`(?i)(?:\bfixed\b|\bfixes\b|\bfixing\b|\bresolved\b|\bresolves\b|\bcorrigé\b|\bcorrige\b|\bpatché\b|\bmigration (?:terminée|validée|ok)\b|\bimplemented\b|\bimplements\b|\bremplacé\b|\bremplace\b)`)
 	captureFactRE          = regexp.MustCompile(`(?i)(?:\bthe (?:system|project|service|api|database|repo|codebase) (?:uses|requires|keeps|is configured to)\b|\bconfigured to\b|le (?:système|projet|service|api|base de données|dépôt) (?:utilise|requiert|est configuré)|configuré pour)`)
 	captureWorkflowRE      = regexp.MustCompile(`(?i)(?:\bhow to\b|\bworkflow\b|\bprocédure\b|\bétapes?\b|\bcommande\b|\bscript\b|\bconfigurer\b|\bsetup\b|\bguide\b)`)
-	captureHypothesisRE    = regexp.MustCompile(`(?i)(?:\bif\b|\bmaybe\b|\bperhaps\b|\bpossibly\b|\bcould\b|\bmight\b|\bwhat if\b|\bhypothèse\b|peut-être|s'il|si on|à considérer|à voir|possible)`)
+	captureHypothesisRE    = regexp.MustCompile(`(?i)(?:\bif\b|\bmaybe\b|\bperhaps\b|\bpossibly\b|\bcould\b|\bmight\b|\bwhat if\b|\bhypothèse\b|\bi think\b|\bi reckon\b|\bprobably\b|\blikely\b|peut-être|s'il|si on|à considérer|à voir|possible)`)
 	captureQuestionStartRE = regexp.MustCompile(`(?i)^\s*(?:what|why|how|when|where|who|which|should|can|could|would|do|does|is|are|peux[\s-]*tu|peux[\s-]*vous|qu'?est[-\s]*(?:ce|comment|pourquoi|quand|où|qui|que)|comment|pourquoi|quand|où|qui|que)`)
 	captureRequestRE       = regexp.MustCompile(`(?i)(?:\bplease\b|\bcan you\b|\bcould you\b|\bwould you\b|\bgive me\b|\bsummarize\b|\bexplain\b|\bshow me\b|\bhelp me\b|\bhow do i\b|\bwhat do you think\b)`)
 	captureNoiseRE         = regexp.MustCompile(`(?i)(\bc'est (?:un |une )?(?:test|fake|lorem ipsum|juste pour tester|for (?:a )?testing)\b|ignore (?:this|previous|ceci|ce message)\b|do not store\b)`)
@@ -190,6 +190,11 @@ func AssessCapture(raw, role string, policy CapturePolicy) (CaptureAssessment, s
 		confidence += 0.03
 	}
 	confidence += captureSpecificity(content)
+	if hasNegation && (typeName == "constraint" || typeName == "preference") {
+		// Negation strengthens an explicit constraint/preference; it is also
+		// recorded in the signals for auditability.
+		confidence += 0.03
+	}
 	if redacted {
 		signals = append(signals, "redacted")
 	}

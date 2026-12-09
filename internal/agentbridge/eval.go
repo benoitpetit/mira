@@ -20,36 +20,36 @@ type CaptureEvalCase struct {
 
 // CaptureEvalCaseResult is the observed outcome for one fixture.
 type CaptureEvalCaseResult struct {
-	Name             string
-	ExpectedAction   string
-	ActualAction     string
-	ExpectedType     string
-	ActualType       string
-	ExpectedProposal bool
-	ActualProposal   bool
-	Confidence       float64
-	TTLHours         int
-	Reason           string
-	Stored           bool
-	Correct          bool
+	Name             string  `json:"name"`
+	ExpectedAction   string  `json:"expected_action"`
+	ActualAction     string  `json:"actual_action"`
+	ExpectedType     string  `json:"expected_type"`
+	ActualType       string  `json:"actual_type"`
+	ExpectedProposal bool    `json:"expected_proposed"`
+	ActualProposal   bool    `json:"actual_proposed"`
+	Confidence       float64 `json:"confidence"`
+	TTLHours         int     `json:"ttl_hours"`
+	Reason           string  `json:"reason"`
+	Stored           bool    `json:"stored"`
+	Correct          bool    `json:"correct"`
 }
 
 // CaptureEvalResult is the aggregate output of the capture evaluation. It is
 // intentionally explicit: a human or CI can read the counts without inferring
 // them from a pass/fail flag.
 type CaptureEvalResult struct {
-	Total             int
-	Correct           int
-	FalsePositives    int // stored/proposed when the expected action was skip
-	FalseNegatives    int // skip when the expected action was store/propose
-	DurableTotal      int
-	DurableCorrect    int
-	ProposedTotal     int
-	ProposedCorrect   int
-	SkippedTotal      int
-	SkippedCorrect    int
-	AverageConfidence float64
-	Cases             []CaptureEvalCaseResult
+	Total             int                     `json:"total"`
+	Correct           int                     `json:"correct"`
+	FalsePositives    int                     `json:"false_positives"`
+	FalseNegatives    int                     `json:"false_negatives"`
+	DurableTotal      int                     `json:"durable_total"`
+	DurableCorrect    int                     `json:"durable_correct"`
+	ProposedTotal     int                     `json:"proposed_total"`
+	ProposedCorrect   int                     `json:"proposed_correct"`
+	SkippedTotal      int                     `json:"skipped_total"`
+	SkippedCorrect    int                     `json:"skipped_correct"`
+	AverageConfidence float64                 `json:"average_confidence"`
+	Cases             []CaptureEvalCaseResult `json:"cases"`
 }
 
 // CaptureEvalFixtures are kept in sync with the decision rules in
@@ -71,6 +71,7 @@ var CaptureEvalFixtures = []CaptureEvalCase{
 	{Name: "redacted transient", Content: "Please remember the API token sk-abc123def456ghi789 for the deploy.", Role: RoleUser, WantAction: CaptureActionSkip},
 	{Name: "full request", Content: "Please summarize this file in three bullets.", Role: RoleUser, Full: true, WantAction: CaptureActionStoreTransient, WantType: "transient", WantProposed: false},
 	{Name: "maybe", Content: "Maybe we should use a cache.", Role: RoleUser, WantAction: CaptureActionStoreTransient, WantProposed: true, WantType: "transient"},
+	{Name: "uncertain decision", Content: "I think we decided to use PostgreSQL, but we should confirm.", Role: RoleUser, WantAction: CaptureActionStoreTransient, WantProposed: true, WantType: "decision"},
 	{Name: "ack", Content: "Ok.", Role: RoleUser, WantAction: CaptureActionSkip},
 }
 

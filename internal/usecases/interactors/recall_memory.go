@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/benoitpetit/mira/internal/domain/entities"
 	"github.com/benoitpetit/mira/internal/domain/valueobjects"
@@ -43,6 +44,9 @@ type RecallMemoryInput struct {
 	// MinScore is an optional absolute relevance floor. Zero preserves the
 	// historical behavior (only the existing dynamic/pruning guard applies).
 	MinScore float64
+	// MinChars is an optional minimum rendered-size floor. Zero preserves the
+	// historical behavior and disables the length guard.
+	MinChars int
 	// At selects the temporal view for historical recall. Nil preserves current-time behavior.
 	At *time.Time
 	// TracePools opts into a local-only diagnostic trace of the ordered pool
@@ -682,15 +686,7 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	// the allocation order.
 	sortSelectedMemoriesByScore(selected)
 
-	if input.MinScore > 0 {
-		filtered := selected[:0]
-		for _, memory := range selected {
-			if memory != nil && memory.Confidence >= input.MinScore {
-				filtered = append(filtered, memory)
-			}
-		}
-		selected = filtered
-	}
+	selected = filterSelectedMemories(selected, input.MinScore, input.MinChars)
 
 	totalTokens := 0
 	for _, s := range selected {
@@ -785,6 +781,26 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 		output.PoolDiagnostics = diagnostics
 	}
 	return output, nil
+}
+
+// filterSelectedMemories applies the optional absolute score and rendered-size
+// floors without changing the ranking or budget allocation. Zero values disable
+// the corresponding guard and preserve the historical behavior.
+func filterSelectedMemories(selected []*valueobjects.SelectedMemory, minScore float64, minChars int) []*valueobjects.SelectedMemory {
+	filtered := make([]*valueobjects.SelectedMemory, 0, len(selected))
+	for _, memory := range selected {
+		if memory == nil {
+			continue
+		}
+		if minScore > 0 && memory.Confidence < minScore {
+			continue
+		}
+		if minChars > 0 && utf8.RuneCountInString(memory.Rendered) < minChars {
+			continue
+		}
+		filtered = append(filtered, memory)
+	}
+	return filtered
 }
 
 // relevanceSlotBudgetShare is the part of the budget reserved for the
