@@ -136,10 +136,13 @@ which remains active for recall ranking.
 
 The normal stdio MCP command is a thin client of the project-local daemon. The
 daemon owns the database, embedding model, and live vector index, so multiple
-MCP clients and hooks see the same committed writes without loading another
-model in each hook process. `mira daemon start`, `mira daemon status`, and
-`mira daemon stop` manage this owner. Hook calls use a short deadline and return
-the host's normal continue response if the daemon is unavailable. Use
+daemon sees the same committed writes without loading another
+model in each hook process. `mira daemon start`, `mira daemon ensure`,
+`mira daemon status`, and `mira daemon stop` manage this owner. Agent events
+ensure the daemon automatically, with a bounded 10-second wait, so a cold start
+does not leave the hook empty; `mira agent doctor` warns when the daemon is
+stopped or not responding. Hook calls use a short deadline and return the host's
+normal continue response if the daemon is unavailable. Use
 `mira server --standalone` only when a separate direct stdio owner is required;
 HTTP and SSE transports remain direct server modes.
 
@@ -174,7 +177,7 @@ Relevant manifest keys (defaults in parentheses):
 `capture.durable_threshold` (0.70), `capture.propose_threshold` (0.45),
 `capture.proposed_ttl_hours` (24), `capture.transient_ttl_hours` (168),
 `capture.min_chars` (20), `capture.mode` (`classified`), `recall.min_chars`
-(24), `recall.min_score` (0.20), `soul.budget_tokens` (0 = auto),
+(24), `recall.min_score` (0.05), `soul.budget_tokens` (0 = auto),
 `soul.observe_min_chars` (240), and `soul.observe_interval_minutes` (60).
 
 Recall is tiered and budgeted:
@@ -183,8 +186,11 @@ Recall is tiered and budgeted:
 - the soul block is optional: it is skipped when no soul snapshot exists, gets
   an auto share of 25% of the recall budget (minimum 32, capped at 40%), or the
   explicit `soul.budget_tokens` (still capped at 40%);
-- memory recall uses `recall.min_score` as an absolute relevance floor in
-  addition to the existing dynamic/pruning guard;
+- memory recall uses `recall.min_score` as an absolute `Confidence` floor in
+  addition to the existing dynamic/pruning guard. The default is `0.05`:
+  Confidence often tops out below `0.20`, so a higher default can filter every
+  result on a healthy store. Treat it as a calibration point, not a relevance
+  score.
 - transient memories expire on their TTL; proposed/transient items are
   short-lived and can be inspected, edited, or deleted with the existing memory
   commands.

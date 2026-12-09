@@ -7,6 +7,20 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestFilterSelectedMemoriesDefaultThresholdKeepsObservedConfidence(t *testing.T) {
+	// A real project memory can have a confidence around 0.165 while being
+	// highly relevant. The default floor must keep it instead of filtering
+	// the whole recall result.
+	observed := uuid.New()
+	selected := []*valueobjects.SelectedMemory{
+		{CandidateID: observed, Rendered: "Projet skillgraph: graphe de connaissances pré-indexé de skills", Confidence: 0.165},
+	}
+	got := filterSelectedMemories(selected, 0.05, 0)
+	if len(got) != 1 || got[0].CandidateID != observed {
+		t.Fatalf("filter kept %d memories, want the 0.165-confidence memory with the default floor", len(got))
+	}
+}
+
 func TestFilterSelectedMemoriesScoreAndChars(t *testing.T) {
 	keep := uuid.New()
 	lowScore := uuid.New()

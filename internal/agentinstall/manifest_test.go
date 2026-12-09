@@ -36,6 +36,15 @@ func TestDefaultManifestUsesPrudentStandardPolicy(t *testing.T) {
 	}
 }
 
+func TestDefaultManifestRecallMinScoreIsCalibrated(t *testing.T) {
+	manifest := DefaultManifest("hermes", "/repo")
+	// The floor is a Confidence threshold. The observed project corpus tops
+	// out around 0.20 and often sits below 0.10, so 0.20 must not be default.
+	if manifest.Recall.MinScore > 0.05 {
+		t.Fatalf("default recall.min_score = %v, want <= 0.05 to avoid empty recall", manifest.Recall.MinScore)
+	}
+}
+
 func TestManifestRoundTripsYAMLAndPreservesDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".mira", "agent.yaml")
 	manifest := DefaultManifest("claude-code", "/project")

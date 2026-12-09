@@ -53,7 +53,7 @@ capture:
 recall:
   enabled: true
   min_chars: 24
-  min_score: 0.20           # garde absolu de pertinence
+  min_score: 0.05           # garde absolu de pertinence (Confidence)
 soul:
   enabled: true
   observe_assistant: false
@@ -71,8 +71,9 @@ et reste borné par un budget de tokens :
   n'existe, sans gaspiller d'appel ;
 - part auto du soul : 25 % du budget rappel (minimum 32, plafond 40 %) ;
   un `soul.budget_tokens` explicite est plafonné au même 40 % ;
-- la mémoire utilise `recall.min_score` comme plancher absolu de pertinence,
-  en plus de la garde dynamique/déjà existante (IQR, etc.) ;
+- la mémoire utilise `recall.min_score` comme plancher absolu de `Confidence`,
+  en plus de la garde dynamique/déjà existante (IQR, etc.) ; la valeur par
+  défaut est `0.05` (calibration, pas un score de pertinence) ;
 - `recall.min_chars` est transmis au backend comme garde de taille ; quand
   `min_score` et `min_chars` sont tous deux à zéro, le pont utilise le rappel
   non filtré ;

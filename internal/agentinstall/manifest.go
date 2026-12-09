@@ -26,11 +26,15 @@ const (
 	defaultProposeThreshold  = 0.45
 	defaultProposedTTLHours  = 24
 	defaultRecallMinChars    = 24
-	defaultRecallMinScore    = 0.20
-	defaultSoulObserveChars  = 240
-	defaultSoulIntervalMin   = 60
-	CaptureModeClassified    = "classified"
-	CaptureModeFull          = "full"
+	// The floor is a Confidence threshold, not a relevance score. Observed
+	// project recall tops out around 0.20 and often below 0.10, so the old
+	// 0.20 default filtered every result on healthy stores. 0.05 keeps a
+	// low-noise floor without reintroducing the empty-recall regression.
+	defaultRecallMinScore   = 0.05
+	defaultSoulObserveChars = 240
+	defaultSoulIntervalMin  = 60
+	CaptureModeClassified   = "classified"
+	CaptureModeFull         = "full"
 )
 
 var wingPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)

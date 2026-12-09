@@ -182,7 +182,7 @@ que si une preuve durable subsiste.
 
 Le rappel est étagé et borné : démarrage de session et avant tâche, bloc soul
 optionnel (sauté s'il n'existe pas de snapshot, part auto de 25 % du budget,
-plafonnée à 40 %), et plancher absolu de pertinence `recall.min_score` (0,20
+plafonnée à 40 %), et plancher absolu de pertinence `recall.min_score` (0,05
 par défaut) en plus de la garde dynamique existante. L'observation du soul est
 sélective : réponse d'au moins 240 caractères, au moins 60 minutes depuis la
 dernière observation, acknowledgments et sorties d'outil exclues, traits

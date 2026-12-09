@@ -45,17 +45,15 @@ embedding model and live vector index for all MCP clients and hooks.`,
 		Short:   "Start the project-local MIRA daemon",
 		Example: `  mira daemon start`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			applyStoragePath(cfg)
-			state, _, err := ensureDaemon(cmd.Context(), cfg)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "MIRA daemon running at %s (pid %d)\n", state.Address, state.PID)
-			return nil
+			return startOrEnsureDaemon(cmd)
+		},
+	})
+	cmd.AddCommand(&cobra.Command{
+		Use:     "ensure",
+		Short:   "Start the project-local MIRA daemon if it is not running",
+		Example: `  mira daemon ensure`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return startOrEnsureDaemon(cmd)
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
@@ -142,6 +140,32 @@ embedding model and live vector index for all MCP clients and hooks.`,
 	})
 	cmd.AddCommand(&cobra.Command{Use: "run", Hidden: true, RunE: runDaemonProcess})
 	return cmd
+}
+
+func startOrEnsureDaemon(cmd *cobra.Command) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	applyStoragePath(cfg)
+	state, _, err := ensureDaemon(cmd.Context(), cfg)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "MIRA daemon running at %s (pid %d)\n", state.Address, state.PID)
+	return nil
+}
+
+const daemonHookEnsureTimeout = 10 * time.Second
+
+// ensureDaemonForHook keeps the hidden event command self-healing. It uses a
+// bounded wait so a cold start cannot hang a Hermes hook indefinitely; if the
+// daemon is not ready in time, the caller emits an empty hook result and a
+// warning, and the next event retries.
+func ensureDaemonForHook(ctx context.Context, cfg *config.Config) (daemon.State, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, daemonHookEnsureTimeout)
+	defer cancel()
+	return ensureDaemon(ctx, cfg)
 }
 
 func daemonToken(cfg *config.Config, create bool) (string, error) {

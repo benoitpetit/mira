@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Soul recall is skipped when no soul snapshot exists and its budget is capped; assistant observations are limited by minimum length and interval unless explicitly configured.
 
 ### Fixed
+- The default `recall.min_score` was lowered from `0.20` to `0.05`. The value is an absolute `Confidence` floor, and observed project recall often tops out around `0.20` or below `0.10`; the old default could filter every result and make a healthy-looking hook return `{}`. The threshold is documented as a calibration point, not a relevance score.
+- Agent events now ensure the project-local daemon is running, with a bounded 10-second wait, so a cold daemon no longer makes a hook return `{}` silently. `mira daemon ensure` was added as an idempotent lifecycle command, and `mira agent doctor` warns when the daemon is stopped or not responding.
 - Agent hooks and the MCP server now resolve the project config from the agent manifest instead of letting a root `config.yaml` shadow it. A development config with a non-loopback Prometheus address and no auth token no longer breaks Hermes recall/capture or MCP startup inside the project.
 - The Hermes case in the agent install matrix test now uses an isolated `HERMES_HOME`, so test-binary hooks can no longer be written into the real Hermes profile.
 - `mira agent eval --json` exited zero despite fixture mismatches; it now prints the JSON and returns a non-zero exit code.

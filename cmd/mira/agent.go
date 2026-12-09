@@ -154,6 +154,13 @@ func newAgentDoctorCmd() *cobra.Command {
 			if manifest.CaptureMode == agentinstall.IntegrationNone {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: capture is disabled in manifest %s; this installation is recall-only\n", path)
 			}
+			if manifest.RecallMode == agentinstall.IntegrationHook || manifest.CaptureMode == agentinstall.IntegrationHook {
+				if cfg, err := loadConfigForManifest(path); err == nil {
+					if warning := daemonAvailabilityWarning(cfg); warning != "" {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
+					}
+				}
+			}
 			home, _ := os.UserHomeDir()
 			root := projectRootFromAgentManifest(path)
 			instructionPath := agentInstructionPath(manifest.Client, root, home, manifest.Scope)
@@ -213,6 +220,28 @@ func newAgentDoctorCmd() *cobra.Command {
 	cmd.Flags().StringVar(&manifestPath, "manifest", "", "path to .mira/agent.yaml")
 	cmd.Flags().StringVar(&expectedClient, "client", "", "expected agent client (for example hermes); auto or omitted picks the active hook integration")
 	return cmd
+}
+
+func daemonAvailabilityWarning(cfg *config.Config) string {
+	if err := normalizeStoragePath(cfg); err != nil {
+		return ""
+	}
+	state, err := daemon.ReadState(daemon.StatePath(cfg.Storage.Path))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "MIRA daemon is stopped; it starts automatically on the next agent event"
+		}
+		return ""
+	}
+	token, err := daemonToken(cfg, false)
+	if err != nil {
+		return ""
+	}
+	client := daemon.NewClient(state.Address, token, time.Second)
+	if err := client.Status(context.Background()); err != nil {
+		return fmt.Sprintf("MIRA daemon state exists but it is not responding (%v); run 'mira daemon ensure'", err)
+	}
+	return ""
 }
 
 func newAgentUninstallCmd() *cobra.Command {
@@ -1657,10 +1686,11 @@ func newAgentEventCmd() *cobra.Command {
 				timeout = daemonHookTimeout
 			}
 			result := agentbridge.Result{Continue: true}
-			if state, stateErr := daemon.ReadState(daemon.StatePath(cfg.Storage.Path)); stateErr == nil {
-				if token, tokenErr := daemonToken(cfg, false); tokenErr == nil {
-					result = forwardAgentEvent(cmd.Context(), daemon.NewClient(state.Address, token, timeout), event)
-				}
+			state, token, err := ensureDaemonForHook(cmd.Context(), cfg)
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: MIRA daemon unavailable: %v\n", err)
+			} else {
+				result = forwardAgentEvent(cmd.Context(), daemon.NewClient(state.Address, token, timeout), event)
 			}
 			output, err := agentbridge.RenderHookOutput(client, eventName, result)
 			if err != nil {
