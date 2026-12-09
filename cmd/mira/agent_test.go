@@ -641,6 +641,54 @@ func TestResolveAgentManifestForClientPrefersMatchingUserManifest(t *testing.T) 
 	}
 }
 
+func TestResolveDefaultAgentManifestPrefersActiveHookManifest(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(base, ".hermes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projectManifest := writeTestAgentManifest(t, filepath.Join(base, ".mira", "agent.yaml"), "opencode", "project", "project-b675c27a578b")
+	configDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	userManifest := writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "hermes", "user", "user-wing")
+	userManifestRecord, err := agentinstall.LoadManifest(userManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientSpec, ok := agentinstall.LookupClient("hermes")
+	if !ok {
+		t.Fatal("hermes client not registered")
+	}
+	userManifestRecord.RecallMode, userManifestRecord.CaptureMode = clientSpec.Modes(agentinstall.PolicyStandard)
+	if err := agentinstall.SaveManifest(userManifest, userManifestRecord); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(base, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	got, err := resolveDefaultAgentManifest("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != userManifest {
+		t.Fatalf("default manifest = %q; want active hook manifest %q", got, userManifest)
+	}
+	gotExplicit, err := resolveDefaultAgentManifest(projectManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotExplicit != projectManifest {
+		t.Fatalf("explicit manifest = %q; want authoritative project manifest %q", gotExplicit, projectManifest)
+	}
+}
+
 func TestResolveAgentManifestWalksUp(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {

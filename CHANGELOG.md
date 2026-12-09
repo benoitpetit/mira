@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reinstalling Hermes replaces previous MIRA shell hooks instead of appending duplicates, and registers the shared `mira server` without pinning a project config path.
 - `mira agent status`, `doctor` and `event` select a manifest for the requested client; when the nearest project manifest belongs to another client they fall back to a matching user-scope manifest instead of failing or acting on the wrong integration.
 - `mira agent doctor` warns when only a user-scope manifest is available instead of failing a valid user install.
+- `mira agent status` and `doctor` default to `--client auto` behavior: they prefer an active hook integration in Hermes-marked projects, accept `--client auto`, and use one consistent user-scope warning. An explicit `--manifest` remains authoritative.
 
 ## [0.9.3] - 2026-12-08
 

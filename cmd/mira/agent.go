@@ -97,10 +97,10 @@ func newAgentStatusCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var path string
 			var err error
-			if expectedClient != "" {
+			if expectedClient != "" && expectedClient != clientAuto {
 				path, err = resolveAgentManifestForClient(expectedClient, manifestPath)
 			} else {
-				path, err = resolveAgentManifest(manifestPath)
+				path, err = resolveDefaultAgentManifest(manifestPath)
 			}
 			if err != nil {
 				return err
@@ -109,12 +109,10 @@ func newAgentStatusCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("load agent manifest: %w", err)
 			}
-			if expectedClient != "" && manifest.Client != expectedClient {
+			if expectedClient != "" && expectedClient != clientAuto && manifest.Client != expectedClient {
 				return fmt.Errorf("agent manifest %q is for client %q, not %q", path, manifest.Client, expectedClient)
 			}
-			if manifest.Scope != agentinstall.ScopeProject {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: resolved user-scope manifest %s; this is not a project manifest\n", path)
-			}
+			warnUserManifestScope(cmd, manifest, path)
 			if manifest.CaptureMode == agentinstall.IntegrationNone {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: capture is disabled in manifest %s; this installation is recall-only\n", path)
 			}
@@ -123,7 +121,7 @@ func newAgentStatusCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&manifestPath, "manifest", "", "path to .mira/agent.yaml")
-	cmd.Flags().StringVar(&expectedClient, "client", "", "expected agent client (for example hermes); rejects a manifest for another client")
+	cmd.Flags().StringVar(&expectedClient, "client", "", "expected agent client (for example hermes); auto or omitted picks the active hook integration")
 	return cmd
 }
 
@@ -137,10 +135,10 @@ func newAgentDoctorCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var path string
 			var err error
-			if expectedClient != "" {
+			if expectedClient != "" && expectedClient != clientAuto {
 				path, err = resolveAgentManifestForClient(expectedClient, manifestPath)
 			} else {
-				path, err = resolveAgentManifest(manifestPath)
+				path, err = resolveDefaultAgentManifest(manifestPath)
 			}
 			if err != nil {
 				return err
@@ -149,24 +147,12 @@ func newAgentDoctorCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("agent doctor: %w", err)
 			}
-			if expectedClient != "" && manifest.Client != expectedClient {
+			if expectedClient != "" && expectedClient != clientAuto && manifest.Client != expectedClient {
 				return fmt.Errorf("agent manifest %q is for client %q, not %q", path, manifest.Client, expectedClient)
 			}
-			if manifest.Scope != agentinstall.ScopeProject {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: resolved user-scope manifest %s; this is not a project manifest\n", path)
-			}
+			warnUserManifestScope(cmd, manifest, path)
 			if manifest.CaptureMode == agentinstall.IntegrationNone {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: capture is disabled in manifest %s; this installation is recall-only\n", path)
-			}
-			if cwd, err := os.Getwd(); err == nil {
-				if projectRoot, ok := config.FindProjectMiraDir(cwd); ok {
-					projectManifest := filepath.Join(projectRoot, miraDirName, "agent.yaml")
-					if _, err := os.Stat(projectManifest); err != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "warning: no project agent manifest in %s; resolved %s\n", projectRoot, path)
-					} else if projectManifestObj, loadErr := agentinstall.LoadManifest(projectManifest); loadErr == nil && projectManifestObj.Client != manifest.Client {
-						fmt.Fprintf(cmd.ErrOrStderr(), "warning: project manifest in %s is for %q; using %s\n", projectRoot, projectManifestObj.Client, path)
-					}
-				}
 			}
 			home, _ := os.UserHomeDir()
 			root := projectRootFromAgentManifest(path)
@@ -225,7 +211,7 @@ func newAgentDoctorCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&manifestPath, "manifest", "", "path to .mira/agent.yaml")
-	cmd.Flags().StringVar(&expectedClient, "client", "", "expected agent client (for example hermes); rejects a manifest for another client")
+	cmd.Flags().StringVar(&expectedClient, "client", "", "expected agent client (for example hermes); auto or omitted picks the active hook integration")
 	return cmd
 }
 
@@ -1750,6 +1736,66 @@ func resolveAgentManifestForClient(client, explicit string) (string, error) {
 		return "", fmt.Errorf("agent manifest %q is for client %q, not %q", path, manifest.Client, client)
 	}
 	return path, nil
+}
+
+func resolveDefaultAgentManifest(explicit string) (string, error) {
+	if explicit != "" {
+		// An explicit manifest is authoritative; do not substitute the
+		// ambient user integration for it.
+		return resolveAgentManifest(explicit)
+	}
+	root, _ := os.Getwd()
+	path, err := resolveAgentManifest(explicit)
+	if err != nil {
+		return "", err
+	}
+	manifest, err := agentinstall.LoadManifest(path)
+	if err != nil {
+		return "", fmt.Errorf("load agent manifest %q: %w", path, err)
+	}
+	if isHookIntegrationManifest(manifest) {
+		return path, nil
+	}
+	// A project manifest without hooks can coexist with a user-scope hook
+	// integration (for example a stale OpenCode manifest next to Hermes).
+	// Prefer the active hook integration only when the project is marked as
+	// Hermes, otherwise keep the nearest project manifest as the default.
+	hermesRoot := root
+	if projectRoot, ok := config.FindProjectMiraDir(root); ok {
+		hermesRoot = projectRoot
+	}
+	if _, err := os.Stat(filepath.Join(hermesRoot, ".hermes")); err == nil {
+		if userPath, userErr := userAgentManifestPath(); userErr == nil && userPath != path {
+			if userManifest, loadErr := agentinstall.LoadManifest(userPath); loadErr == nil && isHookIntegrationManifest(userManifest) {
+				return userPath, nil
+			}
+		}
+	}
+	return path, nil
+}
+
+func isHookIntegrationManifest(manifest agentinstall.Manifest) bool {
+	return manifest.RecallMode == agentinstall.IntegrationHook || manifest.CaptureMode == agentinstall.IntegrationHook
+}
+
+func warnUserManifestScope(cmd *cobra.Command, manifest agentinstall.Manifest, path string) {
+	if manifest.Scope == agentinstall.ScopeProject {
+		return
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		if projectRoot, ok := config.FindProjectMiraDir(cwd); ok {
+			projectManifest := filepath.Join(projectRoot, miraDirName, "agent.yaml")
+			if _, err := os.Stat(projectManifest); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: no project agent manifest in %s; using user-scope manifest %s\n", projectRoot, path)
+				return
+			}
+			if projectManifestObj, loadErr := agentinstall.LoadManifest(projectManifest); loadErr == nil && projectManifestObj.Client != manifest.Client {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: project manifest in %s is for %q; using %s\n", projectRoot, projectManifestObj.Client, path)
+				return
+			}
+		}
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "warning: resolved user-scope manifest %s; this is not a project manifest\n", path)
 }
 
 // projectRootForWing stabilizes the wing across subdirectories: nearest MIRA
