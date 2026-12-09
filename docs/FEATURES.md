@@ -278,5 +278,5 @@ the server.
 
 ---
 
-*Describes the current source checkout; the latest published core release is v0.9.3.*
+*Describes the current source checkout; the latest published core release is v0.9.4.*
 *Last updated: 2026-12-08*
