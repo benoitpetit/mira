@@ -52,6 +52,9 @@ command is read-only: it never writes memories and does not need the daemon.`,
 					return err
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), string(encoded))
+				if failures := result.EvalFailures(); failures != "" {
+					return fmt.Errorf("%s", failures)
+				}
 				return nil
 			}
 

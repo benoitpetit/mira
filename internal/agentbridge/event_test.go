@@ -278,11 +278,13 @@ type minScoreSpyBackend struct {
 	*fakeBackend
 	minScoreCalls int
 	lastMinScore  float64
+	lastMinChars  int
 }
 
-func (b *minScoreSpyBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64) (string, error) {
+func (b *minScoreSpyBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64, minChars int) (string, error) {
 	b.minScoreCalls++
 	b.lastMinScore = minScore
+	b.lastMinChars = minChars
 	return b.Recall(ctx, query, budget, wing)
 }
 
@@ -291,9 +293,10 @@ func (b *minScoreSpyBackend) RecallSession(ctx context.Context, query string, bu
 	return b.recallText, []uuid.UUID{}, nil
 }
 
-func (b *minScoreSpyBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64) (string, []uuid.UUID, error) {
+func (b *minScoreSpyBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64, minChars int) (string, []uuid.UUID, error) {
 	b.minScoreCalls++
 	b.lastMinScore = minScore
+	b.lastMinChars = minChars
 	return b.RecallSession(ctx, query, budget, wing, sessionID, excluded)
 }
 
@@ -309,19 +312,20 @@ func TestBridgeUsesMinScoreRecallGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backend.minScoreCalls != 1 || backend.lastMinScore != 0.42 {
-		t.Fatalf("min-score recall not used: calls=%d threshold=%v", backend.minScoreCalls, backend.lastMinScore)
+	if backend.minScoreCalls != 1 || backend.lastMinScore != 0.42 || backend.lastMinChars != 24 {
+		t.Fatalf("filtered recall not used with expected guards: calls=%d score=%v chars=%d", backend.minScoreCalls, backend.lastMinScore, backend.lastMinChars)
 	}
 }
 
-func TestBridgeUsesUnthresholdedRecallWhenMinScoreIsZero(t *testing.T) {
+func TestBridgeUsesUnthresholdedRecallWhenGuardsAreZero(t *testing.T) {
 	backend := &minScoreSpyBackend{fakeBackend: &fakeBackend{recallText: "Relevant memory"}}
 	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
 	manifest.Recall.MinScore = 0
+	manifest.Recall.MinChars = 0
 	bridge := New(backend, manifest)
 	if _, err := bridge.Handle(context.Background(), Event{
 		Client: "codex", EventName: EventPromptSubmit, Role: RoleUser,
-		Content: "We decided to use PostgreSQL for production.", SessionID: "no-minscore", Wing: manifest.Wing,
+		Content: "We decided to use PostgreSQL for production.", SessionID: "no-guards", Wing: manifest.Wing,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -425,11 +429,11 @@ func (b *hookBoundaryBackend) RecallSession(ctx context.Context, query string, b
 	return b.fixture.Memory.Content, nil, nil
 }
 
-func (b *hookBoundaryBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, _ float64) (string, error) {
+func (b *hookBoundaryBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, _ float64, _ int) (string, error) {
 	return b.Recall(ctx, query, budget, wing)
 }
 
-func (b *hookBoundaryBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, _ float64) (string, []uuid.UUID, error) {
+func (b *hookBoundaryBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, _ float64, _ int) (string, []uuid.UUID, error) {
 	return b.RecallSession(ctx, query, budget, wing, sessionID, excluded)
 }
 

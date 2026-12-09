@@ -45,13 +45,13 @@ func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing
 	return strings.Join(parts, "\n"), nil
 }
 
-func (b *MiraBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64) (string, error) {
+func (b *MiraBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64, minChars int) (string, error) {
 	if b == nil || b.application == nil {
 		return "", nil
 	}
 	wingRef := strings.TrimSpace(wing)
 	out, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
-		Query: query, Budget: budget, Wing: &wingRef, MinScore: minScore,
+		Query: query, Budget: budget, Wing: &wingRef, MinScore: minScore, MinChars: minChars,
 	})
 	if err != nil {
 		return "", err
@@ -88,7 +88,7 @@ func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget in
 	return strings.Join(parts, "\n"), ids, nil
 }
 
-func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64) (string, []uuid.UUID, error) {
+func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64, minChars int) (string, []uuid.UUID, error) {
 	if b == nil || b.application == nil {
 		return "", nil, nil
 	}
@@ -96,7 +96,7 @@ func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query strin
 	sessionID = strings.TrimSpace(sessionID)
 	out, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
 		Query: query, Budget: budget, Wing: &wingRef, SessionID: &sessionID,
-		ExcludeMemoryIDs: excluded, MinScore: minScore,
+		ExcludeMemoryIDs: excluded, MinScore: minScore, MinChars: minChars,
 	})
 	if err != nil {
 		return "", nil, err

@@ -92,10 +92,11 @@ type SessionRecallBackend interface {
 }
 
 // minScoreRecallBackend is optional: backends that can apply the absolute
-// recall guard expose it, while simple fakes keep the unthresholded path.
+// relevance/size guards expose it, while simple fakes keep the unthresholded
+// path. Zero values disable the corresponding guard.
 type minScoreRecallBackend interface {
-	RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64) (string, error)
-	RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64) (string, []uuid.UUID, error)
+	RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64, minChars int) (string, error)
+	RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64, minChars int) (string, []uuid.UUID, error)
 }
 
 // soulAvailabilityBackend is optional: it lets the bridge check whether a soul
@@ -205,6 +206,8 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 		sessionBackend, supportsSessionState := b.backend.(SessionRecallBackend)
 		minScoreBackend, supportsMinScore := b.backend.(minScoreRecallBackend)
 		minScore := b.manifest.Recall.MinScore
+		minChars := b.manifest.Recall.MinChars
+		useFiltered := minScore > 0 || minChars > 0
 		if supportsSessionState && strings.TrimSpace(event.SessionID) != "" {
 			b.sessionRecallMu.Lock()
 			excludedIDs, stateErr := sessionBackend.LoadInjected(ctx, event.SessionID)
@@ -212,8 +215,8 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 				result.Diagnostics = append(result.Diagnostics, "injection state unavailable")
 				excludedIDs = nil
 			}
-			if minScore > 0 && supportsMinScore {
-				memory, recalledIDs, err = minScoreBackend.RecallSessionWithMinScore(ctx, query, memoryBudget, wing, event.SessionID, excludedIDs, minScore)
+			if useFiltered && supportsMinScore {
+				memory, recalledIDs, err = minScoreBackend.RecallSessionWithMinScore(ctx, query, memoryBudget, wing, event.SessionID, excludedIDs, minScore, minChars)
 			} else {
 				memory, recalledIDs, err = sessionBackend.RecallSession(ctx, query, memoryBudget, wing, event.SessionID, excludedIDs)
 			}
@@ -228,8 +231,8 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 				}
 			}
 			b.sessionRecallMu.Unlock()
-		} else if minScore > 0 && supportsMinScore {
-			memory, err = minScoreBackend.RecallWithMinScore(ctx, query, memoryBudget, wing, minScore)
+		} else if useFiltered && supportsMinScore {
+			memory, err = minScoreBackend.RecallWithMinScore(ctx, query, memoryBudget, wing, minScore, minChars)
 			if err == nil {
 				if contextText := renderReferenceContextParts(identity, memory, b.manifest.Recall.BudgetTokens); contextText != "" {
 					result.Context = contextText
