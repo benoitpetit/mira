@@ -17,6 +17,22 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// setUserHome mirrors both the Unix HOME and the Windows USERPROFILE so
+// os.UserHomeDir stays isolated from the developer profile on every platform.
+func setUserHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
+// setUserConfigDir mirrors both XDG_CONFIG_HOME and the Windows AppData so
+// os.UserConfigDir resolves to the temporary directory on every platform.
+func setUserConfigDir(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("AppData", dir)
+}
+
 func TestClientMCPAdaptersPreserveExistingConfiguration(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
@@ -214,8 +230,7 @@ func TestConfigureWindsurfAgentHooksUsesStructuredTranscript(t *testing.T) {
 
 func TestNormalizeWindsurfTranscriptUsesOnlyAssistantPlannerResponses(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	setUserHome(t, home)
 	transcriptDir := filepath.Join(home, ".windsurf", "transcripts")
 	if err := os.MkdirAll(transcriptDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -328,7 +343,7 @@ func TestAgentInstallDoctorMatrixUsesProjectOwnedArtifacts(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", binDir)
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	// Keep the Hermes subtest away from the real profile: it installs a
 	// profile-level hook pointing at the test binary.
 	t.Setenv("HERMES_HOME", filepath.Join(t.TempDir(), "hermes"))
@@ -546,7 +561,7 @@ func TestResolveAgentManifestDoesNotUseAncestorManifestWhenProjectHasNoManifest(
 		t.Fatal(err)
 	}
 	configDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configDir)
+	setUserConfigDir(t, configDir)
 	userManifest := writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "hermes", "user", "user-wing")
 	sub := filepath.Join(base, "pkg")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -588,7 +603,7 @@ func TestAgentEventReturnsEmptyOnClientMismatch(t *testing.T) {
 	base := t.TempDir()
 	t.Chdir(base)
 	configDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configDir)
+	setUserConfigDir(t, configDir)
 	writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "opencode", "project", "project-b675c27a578b")
 	cmd := newAgentEventCmd()
 	var out, errBuf bytes.Buffer
@@ -617,7 +632,7 @@ func TestResolveAgentManifestForClientPrefersMatchingUserManifest(t *testing.T) 
 	}
 	projectManifest := writeTestAgentManifest(t, filepath.Join(base, ".mira", "agent.yaml"), "opencode", "project", "project-b675c27a578b")
 	configDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configDir)
+	setUserConfigDir(t, configDir)
 	userManifest := writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "hermes", "user", "user-wing")
 	sub := filepath.Join(base, "pkg")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -650,7 +665,7 @@ func TestResolveDefaultAgentManifestPrefersActiveHookManifest(t *testing.T) {
 	}
 	projectManifest := writeTestAgentManifest(t, filepath.Join(base, ".mira", "agent.yaml"), "opencode", "project", "project-b675c27a578b")
 	configDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configDir)
+	setUserConfigDir(t, configDir)
 	userManifest := writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "hermes", "user", "user-wing")
 	userManifestRecord, err := agentinstall.LoadManifest(userManifest)
 	if err != nil {
@@ -801,8 +816,9 @@ func TestNormalizeHermesAgentEvent(t *testing.T) {
 }
 
 func TestAgentEventWithoutManifestIsSilentNoOp(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	home := t.TempDir()
+	setUserHome(t, home)
+	setUserConfigDir(t, filepath.Join(home, ".config"))
 	// Keep the cwd outside any ancestor .mira project (the development home
 	// itself has one), otherwise the test would resolve an unrelated manifest.
 	base := t.TempDir()
@@ -890,8 +906,8 @@ func TestHermesInstallReplacesOldMiraHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	setUserHome(t, home)
+	setUserConfigDir(t, filepath.Join(home, ".config"))
 	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))
 	hermesConfig := filepath.Join(home, ".hermes", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(hermesConfig), 0o755); err != nil {
@@ -972,7 +988,7 @@ func TestHermesInstallDoesNotPinProjectConfigInMCPServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setUserHome(t, home)
 	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))
 	install := newAgentCmd()
 	install.SetArgs([]string{
@@ -1011,8 +1027,8 @@ func TestAgentInstallHermesUserWritesGlobalGenericSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	setUserHome(t, home)
+	setUserConfigDir(t, filepath.Join(home, ".config"))
 	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))
 	projectDir := t.TempDir()
 	initCmd := newInitCmd()
@@ -1295,7 +1311,7 @@ func TestHermesInstallPrintsApprovalHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HERMES_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	install := newAgentCmd()
 	var out bytes.Buffer
 	install.SetOut(&out)
