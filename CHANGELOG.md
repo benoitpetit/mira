@@ -15,11 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Hook capture now uses the explicit assessment and persists the decision metrics instead of relying on a hidden classifier verdict. Full mode still captures substantive content with an expiry for transient items.
+- The agent bridge passes `recall.min_chars` alongside `min_score` and falls back to the unthresholded path only when both are zero; the eval set includes uncertain decisions and negation-aware constraints/preferences.
 - Soul recall is skipped when no soul snapshot exists and its budget is capped; assistant observations are limited by minimum length and interval unless explicitly configured.
 
 ### Fixed
 - Agent hooks and the MCP server now resolve the project config from the agent manifest instead of letting a root `config.yaml` shadow it. A development config with a non-loopback Prometheus address and no auth token no longer breaks Hermes recall/capture or MCP startup inside the project.
 - The Hermes case in the agent install matrix test now uses an isolated `HERMES_HOME`, so test-binary hooks can no longer be written into the real Hermes profile.
+- `mira agent eval --json` exited zero despite fixture mismatches; it now prints the JSON and returns a non-zero exit code.
 
 ## [0.9.3] - 2026-12-08
 
