@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Explicit multi-signal capture decisions: every capture records its action (`store_durable`, `store_transient`, or skip), type, confidence, proposed flag, and signals. Strong durable evidence is auto-captured; ambiguous evidence is a short-lived proposed transient in classified mode; noise, direct requests/questions without durable evidence, and sensitive content without durable evidence are skipped. Redacted content is stored only when durable evidence survives redaction.
+- `mira agent eval`, a read-only fixture-based evaluation of the capture policy with per-case decisions, false positives/negatives, durable/proposed/skipped counts, and `--json` output; it exits non-zero on mismatches.
+- Tiered recall with an absolute `recall.min_score` floor, an optional soul availability check before spending budget, a 25% auto soul share capped at 40%, and selective soul observation with minimum length and interval guards.
+- Manifest fields for durable/propose thresholds, proposed TTL, recall min chars/score, and soul budget/observation guards.
+
+### Changed
+- Hook capture now uses the explicit assessment and persists the decision metrics instead of relying on a hidden classifier verdict. Full mode still captures substantive content with an expiry for transient items.
+- Soul recall is skipped when no soul snapshot exists and its budget is capped; assistant observations are limited by minimum length and interval unless explicitly configured.
+
 ### Fixed
 - Agent hooks and the MCP server now resolve the project config from the agent manifest instead of letting a root `config.yaml` shadow it. A development config with a non-loopback Prometheus address and no auth token no longer breaks Hermes recall/capture or MCP startup inside the project.
 - The Hermes case in the agent install matrix test now uses an isolated `HERMES_HOME`, so test-binary hooks can no longer be written into the real Hermes profile.

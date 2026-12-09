@@ -40,6 +40,9 @@ type RecallMemoryInput struct {
 	SessionID            *string
 	ExcludeMemoryIDs     []uuid.UUID
 	IncludeLowConfidence bool
+	// MinScore is an optional absolute relevance floor. Zero preserves the
+	// historical behavior (only the existing dynamic/pruning guard applies).
+	MinScore float64
 	// At selects the temporal view for historical recall. Nil preserves current-time behavior.
 	At *time.Time
 	// TracePools opts into a local-only diagnostic trace of the ordered pool
@@ -678,6 +681,16 @@ func (uc *RecallMemory) Execute(ctx context.Context, input RecallMemoryInput) (*
 	// result as a ranked list, so expose the final relevance order instead of
 	// the allocation order.
 	sortSelectedMemoriesByScore(selected)
+
+	if input.MinScore > 0 {
+		filtered := selected[:0]
+		for _, memory := range selected {
+			if memory != nil && memory.Confidence >= input.MinScore {
+				filtered = append(filtered, memory)
+			}
+		}
+		selected = filtered
+	}
 
 	totalTokens := 0
 	for _, s := range selected {

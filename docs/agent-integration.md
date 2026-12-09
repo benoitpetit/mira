@@ -44,6 +44,14 @@ stored as user or assistant evidence. Secret redaction also runs at the shared
 memory write boundary, so MCP, REST, CLI, Go API, hook, and daemon-backed writes
 receive the same protection.
 
+Capture now produces an explicit, stored decision instead of a hidden classifier
+verdict: each memory records `capture_action`, `capture_type`, `importance`,
+`confidence`, `proposed`, and `signals`. Strong durable evidence is auto-captured,
+ambiguous evidence is proposed/transient in classified mode, and noisy,
+non-substantive, or sensitive-without-durable-evidence content stays silent.
+See [Explicit capture decision and recall guard](#explicit-capture-decision-and-recall-guard)
+and the French summary in [capture-decisions-fr.md](capture-decisions-fr.md).
+
 For Windsurf assistant capture, MIRA uses `post_cascade_response_with_transcript`
 and reads only `planner_response` records from the latest user turn. Code,
 command, and other tool-action records are skipped. The older mixed
@@ -138,6 +146,66 @@ HTTP and SSE transports remain direct server modes.
 Assistant responses are not captured by `standard`. `complete` enables them
 only for clients that expose a completion event. Soul observations remain
 bounded evidence and never apply a normative trait from one response.
+
+## Explicit capture decision and recall guard
+
+Capture is no longer a single hidden classifier verdict. Each candidate gets an
+explicit assessment with an action, a type, a confidence, a proposed flag, and
+the signals that drove it:
+
+| Action | Meaning | Expiry |
+|---|---|---|
+| `store_durable` | strong durable evidence: decision, preference, constraint, resolved issue, or fact | none |
+| `store_transient` + proposed | ambiguous/contextual evidence in classified mode; proposed for review | `capture.proposed_ttl_hours` (default 24h) |
+| `store_transient` | full-mode broad capture or a non-proposed transient | `capture.transient_ttl_hours` (default 168h) |
+| `skip` | noise, direct request/question without durable evidence, too short, slash/shell command, or sensitive content that leaves no strong durable evidence | — |
+
+The assessment combines decision, preference, constraint, resolved-issue, fact,
+and workflow cues with role (user vs assistant), hypothesis/conditional,
+question/request, negation, length, and specificity. Strong durable evidence is
+auto-captured; ambiguous evidence is proposed/transient in classified mode;
+full mode deliberately retains substantive content with an expiry. Redacted
+content is stored only when durable evidence survives redaction; otherwise it
+stays silent. Every captured memory records `capture_action`, `capture_type`,
+`importance`, `confidence`, `proposed`, and `signals`, so decisions are auditable
+and can be re-evaluated.
+
+Relevant manifest keys (defaults in parentheses):
+`capture.durable_threshold` (0.70), `capture.propose_threshold` (0.45),
+`capture.proposed_ttl_hours` (24), `capture.transient_ttl_hours` (168),
+`capture.min_chars` (20), `capture.mode` (`classified`), `recall.min_chars`
+(24), `recall.min_score` (0.20), `soul.budget_tokens` (0 = auto),
+`soul.observe_min_chars` (240), and `soul.observe_interval_minutes` (60).
+
+Recall is tiered and budgeted:
+
+- session start and before-task prompts trigger recall when enabled;
+- the soul block is optional: it is skipped when no soul snapshot exists, gets
+  an auto share of 25% of the recall budget (minimum 32, capped at 40%), or the
+  explicit `soul.budget_tokens` (still capped at 40%);
+- memory recall uses `recall.min_score` as an absolute relevance floor in
+  addition to the existing dynamic/pruning guard;
+- transient memories expire on their TTL; proposed/transient items are
+  short-lived and can be inspected, edited, or deleted with the existing memory
+  commands.
+
+Soul observation is selective: `soul.observe_assistant` must be enabled, the
+assistant response must meet `soul.observe_min_chars` (default 240), and at least
+`soul.observe_interval_minutes` (default 60) must pass since the last observation.
+Short acknowledgments and tool output are not observations.
+`soul.auto_apply_traits` remains off by default; observations are bounded evidence,
+not normative traits.
+
+Evaluation loop:
+
+- `mira agent eval` runs the built-in fixtures against the configured policy and
+  prints per-case decisions plus false positives/negatives and durable/proposed/
+  skipped counts; `--json` is machine-readable. It exits non-zero on mismatches.
+- Captured metrics and TTLs make the decision auditable. Proposed/transient items
+  remain ordinary memories marked `proposed` with a short TTL; they can be
+  inspected, edited, or deleted with the existing memory commands. Re-run the
+  eval after changing thresholds or cues.
+- The eval never writes memories and does not need the daemon.
 
 ## Lifecycle
 

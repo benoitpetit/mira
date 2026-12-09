@@ -28,9 +28,11 @@ func newAgentCmd() *cobra.Command {
 instructions, a native skill and lifecycle hooks when the client exposes them.`,
 		Example: `  mira agent install --client auto
   mira agent status
+  mira agent eval
   mira agent doctor
   mira agent uninstall`,
 	}
+	cmd.AddCommand(newAgentEvalCmd())
 	cmd.AddCommand(newAgentEventCmd())
 	cmd.AddCommand(newAgentInstallCmd())
 	cmd.AddCommand(newAgentDoctorCmd())

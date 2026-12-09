@@ -213,6 +213,7 @@ func TestHandleUsesSeparateSoulAndMemoryBudgetsAndObservesCompleteAssistant(t *t
 	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
 	manifest.Policy = agentinstall.PolicyComplete
 	manifest.Soul.ObserveAssistant = true
+	manifest.Soul.ObserveMinChars = 40
 	manifest.Recall.BudgetTokens = 1000
 	bridge := New(backend, manifest)
 
@@ -233,6 +234,118 @@ func TestHandleUsesSeparateSoulAndMemoryBudgetsAndObservesCompleteAssistant(t *t
 	}
 	if backend.soulRecallCalls[0].budget >= manifest.Recall.BudgetTokens || backend.recallCalls[0].budget >= manifest.Recall.BudgetTokens {
 		t.Fatalf("recall budgets were not separated: soul=%d memory=%d", backend.soulRecallCalls[0].budget, backend.recallCalls[0].budget)
+	}
+}
+
+func TestSoulObservationIsSelectiveByDefault(t *testing.T) {
+	backend := &soulBackend{fakeBackend: &fakeBackend{}}
+	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
+	manifest.Policy = agentinstall.PolicyComplete
+	manifest.Soul.ObserveAssistant = true
+	manifest.Soul.ObserveMinChars = 240
+	manifest.Soul.ObserveIntervalMinutes = 0
+	bridge := New(backend, manifest)
+
+	short := Event{Client: "codex", EventName: EventResponseComplete, Role: RoleAssistant, Content: "We decided to keep the implementation local.", SessionID: "soul-short", Wing: manifest.Wing}
+	if _, err := bridge.Handle(context.Background(), short); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.soulObservations) != 0 {
+		t.Fatalf("short assistant response was observed: %+v", backend.soulObservations)
+	}
+
+	long := Event{Client: "codex", EventName: EventResponseComplete, Role: RoleAssistant, Content: strings.Repeat("The implementation stays local, bounded and reviewable. ", 20), SessionID: "soul-long", Wing: manifest.Wing}
+	if _, err := bridge.Handle(context.Background(), long); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.soulObservations) != 1 {
+		t.Fatalf("long assistant response was not observed once: %d", len(backend.soulObservations))
+	}
+}
+
+type soulAvailabilitySpy struct {
+	*soulBackend
+	available bool
+	calls     int
+}
+
+func (b *soulAvailabilitySpy) SoulAvailable(ctx context.Context, _ string) (bool, error) {
+	b.calls++
+	return b.available, nil
+}
+
+type minScoreSpyBackend struct {
+	*fakeBackend
+	minScoreCalls int
+	lastMinScore  float64
+}
+
+func (b *minScoreSpyBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64) (string, error) {
+	b.minScoreCalls++
+	b.lastMinScore = minScore
+	return b.Recall(ctx, query, budget, wing)
+}
+
+func (b *minScoreSpyBackend) RecallSession(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID) (string, []uuid.UUID, error) {
+	b.recallCalls = append(b.recallCalls, recallCall{query: query, budget: budget, wing: wing})
+	return b.recallText, []uuid.UUID{}, nil
+}
+
+func (b *minScoreSpyBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64) (string, []uuid.UUID, error) {
+	b.minScoreCalls++
+	b.lastMinScore = minScore
+	return b.RecallSession(ctx, query, budget, wing, sessionID, excluded)
+}
+
+func TestBridgeUsesMinScoreRecallGuard(t *testing.T) {
+	backend := &minScoreSpyBackend{fakeBackend: &fakeBackend{recallText: "Relevant memory"}}
+	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
+	manifest.Recall.MinScore = 0.42
+	bridge := New(backend, manifest)
+	_, err := bridge.Handle(context.Background(), Event{
+		Client: "codex", EventName: EventPromptSubmit, Role: RoleUser,
+		Content: "We decided to use PostgreSQL for production.", SessionID: "minscore", Wing: manifest.Wing,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backend.minScoreCalls != 1 || backend.lastMinScore != 0.42 {
+		t.Fatalf("min-score recall not used: calls=%d threshold=%v", backend.minScoreCalls, backend.lastMinScore)
+	}
+}
+
+func TestBridgeUsesUnthresholdedRecallWhenMinScoreIsZero(t *testing.T) {
+	backend := &minScoreSpyBackend{fakeBackend: &fakeBackend{recallText: "Relevant memory"}}
+	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
+	manifest.Recall.MinScore = 0
+	bridge := New(backend, manifest)
+	if _, err := bridge.Handle(context.Background(), Event{
+		Client: "codex", EventName: EventPromptSubmit, Role: RoleUser,
+		Content: "We decided to use PostgreSQL for production.", SessionID: "no-minscore", Wing: manifest.Wing,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if backend.minScoreCalls != 0 || len(backend.recallCalls) != 1 {
+		t.Fatalf("expected unthresholded recall, minScoreCalls=%d recallCalls=%d", backend.minScoreCalls, len(backend.recallCalls))
+	}
+}
+
+func TestBridgeSkipsSoulRecallWhenUnavailable(t *testing.T) {
+	backend := &soulAvailabilitySpy{soulBackend: &soulBackend{fakeBackend: &fakeBackend{}}, available: false}
+	manifest := agentinstall.DefaultManifest("codex", t.TempDir())
+	manifest.Recall.BudgetTokens = 1000
+	bridge := New(backend, manifest)
+	if _, err := bridge.Handle(context.Background(), Event{
+		Client: "codex", EventName: EventSessionStart, Role: RoleUser,
+		Content: "How should the agent answer?", SessionID: "soul-unavailable", Wing: manifest.Wing,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if backend.calls != 1 {
+		t.Fatalf("soul availability check calls=%d", backend.calls)
+	}
+	if len(backend.soulRecallCalls) != 0 {
+		t.Fatalf("soul recall spent while unavailable: %d", len(backend.soulRecallCalls))
 	}
 }
 
@@ -306,8 +419,18 @@ func (b *hookBoundaryBackend) Recall(context.Context, string, int, string) (stri
 	return b.fixture.Memory.Content, nil
 }
 func (b *hookBoundaryBackend) RecallSession(ctx context.Context, query string, budget int, wing, _ string, _ []uuid.UUID) (string, []uuid.UUID, error) {
-	memory, err := b.Recall(ctx, query, budget, wing)
-	return memory, nil, err
+	if b.fixture.Memory == nil {
+		return "", nil, nil
+	}
+	return b.fixture.Memory.Content, nil, nil
+}
+
+func (b *hookBoundaryBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, _ float64) (string, error) {
+	return b.Recall(ctx, query, budget, wing)
+}
+
+func (b *hookBoundaryBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, _ float64) (string, []uuid.UUID, error) {
+	return b.RecallSession(ctx, query, budget, wing, sessionID, excluded)
 }
 
 func TestHookCaptureUsesSharedRedactionBoundary(t *testing.T) {

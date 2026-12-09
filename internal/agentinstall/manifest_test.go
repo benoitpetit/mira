@@ -22,8 +22,17 @@ func TestDefaultManifestUsesPrudentStandardPolicy(t *testing.T) {
 	if manifest.Capture.Mode != CaptureModeClassified || manifest.Capture.TransientTTLHours != defaultTransientTTLHours {
 		t.Fatalf("unexpected capture defaults: mode=%q ttl_hours=%d", manifest.Capture.Mode, manifest.Capture.TransientTTLHours)
 	}
+	if manifest.Capture.DurableThreshold != defaultDurableThreshold || manifest.Capture.ProposeThreshold != defaultProposeThreshold || manifest.Capture.ProposedTTLHours != defaultProposedTTLHours {
+		t.Fatalf("unexpected capture threshold defaults: %+v", manifest.Capture)
+	}
 	if !manifest.Recall.Enabled || manifest.Recall.BudgetTokens <= 0 {
 		t.Fatalf("unexpected recall defaults: %+v", manifest.Recall)
+	}
+	if manifest.Recall.MinChars != defaultRecallMinChars || manifest.Recall.MinScore != defaultRecallMinScore {
+		t.Fatalf("unexpected recall guard defaults: %+v", manifest.Recall)
+	}
+	if manifest.Soul.BudgetTokens != 0 || manifest.Soul.ObserveMinChars != defaultSoulObserveChars || manifest.Soul.ObserveIntervalMinutes != defaultSoulIntervalMin {
+		t.Fatalf("unexpected soul defaults: %+v", manifest.Soul)
 	}
 }
 
@@ -38,7 +47,15 @@ func TestManifestRoundTripsYAMLAndPreservesDefaults(t *testing.T) {
 	manifest.Capture.MinChars = 32
 	manifest.Capture.Mode = CaptureModeFull
 	manifest.Capture.TransientTTLHours = 48
+	manifest.Capture.DurableThreshold = 0.75
+	manifest.Capture.ProposeThreshold = 0.40
+	manifest.Capture.ProposedTTLHours = 12
 	manifest.Recall.BudgetTokens = 720
+	manifest.Recall.MinChars = 48
+	manifest.Recall.MinScore = 0.35
+	manifest.Soul.BudgetTokens = 256
+	manifest.Soul.ObserveMinChars = 320
+	manifest.Soul.ObserveIntervalMinutes = 30
 
 	if err := SaveManifest(path, manifest); err != nil {
 		t.Fatalf("SaveManifest failed: %v", err)
@@ -47,7 +64,7 @@ func TestManifestRoundTripsYAMLAndPreservesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest failed: %v", err)
 	}
-	if got.Client != manifest.Client || got.Wing != manifest.Wing || got.ClientConfigPath != manifest.ClientConfigPath || got.HookConfigPath != manifest.HookConfigPath || got.RecallMode != IntegrationHook || got.CaptureMode != IntegrationHook || got.Capture.MinChars != 32 || got.Capture.Mode != CaptureModeFull || got.Capture.TransientTTLHours != 48 || got.Recall.BudgetTokens != 720 {
+	if got.Client != manifest.Client || got.Wing != manifest.Wing || got.ClientConfigPath != manifest.ClientConfigPath || got.HookConfigPath != manifest.HookConfigPath || got.RecallMode != IntegrationHook || got.CaptureMode != IntegrationHook || got.Capture.MinChars != 32 || got.Capture.Mode != CaptureModeFull || got.Capture.TransientTTLHours != 48 || got.Capture.DurableThreshold != 0.75 || got.Capture.ProposeThreshold != 0.40 || got.Capture.ProposedTTLHours != 12 || got.Recall.BudgetTokens != 720 || got.Recall.MinChars != 48 || got.Recall.MinScore != 0.35 || got.Soul.BudgetTokens != 256 || got.Soul.ObserveMinChars != 320 || got.Soul.ObserveIntervalMinutes != 30 {
 		t.Fatalf("round trip changed manifest: got %+v want %+v", got, manifest)
 	}
 	if got.Capture.AssistantResponses || !got.Capture.RedactSecrets {
@@ -70,6 +87,17 @@ func TestLoadManifestRejectsInvalidPolicyAndWing(t *testing.T) {
 	}
 	if _, err := LoadManifest(path); err == nil {
 		t.Fatal("LoadManifest accepted invalid policy and wing")
+	}
+}
+
+func TestLoadManifestRejectsInvalidCaptureThresholds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	content := "client: codex\nscope: project\npolicy: standard\ncapture:\n  durable_threshold: 0.4\n  propose_threshold: 0.5\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(path); err == nil {
+		t.Fatal("LoadManifest accepted propose_threshold >= durable_threshold")
 	}
 }
 

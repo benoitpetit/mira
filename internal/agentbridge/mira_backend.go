@@ -45,6 +45,26 @@ func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing
 	return strings.Join(parts, "\n"), nil
 }
 
+func (b *MiraBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64) (string, error) {
+	if b == nil || b.application == nil {
+		return "", nil
+	}
+	wingRef := strings.TrimSpace(wing)
+	out, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
+		Query: query, Budget: budget, Wing: &wingRef, MinScore: minScore,
+	})
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, 0, len(out.Memories))
+	for _, memory := range out.Memories {
+		if memory != nil && strings.TrimSpace(memory.Rendered) != "" {
+			parts = append(parts, memory.Rendered)
+		}
+	}
+	return strings.Join(parts, "\n"), nil
+}
+
 func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID) (string, []uuid.UUID, error) {
 	if b == nil || b.application == nil {
 		return "", nil, nil
@@ -59,6 +79,31 @@ func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget in
 	parts := make([]string, 0, len(output.Memories))
 	ids := make([]uuid.UUID, 0, len(output.Memories))
 	for _, memory := range output.Memories {
+		if memory == nil || strings.TrimSpace(memory.Rendered) == "" {
+			continue
+		}
+		parts = append(parts, memory.Rendered)
+		ids = append(ids, memory.CandidateID)
+	}
+	return strings.Join(parts, "\n"), ids, nil
+}
+
+func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64) (string, []uuid.UUID, error) {
+	if b == nil || b.application == nil {
+		return "", nil, nil
+	}
+	wingRef := strings.TrimSpace(wing)
+	sessionID = strings.TrimSpace(sessionID)
+	out, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
+		Query: query, Budget: budget, Wing: &wingRef, SessionID: &sessionID,
+		ExcludeMemoryIDs: excluded, MinScore: minScore,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	parts := make([]string, 0, len(out.Memories))
+	ids := make([]uuid.UUID, 0, len(out.Memories))
+	for _, memory := range out.Memories {
 		if memory == nil || strings.TrimSpace(memory.Rendered) == "" {
 			continue
 		}
@@ -108,6 +153,25 @@ func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 	if b == nil || b.storeMemory == nil {
 		return fmt.Errorf("MIRA capture backend is not configured")
 	}
+	if input.CaptureAction != "" {
+		if input.CaptureAction == string(CaptureActionSkip) {
+			return nil
+		}
+		class := input.CaptureClass
+		if class == "" {
+			class = ClassifyCaptureContent(input.Content)
+		}
+		validUntil := input.ValidUntil
+		if validUntil == nil && input.CaptureAction != string(CaptureActionStoreDurable) {
+			ttl := input.TransientTTLHours
+			if ttl <= 0 {
+				ttl = DefaultCapturePolicy().TransientTTLHours
+			}
+			validUntil = TransientCaptureExpiry(class, CaptureModeFull, ttl, time.Now())
+		}
+		return b.storeCapture(ctx, input, class, validUntil)
+	}
+
 	mode := input.CaptureMode
 	if mode == "" {
 		mode = CaptureModeClassified
@@ -123,6 +187,13 @@ func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 	if validUntil == nil {
 		validUntil = TransientCaptureExpiry(class, mode, input.TransientTTLHours, time.Now())
 	}
+	return b.storeCapture(ctx, input, class, validUntil)
+}
+
+// storeCapture writes a memory through the same StoreMemory use case as MCP,
+// REST and the other agent entry points. The assessment fields are kept as
+// metrics so capture decisions can be audited and evaluated later.
+func (b *MiraBackend) storeCapture(ctx context.Context, input CaptureInput, class string, validUntil *time.Time) error {
 	room := strings.TrimSpace(input.Room)
 	source := strings.TrimSpace(input.Source)
 	if source == "" {
@@ -138,6 +209,24 @@ func (b *MiraBackend) Capture(ctx context.Context, input CaptureInput) error {
 		"session_id":    input.SessionID,
 		"thread_id":     input.ThreadID,
 		"capture_class": class,
+	}
+	if input.CaptureAction != "" {
+		metrics["capture_action"] = input.CaptureAction
+	}
+	if input.CaptureType != "" {
+		metrics["capture_type"] = input.CaptureType
+	}
+	if input.Importance > 0 {
+		metrics["importance"] = input.Importance
+	}
+	if input.Confidence > 0 {
+		metrics["confidence"] = input.Confidence
+	}
+	if input.Proposed {
+		metrics["proposed"] = true
+	}
+	if len(input.Signals) > 0 {
+		metrics["signals"] = input.Signals
 	}
 	for key, value := range input.Metrics {
 		metrics[key] = value
@@ -163,6 +252,24 @@ func (b *MiraBackend) SoulRecall(ctx context.Context, query string, budget int, 
 		return "", err
 	}
 	return prompt.Content, nil
+}
+
+// SoulAvailable reports whether a soul snapshot exists for the wing. The
+// bridge uses this to skip the optional identity block (and its budget) when
+// there is nothing to recall, instead of spending a call on an empty soul.
+func (b *MiraBackend) SoulAvailable(ctx context.Context, wing string) (bool, error) {
+	if b == nil || b.application == nil {
+		return false, nil
+	}
+	runtime := b.application.AgentMemoryApplication()
+	if runtime == nil {
+		return false, nil
+	}
+	snapshot, err := runtime.Latest(ctx, wing)
+	if err != nil {
+		return false, err
+	}
+	return snapshot != nil, nil
 }
 
 func (b *MiraBackend) SoulObserve(ctx context.Context, observation SoulObservation) error {

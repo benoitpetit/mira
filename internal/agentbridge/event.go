@@ -53,6 +53,12 @@ type CaptureInput struct {
 	Metrics           map[string]any `json:"metrics,omitempty"`
 	CaptureMode       string         `json:"capture_mode,omitempty"`
 	CaptureClass      string         `json:"capture_class,omitempty"`
+	CaptureAction     string         `json:"capture_action,omitempty"`
+	CaptureType       string         `json:"capture_type,omitempty"`
+	Importance        float64        `json:"importance,omitempty"`
+	Confidence        float64        `json:"confidence,omitempty"`
+	Proposed          bool           `json:"proposed,omitempty"`
+	Signals           []string       `json:"signals,omitempty"`
 	TransientTTLHours int            `json:"transient_ttl_hours,omitempty"`
 	ValidUntil        *time.Time     `json:"valid_until,omitempty"`
 }
@@ -79,10 +85,23 @@ type SoulBackend interface {
 }
 
 type SessionRecallBackend interface {
-	LoadInjected(ctx context.Context, sessionID string) ([]uuid.UUID, error)
 	RecallSession(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID) (string, []uuid.UUID, error)
+	LoadInjected(ctx context.Context, sessionID string) ([]uuid.UUID, error)
 	MarkInjected(ctx context.Context, sessionID string, ids []uuid.UUID) error
 	ResetInjected(ctx context.Context, sessionID string) error
+}
+
+// minScoreRecallBackend is optional: backends that can apply the absolute
+// recall guard expose it, while simple fakes keep the unthresholded path.
+type minScoreRecallBackend interface {
+	RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64) (string, error)
+	RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64) (string, []uuid.UUID, error)
+}
+
+// soulAvailabilityBackend is optional: it lets the bridge check whether a soul
+// exists before spending recall budget on it.
+type soulAvailabilityBackend interface {
+	SoulAvailable(ctx context.Context, wing string) (bool, error)
 }
 
 type Result struct {
@@ -99,6 +118,8 @@ type Bridge struct {
 	mu              sync.Mutex
 	seen            map[string]struct{}
 	sessionRecallMu sync.Mutex
+	soulMu          sync.Mutex
+	lastSoulObserve time.Time
 }
 
 func New(backend Backend, manifest agentinstall.Manifest) *Bridge {
@@ -135,22 +156,55 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 		}
 		memoryBudget := b.manifest.Recall.BudgetTokens
 		identity := ""
-		if soul, ok := b.backend.(SoulBackend); ok && b.manifest.Soul.Enabled {
-			identityBudget := memoryBudget * 2 / 5
-			if identityBudget < 32 && memoryBudget >= 64 {
-				identityBudget = 32
+		soulEnabled := b.manifest.Soul.Enabled
+		if soulEnabled {
+			if availability, ok := b.backend.(soulAvailabilityBackend); ok {
+				available, availErr := availability.SoulAvailable(ctx, wing)
+				if availErr != nil {
+					result.Diagnostics = append(result.Diagnostics, "soul availability unavailable")
+					available = false
+				}
+				if !available {
+					soulEnabled = false
+				}
 			}
-			memoryBudget -= identityBudget
-			var soulErr error
-			identity, soulErr = soul.SoulRecall(ctx, query, identityBudget, wing)
-			if soulErr != nil {
-				result.Diagnostics = append(result.Diagnostics, "soul recall unavailable")
+		}
+		if soulEnabled {
+			soul, ok := b.backend.(SoulBackend)
+			if !ok {
+				soulEnabled = false
+			} else {
+				// Soul is optional and selective: auto share is 25% of the
+				// recall budget, capped at 40%, and an explicit budget cannot
+				// exceed that cap.
+				identityBudget := memoryBudget / 4
+				if identityBudget < 32 && memoryBudget >= 64 {
+					identityBudget = 32
+				}
+				identityCap := memoryBudget * 2 / 5
+				if identityBudget > identityCap {
+					identityBudget = identityCap
+				}
+				if b.manifest.Soul.BudgetTokens > 0 {
+					identityBudget = b.manifest.Soul.BudgetTokens
+					if identityBudget > identityCap {
+						identityBudget = identityCap
+					}
+				}
+				memoryBudget -= identityBudget
+				var soulErr error
+				identity, soulErr = soul.SoulRecall(ctx, query, identityBudget, wing)
+				if soulErr != nil {
+					result.Diagnostics = append(result.Diagnostics, "soul recall unavailable")
+				}
 			}
 		}
 		var memory string
 		var recalledIDs []uuid.UUID
 		var err error
 		sessionBackend, supportsSessionState := b.backend.(SessionRecallBackend)
+		minScoreBackend, supportsMinScore := b.backend.(minScoreRecallBackend)
+		minScore := b.manifest.Recall.MinScore
 		if supportsSessionState && strings.TrimSpace(event.SessionID) != "" {
 			b.sessionRecallMu.Lock()
 			excludedIDs, stateErr := sessionBackend.LoadInjected(ctx, event.SessionID)
@@ -158,7 +212,11 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 				result.Diagnostics = append(result.Diagnostics, "injection state unavailable")
 				excludedIDs = nil
 			}
-			memory, recalledIDs, err = sessionBackend.RecallSession(ctx, query, memoryBudget, wing, event.SessionID, excludedIDs)
+			if minScore > 0 && supportsMinScore {
+				memory, recalledIDs, err = minScoreBackend.RecallSessionWithMinScore(ctx, query, memoryBudget, wing, event.SessionID, excludedIDs, minScore)
+			} else {
+				memory, recalledIDs, err = sessionBackend.RecallSession(ctx, query, memoryBudget, wing, event.SessionID, excludedIDs)
+			}
 			if err == nil {
 				if contextText := renderReferenceContextParts(identity, memory, b.manifest.Recall.BudgetTokens); contextText != "" {
 					result.Context = contextText
@@ -170,6 +228,13 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 				}
 			}
 			b.sessionRecallMu.Unlock()
+		} else if minScore > 0 && supportsMinScore {
+			memory, err = minScoreBackend.RecallWithMinScore(ctx, query, memoryBudget, wing, minScore)
+			if err == nil {
+				if contextText := renderReferenceContextParts(identity, memory, b.manifest.Recall.BudgetTokens); contextText != "" {
+					result.Context = contextText
+				}
+			}
 		} else {
 			memory, err = b.backend.Recall(ctx, query, memoryBudget, wing)
 			if err == nil {
@@ -184,25 +249,62 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 	}
 
 	if b.shouldCapture(event) {
-		content, accepted := agentinstall.PrepareCaptureContent(event.Content, b.manifest.Capture.MinChars)
-		if accepted {
-			captureMode := b.manifest.Capture.Mode
-			if captureMode == "" {
-				captureMode = CaptureModeClassified
+		policy := CapturePolicy{
+			Mode:              b.manifest.Capture.Mode,
+			MinChars:          b.manifest.Capture.MinChars,
+			DurableThreshold:  b.manifest.Capture.DurableThreshold,
+			ProposeThreshold:  b.manifest.Capture.ProposeThreshold,
+			ProposedTTLHours:  b.manifest.Capture.ProposedTTLHours,
+			TransientTTLHours: b.manifest.Capture.TransientTTLHours,
+		}
+		defaults := DefaultCapturePolicy()
+		if policy.Mode == "" {
+			policy.Mode = defaults.Mode
+		}
+		if policy.MinChars <= 0 {
+			policy.MinChars = defaults.MinChars
+		}
+		if policy.DurableThreshold <= 0 {
+			policy.DurableThreshold = defaults.DurableThreshold
+		}
+		if policy.ProposeThreshold <= 0 {
+			policy.ProposeThreshold = defaults.ProposeThreshold
+		}
+		if policy.ProposedTTLHours <= 0 {
+			policy.ProposedTTLHours = defaults.ProposedTTLHours
+		}
+		if policy.TransientTTLHours <= 0 {
+			policy.TransientTTLHours = defaults.TransientTTLHours
+		}
+		assessment, content := AssessCapture(event.Content, event.Role, policy)
+		if content != "" && assessment.Action != CaptureActionSkip {
+			validUntil := time.Time{}
+			if assessment.TTLHours > 0 {
+				validUntil = time.Now().Add(time.Duration(assessment.TTLHours) * time.Hour)
 			}
-			captureClass := ClassifyCaptureContent(content)
-			if ShouldCapture(captureMode, captureClass) {
-				key := captureKey(event, content, wing)
-				if b.markSeen(key) {
-					if err := b.backend.Capture(ctx, CaptureInput{
-						Role: event.Role, Content: content, Wing: wing, Room: event.Room, Client: event.Client, Source: "agent_bridge",
-						SessionID: event.SessionID, ThreadID: event.ThreadID, CaptureMode: captureMode,
-						CaptureClass: captureClass, TransientTTLHours: b.manifest.Capture.TransientTTLHours,
-						ValidUntil: TransientCaptureExpiry(captureClass, captureMode, b.manifest.Capture.TransientTTLHours, time.Now()),
-					}); err != nil {
-						result.Diagnostics = append(result.Diagnostics, "capture unavailable")
-					} else {
-						result.Captured = true
+			key := captureKey(event, content, wing)
+			if b.markSeen(key) {
+				captureInput := CaptureInput{
+					Role: event.Role, Content: content, Wing: wing, Room: event.Room, Client: event.Client, Source: "agent_bridge",
+					SessionID: event.SessionID, ThreadID: event.ThreadID,
+					CaptureAction:     string(assessment.Action),
+					CaptureClass:      assessment.Class,
+					CaptureType:       assessment.Type,
+					Importance:        assessment.Importance,
+					Confidence:        assessment.Confidence,
+					Proposed:          assessment.Proposed,
+					Signals:           assessment.Signals,
+					TransientTTLHours: policy.TransientTTLHours,
+				}
+				if !validUntil.IsZero() {
+					captureInput.ValidUntil = &validUntil
+				}
+				if err := b.backend.Capture(ctx, captureInput); err != nil {
+					result.Diagnostics = append(result.Diagnostics, "capture unavailable")
+				} else {
+					result.Captured = true
+					if assessment.Proposed {
+						result.Diagnostics = append(result.Diagnostics, fmt.Sprintf("capture proposed: type=%s confidence=%.2f ttl=%dh", assessment.Type, assessment.Confidence, assessment.TTLHours))
 					}
 				}
 			}
@@ -210,10 +312,31 @@ func (b *Bridge) Handle(ctx context.Context, event Event) (Result, error) {
 	}
 	if event.EventName == EventResponseComplete && event.Role == RoleAssistant && b.manifest.Policy.CaptureAssistantResponses() && b.manifest.Soul.Enabled && b.manifest.Soul.ObserveAssistant {
 		if soul, ok := b.backend.(SoulBackend); ok {
-			content, accepted := agentinstall.PrepareCaptureContent(event.Content, b.manifest.Capture.MinChars)
+			// Soul observations are selective by default: a minimum length and
+			// an interval limit how often assistant text becomes identity
+			// evidence. Explicit config can lower both, but never bypasses
+			// redaction/substance in PrepareCaptureContent.
+			minChars := b.manifest.Soul.ObserveMinChars
+			if minChars <= 0 {
+				minChars = b.manifest.Capture.MinChars
+			}
+			content, accepted := agentinstall.PrepareCaptureContent(event.Content, minChars)
 			if accepted {
-				if err := soul.SoulObserve(ctx, SoulObservation{AgentID: wing, Role: event.Role, Content: content, SessionID: event.SessionID, ModelID: event.Client}); err != nil {
-					result.Diagnostics = append(result.Diagnostics, "soul observation unavailable")
+				now := time.Now()
+				b.soulMu.Lock()
+				interval := time.Duration(b.manifest.Soul.ObserveIntervalMinutes) * time.Minute
+				allowed := b.lastSoulObserve.IsZero()
+				if !allowed && interval > 0 {
+					allowed = now.Sub(b.lastSoulObserve) >= interval
+				}
+				if allowed {
+					b.lastSoulObserve = now
+				}
+				b.soulMu.Unlock()
+				if allowed {
+					if err := soul.SoulObserve(ctx, SoulObservation{AgentID: wing, Role: event.Role, Content: content, SessionID: event.SessionID, ModelID: event.Client}); err != nil {
+						result.Diagnostics = append(result.Diagnostics, "soul observation unavailable")
+					}
 				}
 			}
 		}

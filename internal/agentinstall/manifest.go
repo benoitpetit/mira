@@ -22,6 +22,13 @@ const (
 	defaultRecallBudget      = 800
 	defaultMinChars          = 20
 	defaultTransientTTLHours = 168
+	defaultDurableThreshold  = 0.70
+	defaultProposeThreshold  = 0.45
+	defaultProposedTTLHours  = 24
+	defaultRecallMinChars    = 24
+	defaultRecallMinScore    = 0.20
+	defaultSoulObserveChars  = 240
+	defaultSoulIntervalMin   = 60
 	CaptureModeClassified    = "classified"
 	CaptureModeFull          = "full"
 )
@@ -48,26 +55,34 @@ type Manifest struct {
 }
 
 type CaptureConfig struct {
-	UserPrompts         bool   `yaml:"user_prompts"`
-	AssistantResponses  bool   `yaml:"assistant_responses"`
-	MinChars            int    `yaml:"min_chars"`
-	RedactSecrets       bool   `yaml:"redact_secrets"`
-	DeduplicateSessions bool   `yaml:"deduplicate_sessions"`
-	Mode                string `yaml:"mode"`
-	TransientTTLHours   int    `yaml:"transient_ttl_hours"`
+	UserPrompts         bool    `yaml:"user_prompts"`
+	AssistantResponses  bool    `yaml:"assistant_responses"`
+	MinChars            int     `yaml:"min_chars"`
+	RedactSecrets       bool    `yaml:"redact_secrets"`
+	DeduplicateSessions bool    `yaml:"deduplicate_sessions"`
+	Mode                string  `yaml:"mode"`
+	TransientTTLHours   int     `yaml:"transient_ttl_hours"`
+	DurableThreshold    float64 `yaml:"durable_threshold"`
+	ProposeThreshold    float64 `yaml:"propose_threshold"`
+	ProposedTTLHours    int     `yaml:"proposed_ttl_hours"`
 }
 
 type RecallConfig struct {
-	Enabled      bool `yaml:"enabled"`
-	BeforeTask   bool `yaml:"before_task"`
-	SessionStart bool `yaml:"session_start"`
-	BudgetTokens int  `yaml:"budget_tokens"`
+	Enabled      bool    `yaml:"enabled"`
+	BeforeTask   bool    `yaml:"before_task"`
+	SessionStart bool    `yaml:"session_start"`
+	BudgetTokens int     `yaml:"budget_tokens"`
+	MinChars     int     `yaml:"min_chars"`
+	MinScore     float64 `yaml:"min_score"`
 }
 
 type SoulConfig struct {
-	Enabled          bool `yaml:"enabled"`
-	ObserveAssistant bool `yaml:"observe_assistant"`
-	AutoApplyTraits  bool `yaml:"auto_apply_traits"`
+	Enabled                bool `yaml:"enabled"`
+	ObserveAssistant       bool `yaml:"observe_assistant"`
+	AutoApplyTraits        bool `yaml:"auto_apply_traits"`
+	BudgetTokens           int  `yaml:"budget_tokens"`
+	ObserveMinChars        int  `yaml:"observe_min_chars"`
+	ObserveIntervalMinutes int  `yaml:"observe_interval_minutes"`
 }
 
 type manifestFile struct {
@@ -100,24 +115,32 @@ type rawManifestFile struct {
 		CaptureMode      string `yaml:"capture_mode"`
 	} `yaml:"agent"`
 	Capture struct {
-		UserPrompts         *bool  `yaml:"user_prompts"`
-		AssistantResponses  *bool  `yaml:"assistant_responses"`
-		MinChars            *int   `yaml:"min_chars"`
-		RedactSecrets       *bool  `yaml:"redact_secrets"`
-		DeduplicateSessions *bool  `yaml:"deduplicate_sessions"`
-		Mode                string `yaml:"mode"`
-		TransientTTLHours   *int   `yaml:"transient_ttl_hours"`
+		UserPrompts         *bool    `yaml:"user_prompts"`
+		AssistantResponses  *bool    `yaml:"assistant_responses"`
+		MinChars            *int     `yaml:"min_chars"`
+		RedactSecrets       *bool    `yaml:"redact_secrets"`
+		DeduplicateSessions *bool    `yaml:"deduplicate_sessions"`
+		Mode                string   `yaml:"mode"`
+		TransientTTLHours   *int     `yaml:"transient_ttl_hours"`
+		DurableThreshold    *float64 `yaml:"durable_threshold"`
+		ProposeThreshold    *float64 `yaml:"propose_threshold"`
+		ProposedTTLHours    *int     `yaml:"proposed_ttl_hours"`
 	} `yaml:"capture"`
 	Recall struct {
-		Enabled      *bool `yaml:"enabled"`
-		BeforeTask   *bool `yaml:"before_task"`
-		SessionStart *bool `yaml:"session_start"`
-		BudgetTokens *int  `yaml:"budget_tokens"`
+		Enabled      *bool    `yaml:"enabled"`
+		BeforeTask   *bool    `yaml:"before_task"`
+		SessionStart *bool    `yaml:"session_start"`
+		BudgetTokens *int     `yaml:"budget_tokens"`
+		MinChars     *int     `yaml:"min_chars"`
+		MinScore     *float64 `yaml:"min_score"`
 	} `yaml:"recall"`
 	Soul struct {
-		Enabled          *bool `yaml:"enabled"`
-		ObserveAssistant *bool `yaml:"observe_assistant"`
-		AutoApplyTraits  *bool `yaml:"auto_apply_traits"`
+		Enabled                *bool `yaml:"enabled"`
+		ObserveAssistant       *bool `yaml:"observe_assistant"`
+		AutoApplyTraits        *bool `yaml:"auto_apply_traits"`
+		BudgetTokens           *int  `yaml:"budget_tokens"`
+		ObserveMinChars        *int  `yaml:"observe_min_chars"`
+		ObserveIntervalMinutes *int  `yaml:"observe_interval_minutes"`
 	} `yaml:"soul"`
 }
 
@@ -139,9 +162,20 @@ func DefaultManifest(client, projectRoot string) Manifest {
 			DeduplicateSessions: true,
 			Mode:                CaptureModeClassified,
 			TransientTTLHours:   defaultTransientTTLHours,
+			DurableThreshold:    defaultDurableThreshold,
+			ProposeThreshold:    defaultProposeThreshold,
+			ProposedTTLHours:    defaultProposedTTLHours,
 		},
-		Recall:      RecallConfig{Enabled: true, BeforeTask: true, SessionStart: true, BudgetTokens: defaultRecallBudget},
-		Soul:        SoulConfig{Enabled: true, ObserveAssistant: false, AutoApplyTraits: false},
+		Recall: RecallConfig{
+			Enabled: true, BeforeTask: true, SessionStart: true,
+			BudgetTokens: defaultRecallBudget,
+			MinChars:     defaultRecallMinChars,
+			MinScore:     defaultRecallMinScore,
+		},
+		Soul: SoulConfig{
+			Enabled: true, ObserveAssistant: false, AutoApplyTraits: false,
+			BudgetTokens: 0, ObserveMinChars: defaultSoulObserveChars, ObserveIntervalMinutes: defaultSoulIntervalMin,
+		},
 		RecallMode:  IntegrationSkillGuided,
 		CaptureMode: IntegrationNone,
 	}
@@ -196,6 +230,15 @@ func LoadManifest(path string) (Manifest, error) {
 	if raw.Capture.TransientTTLHours != nil {
 		manifest.Capture.TransientTTLHours = *raw.Capture.TransientTTLHours
 	}
+	if raw.Capture.DurableThreshold != nil {
+		manifest.Capture.DurableThreshold = *raw.Capture.DurableThreshold
+	}
+	if raw.Capture.ProposeThreshold != nil {
+		manifest.Capture.ProposeThreshold = *raw.Capture.ProposeThreshold
+	}
+	if raw.Capture.ProposedTTLHours != nil {
+		manifest.Capture.ProposedTTLHours = *raw.Capture.ProposedTTLHours
+	}
 	if raw.Recall.Enabled != nil {
 		manifest.Recall.Enabled = *raw.Recall.Enabled
 	}
@@ -208,6 +251,12 @@ func LoadManifest(path string) (Manifest, error) {
 	if raw.Recall.BudgetTokens != nil {
 		manifest.Recall.BudgetTokens = *raw.Recall.BudgetTokens
 	}
+	if raw.Recall.MinChars != nil {
+		manifest.Recall.MinChars = *raw.Recall.MinChars
+	}
+	if raw.Recall.MinScore != nil {
+		manifest.Recall.MinScore = *raw.Recall.MinScore
+	}
 	if raw.Soul.Enabled != nil {
 		manifest.Soul.Enabled = *raw.Soul.Enabled
 	}
@@ -216,6 +265,15 @@ func LoadManifest(path string) (Manifest, error) {
 	}
 	if raw.Soul.AutoApplyTraits != nil {
 		manifest.Soul.AutoApplyTraits = *raw.Soul.AutoApplyTraits
+	}
+	if raw.Soul.BudgetTokens != nil {
+		manifest.Soul.BudgetTokens = *raw.Soul.BudgetTokens
+	}
+	if raw.Soul.ObserveMinChars != nil {
+		manifest.Soul.ObserveMinChars = *raw.Soul.ObserveMinChars
+	}
+	if raw.Soul.ObserveIntervalMinutes != nil {
+		manifest.Soul.ObserveIntervalMinutes = *raw.Soul.ObserveIntervalMinutes
 	}
 	if err := manifest.Validate(); err != nil {
 		return Manifest{}, err
@@ -295,8 +353,35 @@ func (m Manifest) Validate() error {
 	if m.Capture.TransientTTLHours < 0 || m.Capture.TransientTTLHours > 8760 {
 		return fmt.Errorf("agent manifest capture.transient_ttl_hours must be between 0 and 8760")
 	}
+	if m.Capture.DurableThreshold < 0 || m.Capture.DurableThreshold > 1 {
+		return fmt.Errorf("agent manifest capture.durable_threshold must be between 0 and 1")
+	}
+	if m.Capture.ProposeThreshold < 0 || m.Capture.ProposeThreshold > 1 {
+		return fmt.Errorf("agent manifest capture.propose_threshold must be between 0 and 1")
+	}
+	if m.Capture.ProposeThreshold >= m.Capture.DurableThreshold {
+		return fmt.Errorf("agent manifest capture.propose_threshold must be lower than capture.durable_threshold")
+	}
+	if m.Capture.ProposedTTLHours < 0 || m.Capture.ProposedTTLHours > 8760 {
+		return fmt.Errorf("agent manifest capture.proposed_ttl_hours must be between 0 and 8760")
+	}
 	if m.Recall.BudgetTokens < 0 || m.Recall.BudgetTokens > 10000 {
 		return fmt.Errorf("agent manifest recall.budget_tokens must be between 0 and 10000")
+	}
+	if m.Recall.MinChars < 0 || m.Recall.MinChars > 10000 {
+		return fmt.Errorf("agent manifest recall.min_chars must be between 0 and 10000")
+	}
+	if m.Recall.MinScore < 0 || m.Recall.MinScore > 1 {
+		return fmt.Errorf("agent manifest recall.min_score must be between 0 and 1")
+	}
+	if m.Soul.BudgetTokens < 0 || m.Soul.BudgetTokens > 10000 {
+		return fmt.Errorf("agent manifest soul.budget_tokens must be between 0 and 10000")
+	}
+	if m.Soul.ObserveMinChars < 0 || m.Soul.ObserveMinChars > 1000000 {
+		return fmt.Errorf("agent manifest soul.observe_min_chars must be between 0 and 1000000")
+	}
+	if m.Soul.ObserveIntervalMinutes < 0 || m.Soul.ObserveIntervalMinutes > 10080 {
+		return fmt.Errorf("agent manifest soul.observe_interval_minutes must be between 0 and 10080")
 	}
 	return nil
 }

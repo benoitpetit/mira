@@ -167,6 +167,36 @@ sélectionnées et les lignes dont le cycle de vie n'est pas actif sont exclues.
 Cette heuristique ne garantit pas un optimum global d'information par unité de
 budget.
 
+### Capture proactive et contrôlée
+
+MIRA décide désormais explicitement de ce qu'il conserve, au lieu d'appliquer un
+classifieur caché. Une preuve durable forte (décision, préférence, contrainte,
+problème résolu, fait stable) est sauvegardée sans expiration. Une preuve
+ambiguë en mode `classified` devient une mémoire transitoire courte et
+proposée (24 h par défaut), pour revue. Le mode `full` conserve intentionnellement
+les contenus substantiels, avec une expiration pour le transitoire (168 h par
+défaut). Le bruit, les demandes/questions directes sans preuve durable, les
+commandes slash/shell et les contenus sensibles sans preuve durable résiduelle
+sont ignorés : MIRA se tait. Un secret retiré par redaction n'est sauvegardé
+que si une preuve durable subsiste.
+
+Le rappel est étagé et borné : démarrage de session et avant tâche, bloc soul
+optionnel (sauté s'il n'existe pas de snapshot, part auto de 25 % du budget,
+plafonnée à 40 %), et plancher absolu de pertinence `recall.min_score` (0,20
+par défaut) en plus de la garde dynamique existante. L'observation du soul est
+sélective : réponse d'au moins 240 caractères, au moins 60 minutes depuis la
+dernière observation, acknowledgments et sorties d'outil exclues, traits
+normatifs jamais appliqués automatiquement.
+
+La boucle d'évaluation est mesurable : `mira agent eval` teste la politique sur
+des cas fixes, affiche l'action attendue et réelle, les faux positifs/négatifs et
+les compteurs durable/proposé/ignoré, avec `--json` pour la CI ; elle sort en
+erreur sur un écart. Les métadonnées de capture et les TTL rendent chaque
+décision auditable, et les items transitoires/proposés restent inspectables,
+corrigibles ou supprimables avec les commandes mémoire existantes. Voir
+[docs/capture-decisions-fr.md](docs/capture-decisions-fr.md) pour le détail et
+[docs/agent-integration.md](docs/agent-integration.md) pour l'intgration clients.
+
 ---
 
 ## Architecture à 3 niveaux (T0/T1/T2)
