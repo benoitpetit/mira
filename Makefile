@@ -2,6 +2,8 @@
 
 BINARY=mira
 GO=go
+CGO_CFLAGS ?= -ftls-model=global-dynamic
+export CGO_CFLAGS
 GOFLAGS=-ldflags="-s -w"
 GOTAGS=fts5
 BENCH_CONFIG?=benchmarks/config.example.json
