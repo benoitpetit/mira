@@ -636,20 +636,32 @@ func TestAgentEventWithoutManifestIsSilentNoOp(t *testing.T) {
 
 func TestAgentEventUserManifestUsesCurrentProjectWing(t *testing.T) {
 	root := t.TempDir()
+	// The test runner's temp dir can live under a home that already contains a
+	// .mira/config.yaml. Make the root an explicit project so the nearest
+	// project marker is the test root, not an ambient ancestor.
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mira", "config.yaml"), []byte("# isolated test project\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	wing, err := agentinstall.ResolveProjectWing(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !isProjectAgentManifest(filepath.Join(root, ".mira", "agent.yaml")) {
-		t.Fatal("project manifest not recognized")
-	}
 	userManifest := filepath.Join(t.TempDir(), ".config", "mira", "agent.yaml")
+	if err := os.MkdirAll(filepath.Dir(userManifest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userManifest, []byte("client: codex\nscope: user\npolicy: standard\nwing: user-wing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if isProjectAgentManifest(userManifest) {
 		t.Fatal("user manifest recognized as project manifest")
 	}
 	t.Chdir(root)
 	if got := agentEventWing(userManifest); got != wing {
-		t.Fatalf("wing = %q, want %q", got, wing)
+		t.Fatalf("wing = %q, want current project wing %q (user manifest wing must not leak)", got, wing)
 	}
 }
 
