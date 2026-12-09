@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agent hooks and the MCP server now resolve the project config from the agent manifest instead of letting a root `config.yaml` shadow it. A development config with a non-loopback Prometheus address and no auth token no longer breaks Hermes recall/capture or MCP startup inside the project.
 - The Hermes case in the agent install matrix test now uses an isolated `HERMES_HOME`, so test-binary hooks can no longer be written into the real Hermes profile.
 - `mira agent eval --json` exited zero despite fixture mismatches; it now prints the JSON and returns a non-zero exit code.
+- Reinstalling Hermes replaces previous MIRA shell hooks instead of appending duplicates, and registers the shared `mira server` without pinning a project config path.
+- `mira agent status`, `doctor` and `event` select a manifest for the requested client; when the nearest project manifest belongs to another client they fall back to a matching user-scope manifest instead of failing or acting on the wrong integration.
+- `mira agent doctor` warns when only a user-scope manifest is available instead of failing a valid user install.
 
 ## [0.9.3] - 2026-12-08
 

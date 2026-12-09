@@ -487,6 +487,9 @@ func TestAgentManifestResolutionWalksUp(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	manifestPath := filepath.Join(root, ".mira", "agent.yaml")
 	if err := os.WriteFile(manifestPath, []byte("agent: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -502,7 +505,143 @@ func TestAgentManifestResolutionWalksUp(t *testing.T) {
 	}
 }
 
-func TestResolveAgentProjectWalksUp(t *testing.T) {
+func writeTestAgentManifest(t *testing.T, path, client, scope, wing string) string {
+	t.Helper()
+	manifest := agentinstall.DefaultManifest(client, filepath.Dir(filepath.Dir(path)))
+	manifest.Scope = scope
+	manifest.Wing = wing
+	if err := agentinstall.SaveManifest(path, manifest); err != nil {
+		t.Fatalf("save test manifest: %v", err)
+	}
+	return path
+}
+
+func TestResolveAgentManifestPrefersNearestProjectManifest(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "workspace")
+	if err := os.MkdirAll(filepath.Join(project, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := writeTestAgentManifest(t, filepath.Join(project, ".mira", "agent.yaml"), "hermes", "project", "project-test")
+	sub := filepath.Join(project, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	got, err := resolveAgentManifest("")
+	if err != nil || got != manifestPath {
+		t.Fatalf("resolveAgentManifest = %q, %v; want nearest project manifest %q", got, err, manifestPath)
+	}
+}
+
+func TestResolveAgentManifestDoesNotUseAncestorManifestWhenProjectHasNoManifest(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	userManifest := writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "hermes", "user", "user-wing")
+	sub := filepath.Join(base, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	got, err := resolveAgentManifest("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != userManifest {
+		t.Fatalf("resolveAgentManifest = %q; want user manifest %q, not an ancestor project manifest", got, userManifest)
+	}
+}
+
+func TestUserManifestInMiraDirIsNotProjectManifest(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userManifest := writeTestAgentManifest(t, filepath.Join(root, ".mira", "agent.yaml"), "hermes", "user", "old-wing")
+	if isProjectAgentManifest(userManifest) {
+		t.Fatal("user-scope manifest was treated as project manifest because its directory is .mira")
+	}
+	t.Chdir(root)
+	wing, err := agentinstall.ResolveProjectWing(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agentEventWing(userManifest); got != wing {
+		t.Fatalf("agentEventWing = %q; want current project wing %q for a user-scope manifest", got, wing)
+	}
+}
+
+func TestAgentEventReturnsEmptyOnClientMismatch(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "mira-client-mismatch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	t.Chdir(base)
+	configDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "opencode", "project", "project-b675c27a578b")
+	cmd := newAgentEventCmd()
+	var out, errBuf bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errBuf)
+	cmd.SetIn(strings.NewReader(`{"hook_event_name":"pre_llm_call","extra":{"user_message":"hello"}}`))
+	cmd.SetArgs([]string{"--client", "hermes", "--event", "prompt-submit"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("output = %q, want {} for a manifest belonging to another client", out.String())
+	}
+	if !strings.Contains(errBuf.String(), "opencode") || !strings.Contains(errBuf.String(), "hermes") {
+		t.Fatalf("stderr = %q, want client mismatch warning", errBuf.String())
+	}
+}
+
+func TestResolveAgentManifestForClientPrefersMatchingUserManifest(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, ".mira"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, ".mira", "config.yaml"), []byte("storage: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projectManifest := writeTestAgentManifest(t, filepath.Join(base, ".mira", "agent.yaml"), "opencode", "project", "project-b675c27a578b")
+	configDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	userManifest := writeTestAgentManifest(t, filepath.Join(configDir, "mira", "agent.yaml"), "hermes", "user", "user-wing")
+	sub := filepath.Join(base, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	got, err := resolveAgentManifestForClient("hermes", "")
+	if err != nil || got != userManifest {
+		t.Fatalf("hermes manifest = %q, %v; want user manifest %q", got, err, userManifest)
+	}
+	got, err = resolveAgentManifestForClient("opencode", "")
+	if err != nil || got != projectManifest {
+		t.Fatalf("opencode manifest = %q, %v; want project manifest %q", got, err, projectManifest)
+	}
+	if _, err := resolveAgentManifestForClient("codex", ""); err == nil {
+		t.Fatal("expected an error when no manifest belongs to codex")
+	}
+}
+
+func TestResolveAgentManifestWalksUp(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".mira"), 0o755); err != nil {
 		t.Fatal(err)
@@ -620,7 +759,14 @@ func TestNormalizeHermesAgentEvent(t *testing.T) {
 func TestAgentEventWithoutManifestIsSilentNoOp(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Chdir(t.TempDir())
+	// Keep the cwd outside any ancestor .mira project (the development home
+	// itself has one), otherwise the test would resolve an unrelated manifest.
+	base, err := os.MkdirTemp("/tmp", "mira-no-manifest-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	t.Chdir(base)
 	cmd := newAgentEventCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -695,6 +841,174 @@ func TestAgentManagedInstructionsDefaultsAgentSavedMemoryToEnglish(t *testing.T)
 		if !strings.Contains(body, want) {
 			t.Errorf("managed instructions missing %q", want)
 		}
+	}
+}
+
+func TestHermesInstallReplacesOldMiraHooks(t *testing.T) {
+	miraBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))
+	hermesConfig := filepath.Join(home, ".hermes", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(hermesConfig), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldHook := `/home/ben/.local/bin/mira agent event --client hermes --event prompt-submit`
+	otherHook := `node /tmp/other-hook.mjs`
+	raw := "hooks:\n  pre_llm_call:\n    - command: '" + oldHook + "'\n      timeout: 30\n    - command: '" + otherHook + "'\n      timeout: 10\n"
+	if err := os.WriteFile(hermesConfig, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projectDir := t.TempDir()
+	initCmd := newInitCmd()
+	initCmd.SetArgs([]string{"--dir", projectDir})
+	if err := initCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	install := newAgentCmd()
+	install.SetArgs([]string{
+		"install", "--client", "hermes",
+		"--mira-config", filepath.Join(projectDir, ".mira", "config.yaml"),
+		"--mira-binary", miraBinary,
+		"--wing", "workspace",
+	})
+	if err := install.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(hermesConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Hooks map[string][]struct {
+			Command string `yaml:"command"`
+		} `yaml:"hooks"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	entries := cfg.Hooks["pre_llm_call"]
+	miraCount := 0
+	oldCount := 0
+	for _, entry := range entries {
+		if strings.Contains(entry.Command, "agent event --client hermes") {
+			miraCount++
+		}
+		if strings.Contains(entry.Command, "/home/ben/.local/bin/mira") {
+			oldCount++
+		}
+	}
+	if miraCount != 1 {
+		t.Fatalf("MIRA hooks = %d; want exactly 1 after reinstall:\n%s", miraCount, data)
+	}
+	if oldCount != 0 {
+		t.Fatalf("old MIRA hook survived reinstall:\n%s", data)
+	}
+	foundOther := false
+	for _, entry := range entries {
+		if entry.Command == otherHook {
+			foundOther = true
+			break
+		}
+	}
+	if !foundOther {
+		t.Fatalf("non-MIRA hook was lost:\n%s", data)
+	}
+}
+
+func TestHermesInstallDoesNotPinProjectConfigInMCPServer(t *testing.T) {
+	miraBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectDir := t.TempDir()
+	initCmd := newInitCmd()
+	initCmd.SetArgs([]string{"--dir", projectDir})
+	if err := initCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))
+	install := newAgentCmd()
+	install.SetArgs([]string{
+		"install", "--client", "hermes",
+		"--mira-config", filepath.Join(projectDir, ".mira", "config.yaml"),
+		"--mira-binary", miraBinary,
+		"--wing", "workspace",
+	})
+	if err := install.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".hermes", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		MCPServers map[string]struct {
+			Args []string `yaml:"args"`
+		} `yaml:"mcp_servers"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := cfg.MCPServers["mira"]
+	if !ok {
+		t.Fatal("Hermes MCP entry missing")
+	}
+	if len(entry.Args) != 1 || entry.Args[0] != "server" {
+		t.Fatalf("Hermes MCP args = %v; want [server] so the server resolves the project config from cwd", entry.Args)
+	}
+}
+
+func TestAgentInstallHermesUserWritesGlobalGenericSkill(t *testing.T) {
+	miraBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("HERMES_HOME", filepath.Join(home, ".hermes"))
+	projectDir := t.TempDir()
+	initCmd := newInitCmd()
+	initCmd.SetArgs([]string{"--dir", projectDir})
+	if err := initCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	install := newAgentCmd()
+	install.SetArgs([]string{
+		"install", "--client", "hermes", "--scope", "user",
+		"--mira-config", filepath.Join(projectDir, ".mira", "config.yaml"),
+		"--mira-binary", miraBinary,
+		"--wing", "workspace",
+	})
+	if err := install.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(home, ".hermes", "skills", "mira", "SKILL.md")
+	data, err := os.ReadFile(skillPath)
+	if err != nil {
+		t.Fatalf("read global skill: %v", err)
+	}
+	text := string(data)
+	if strings.Contains(text, `wing "`) {
+		t.Fatalf("global Hermes skill still pins a wing:\n%s", text)
+	}
+	if !strings.Contains(text, "current project's wing") {
+		t.Fatalf("global Hermes skill is not project-agnostic:\n%s", text)
+	}
+	manifestPath := filepath.Join(home, ".config", "mira", "agent.yaml")
+	manifest, err := agentinstall.LoadManifest(manifestPath)
+	if err != nil {
+		t.Fatalf("load user manifest: %v", err)
+	}
+	if manifest.Client != "hermes" || manifest.Scope != agentinstall.ScopeUser {
+		t.Fatalf("user manifest = %s/%s; want hermes/user", manifest.Client, manifest.Scope)
 	}
 }
 

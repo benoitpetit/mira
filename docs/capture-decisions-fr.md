@@ -35,7 +35,10 @@ Règles pratiques :
   durable, commande slash/shell, ou contenu sensible dont la rédaction laisse
   sans preuve durable → silence ;
 - contenu redacté (secret retiré) → stockage uniquement si une preuve durable
-  subsiste ; sinon silence. Un secret seul n'est jamais sauvegardé.
+  subsiste ; sinon silence. Un secret seul n'est jamais sauvegardé ;
+- formulation incertaine (« je pense que nous avons décidé… ») → proposition,
+  pas preuve durable ; négation explicite dans une contrainte ou une préférence
+  renforce légèrement la confiance (+0,03).
 
 Réglages dans `.mira/agent.yaml` (valeurs par défaut) :
 
@@ -70,6 +73,9 @@ et reste borné par un budget de tokens :
   un `soul.budget_tokens` explicite est plafonné au même 40 % ;
 - la mémoire utilise `recall.min_score` comme plancher absolu de pertinence,
   en plus de la garde dynamique/déjà existante (IQR, etc.) ;
+- `recall.min_chars` est transmis au backend comme garde de taille ; quand
+  `min_score` et `min_chars` sont tous deux à zéro, le pont utilise le rappel
+  non filtré ;
 - les mémoires transitoires expirent selon leur TTL ; les items proposés/
   transitoires sont courts et restent inspectables, éditable ou supprimable
   avec les commandes mémoire existantes.
@@ -94,6 +100,9 @@ conversation. Son budget de rappel est aussi plafonné, comme indiqué ci-dessus
 
 ## 4. Boucle d'évaluation et de correction
 
+- L'ensemble comporte 16 cas, dont une décision incertaine (« je pense que nous
+  avons décidé… ») ; `--json` sort le résultat complet et le code de sortie est
+  non nul dès qu'un cas ne correspond pas.
 - `mira agent eval` évalue la politique sur des jeux d'exemples fixes et affiche,
   pour chaque cas, l'action attendue et l'action réelle, avec confiance et TTL.
   Il affiche aussi les faux positifs/faux négatifs et les compteurs durable/
