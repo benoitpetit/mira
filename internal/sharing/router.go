@@ -47,6 +47,9 @@ func (r *Router) Recall(ctx context.Context, args map[string]interface{}) (*mcpt
 	}
 	totalBudget := r.totalRecallBudget(args)
 	args["budget"] = sharedRecallBudget(totalBudget)
+	if args["budget"] == 0 {
+		return nil, nil
+	}
 	return r.call(ctx, "mira_recall", args)
 }
 

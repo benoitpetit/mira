@@ -13,9 +13,11 @@ import (
 	"github.com/benoitpetit/mira/internal/adapters/vector"
 	"github.com/benoitpetit/mira/internal/agentinstall"
 	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/sharing"
 	"github.com/benoitpetit/mira/internal/testsupport"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
+	mcptypes "github.com/mark3labs/mcp-go/mcp"
 )
 
 type fakeBackend struct {
@@ -78,6 +80,42 @@ type soulBackend struct {
 	*fakeBackend
 	soulRecallCalls  []recallCall
 	soulObservations []SoulObservation
+}
+
+type sharedPreferenceCaller struct {
+	args   map[string]interface{}
+	result *mcptypes.CallToolResult
+	err    error
+}
+
+func (c *sharedPreferenceCaller) CallTool(_ context.Context, _ string, args map[string]interface{}) (*mcptypes.CallToolResult, error) {
+	c.args = args
+	return c.result, c.err
+}
+
+func TestHookRecallPartitionsProjectAndSharedBudgets(t *testing.T) {
+	caller := &sharedPreferenceCaller{result: &mcptypes.CallToolResult{
+		Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: "shared preference"}},
+	}}
+	router := sharing.NewRouter(sharing.Policy{Preferences: true}, caller)
+
+	shared, localBudget := recallSharedPreferences(context.Background(), router, "preferences", 1000)
+	if shared != "shared preference" {
+		t.Fatalf("shared recall = %q, want shared preference", shared)
+	}
+	if localBudget != 800 || caller.args["budget"] != 200 {
+		t.Fatalf("hook budgets: local=%d shared=%v, want 800/200", localBudget, caller.args["budget"])
+	}
+}
+
+func TestHookRecallKeepsFullLocalBudgetWhenSharedRecallUnavailable(t *testing.T) {
+	caller := &sharedPreferenceCaller{err: errors.New("shared daemon stopped")}
+	router := sharing.NewRouter(sharing.Policy{Preferences: true}, caller)
+
+	shared, localBudget := recallSharedPreferences(context.Background(), router, "preferences", 1000)
+	if shared != "" || localBudget != 1000 {
+		t.Fatalf("failed shared recall = (%q, %d), want empty shared result and full local budget", shared, localBudget)
+	}
 }
 
 func (s *soulBackend) SoulRecall(_ context.Context, query string, budget int, wing string) (string, error) {

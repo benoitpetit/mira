@@ -30,9 +30,10 @@ func NewMiraBackend(application *app.Application) *MiraBackend {
 }
 
 func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing string) (string, error) {
+	shared, localBudget := b.recallPreferences(ctx, query, budget)
 	wingRef := strings.TrimSpace(wing)
 	out, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
-		Query: query, Budget: budget, Wing: &wingRef,
+		Query: query, Budget: localBudget, Wing: &wingRef,
 	})
 	if err != nil {
 		return "", err
@@ -43,36 +44,55 @@ func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing
 			parts = append(parts, memory.Rendered)
 		}
 	}
-	return b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
+	return joinRecallText(strings.Join(parts, "\n"), shared), nil
 }
 
-func (b *MiraBackend) withSharedPreferences(ctx context.Context, query string, budget int, local string) (string, error) {
-	if b == nil || b.application == nil || b.application.SharingRouter() == nil {
-		return local, nil
+func (b *MiraBackend) recallPreferences(ctx context.Context, query string, budget int) (string, int) {
+	if b == nil || b.application == nil {
+		return "", budget
 	}
-	result, err := b.application.SharingRouter().Recall(ctx, map[string]interface{}{
+	return recallSharedPreferences(ctx, b.application.SharingRouter(), query, budget)
+}
+
+func recallSharedPreferences(ctx context.Context, router *sharing.Router, query string, budget int) (string, int) {
+	args := map[string]interface{}{
 		"query": query, "budget": budget, "wing": "general", "kind": "user",
-	})
+	}
+	if router == nil {
+		return "", budget
+	}
+	result, err := router.Recall(ctx, args)
 	if err != nil {
-		return local, nil
+		return "", budget
+	}
+	if result == nil {
+		return "", budget
 	}
 	shared := sharing.Text(result)
 	if shared == "" {
-		return local, nil
+		return "", budget
 	}
+	return shared, router.LocalRecallBudget(args)
+}
+
+func joinRecallText(local, shared string) string {
 	if local == "" {
-		return shared, nil
+		return shared
 	}
-	return local + "\n" + shared, nil
+	if shared == "" {
+		return local
+	}
+	return local + "\n" + shared
 }
 
 func (b *MiraBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64, minChars int) (string, error) {
 	if b == nil || b.application == nil {
 		return "", nil
 	}
+	shared, localBudget := b.recallPreferences(ctx, query, budget)
 	wingRef := strings.TrimSpace(wing)
 	out, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
-		Query: query, Budget: budget, Wing: &wingRef, MinScore: minScore, MinChars: minChars,
+		Query: query, Budget: localBudget, Wing: &wingRef, MinScore: minScore, MinChars: minChars,
 	})
 	if err != nil {
 		return "", err
@@ -83,16 +103,17 @@ func (b *MiraBackend) RecallWithMinScore(ctx context.Context, query string, budg
 			parts = append(parts, memory.Rendered)
 		}
 	}
-	return b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
+	return joinRecallText(strings.Join(parts, "\n"), shared), nil
 }
 
 func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID) (string, []uuid.UUID, error) {
 	if b == nil || b.application == nil {
 		return "", nil, nil
 	}
+	shared, localBudget := b.recallPreferences(ctx, query, budget)
 	wingRef := strings.TrimSpace(wing)
 	output, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
-		Query: query, Budget: budget, Wing: &wingRef, SessionID: &sessionID, ExcludeMemoryIDs: excluded,
+		Query: query, Budget: localBudget, Wing: &wingRef, SessionID: &sessionID, ExcludeMemoryIDs: excluded,
 	})
 	if err != nil {
 		return "", nil, err
@@ -106,18 +127,18 @@ func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget in
 		parts = append(parts, memory.Rendered)
 		ids = append(ids, memory.CandidateID)
 	}
-	text, err := b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
-	return text, ids, err
+	return joinRecallText(strings.Join(parts, "\n"), shared), ids, nil
 }
 
 func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64, minChars int) (string, []uuid.UUID, error) {
 	if b == nil || b.application == nil {
 		return "", nil, nil
 	}
+	shared, localBudget := b.recallPreferences(ctx, query, budget)
 	wingRef := strings.TrimSpace(wing)
 	sessionID = strings.TrimSpace(sessionID)
 	out, err := b.application.RecallMemoryUC().Execute(ctx, interactors.RecallMemoryInput{
-		Query: query, Budget: budget, Wing: &wingRef, SessionID: &sessionID,
+		Query: query, Budget: localBudget, Wing: &wingRef, SessionID: &sessionID,
 		ExcludeMemoryIDs: excluded, MinScore: minScore, MinChars: minChars,
 	})
 	if err != nil {
@@ -132,8 +153,7 @@ func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query strin
 		parts = append(parts, memory.Rendered)
 		ids = append(ids, memory.CandidateID)
 	}
-	text, err := b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
-	return text, ids, err
+	return joinRecallText(strings.Join(parts, "\n"), shared), ids, nil
 }
 
 func (b *MiraBackend) LoadInjected(ctx context.Context, sessionID string) ([]uuid.UUID, error) {

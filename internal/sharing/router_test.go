@@ -67,6 +67,25 @@ func TestRouterPreferencesOnlySharesGeneralUserIdentityData(t *testing.T) {
 	}
 }
 
+func TestRouterSkipsSharedRecallWhenBudgetCannotReserveTokens(t *testing.T) {
+	client := &recordingToolClient{}
+	router := NewRouter(Policy{Preferences: true}, client)
+
+	for budget := 1; budget < 5; budget++ {
+		args := map[string]interface{}{"query": "preference", "kind": "user", "budget": budget}
+		result, err := router.Recall(context.Background(), args)
+		if err != nil || result != nil {
+			t.Errorf("budget %d shared recall = (%v, %v), want no call", budget, result, err)
+		}
+		if got := router.LocalRecallBudget(args); got != budget {
+			t.Errorf("budget %d project recall budget = %d, want unchanged budget", budget, got)
+		}
+	}
+	if len(client.calls) != 0 {
+		t.Fatalf("shared calls = %d, want none for budgets below five", len(client.calls))
+	}
+}
+
 func TestRouterSoulSharingUsesStableIdentityKey(t *testing.T) {
 	client := &recordingToolClient{}
 	router := NewRouter(Policy{Soul: true}, client)
