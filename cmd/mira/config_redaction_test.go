@@ -27,7 +27,7 @@ func TestConfigShowRedactsAllTokens(t *testing.T) {
 		}
 	}
 }
-func TestSetupDryRunPreviewRedactsTransportTokens(t *testing.T) {
+func TestAgentInstallDryRunPreviewRedactsTransportTokens(t *testing.T) {
 	const token = "generated-secret-value"
 	preview := redactedSetupPreview([]byte(`{"mcp":{"auth_token":"generated-secret-value"},"headers":{"Authorization":"Bearer generated-secret-value"},"metrics_token":"generated-secret-value"}`))
 	if strings.Contains(string(preview), token) {

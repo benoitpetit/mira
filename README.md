@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.5-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.6-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [API Reference](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [Français](README_FR.md)
 
@@ -26,7 +26,7 @@
 > [BRAND_POLICY.md](BRAND_POLICY.md). This is not an OSI Open Source license.
 
 > **Source and release status:** the version badge and downloadable installer refer
-> to the latest published core release, v0.9.5. The checked-out source may contain
+> to the latest published core release, v0.9.6. The checked-out source may contain
 > later, unreleased changes; source documentation describes that checkout unless
 > it explicitly names a release. No release is implied by those changes.
 
@@ -504,19 +504,6 @@ unzip mira-windows-amd64.exe.zip
 ./mira agent install --client pi --scope project --policy standard --wing auto
 ./mira agent install --client hermes --scope project --policy standard --wing auto
 
-# Low-level compatibility setup remains available:
-./mira setup --client codex
-./mira setup --client claude-code --scope local
-./mira setup --client codex --automatic-memory --memory-wing api
-./mira setup --client claude-code --automatic-memory --memory-wing api
-./mira setup --client windsurf --automatic-memory --memory-wing api
-# Capture completed replies too, when supported (explicit opt-in)
-./mira setup --client codex --automatic-memory --include-assistant --memory-wing api
-./mira setup --client claude-code --automatic-memory --include-assistant --memory-wing api
-./mira setup --client windsurf --automatic-memory --include-assistant --memory-wing api
-./mira setup --client cursor
-./mira setup --client windsurf
-./mira setup --client claude-desktop
 ```
 
 Project memories always remain in the project-local database. General user

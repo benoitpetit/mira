@@ -237,9 +237,10 @@ mira agent uninstall
 ```
 
 Use `--dry-run` on `install` or `uninstall` to inspect changes without
-writing. `mira setup` is the legacy client setup command and remains available
-for compatibility alongside the hidden hook commands; prefer
-`mira agent install`.
+writing. `mira agent install` is the supported installer: it registers MCP,
+installs managed instructions and native skills where supported, and configures
+lifecycle hooks only when the client exposes them. `mira agent status` and
+`mira agent doctor` report each integration's actual capabilities.
 
 The MIRA CLI also discovers a project store automatically: `mira` run inside a
 project initialized with `mira init` uses `.mira/config.yaml` (nearest ancestor
