@@ -274,8 +274,8 @@ func TestAgentInstallDryRunCoversEverySupportedClient(t *testing.T) {
 			projectDir := t.TempDir()
 			homeDir := filepath.Join(projectDir, "home")
 			configDir := filepath.Join(projectDir, "config")
-			t.Setenv("HOME", homeDir)
-			t.Setenv("XDG_CONFIG_HOME", configDir)
+			setUserHome(t, homeDir)
+			setUserConfigDir(t, configDir)
 			t.Setenv("HERMES_HOME", filepath.Join(homeDir, ".hermes"))
 
 			initCmd := newInitCmd()
