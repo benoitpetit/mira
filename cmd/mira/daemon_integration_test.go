@@ -23,6 +23,7 @@ import (
 	"github.com/benoitpetit/mira/internal/app"
 	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/daemon"
+	"github.com/benoitpetit/mira/internal/sharing"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
 	mcpclient "github.com/mark3labs/mcp-go/client"
@@ -102,6 +103,131 @@ func TestDaemonMCPClientsShareCommittedMemoriesAndHookRecall(t *testing.T) {
 				t.Fatalf("hook did not recall memory committed by MCP: %#v", hookResult)
 			}
 		})
+	}
+}
+
+func TestProjectSharingPolicyKeepsProjectDataPrivate(t *testing.T) {
+	sharedCfg := config.Default()
+	sharedCfg.Storage.Path = t.TempDir()
+	sharedCfg.Embeddings.UseSimpleEmbedder = true
+	sharedCfg.Metrics.Enabled = false
+	sharedApp, sharedClient := newSharingTestApplication(t, sharedCfg)
+	defer sharedApp.Close()
+
+	newProject := func(preferences, soul bool) (*app.Application, *daemon.Client) {
+		cfg := config.Default()
+		cfg.Storage.Path = t.TempDir()
+		cfg.Embeddings.UseSimpleEmbedder = true
+		cfg.Metrics.Enabled = false
+		cfg.Sharing = config.SharingConfig{Preferences: preferences, Soul: soul}
+		projectApp, client := newSharingTestApplication(t, cfg)
+		projectApp.SetSharingClient(sharing.NewClient(sharedClient))
+		t.Cleanup(func() { _ = projectApp.Close() })
+		return projectApp, client
+	}
+	projectA, clientA := newProject(true, true)
+	_, clientB := newProject(true, true)
+	_, optedOut := newProject(false, false)
+
+	const sharedPreference = "MIRA_SHARED_PREFERENCE_PAPAYA_612"
+	if _, err := clientA.CallTool(context.Background(), "mira_store", map[string]interface{}{
+		"content": "The user prefers " + sharedPreference,
+		"wing":    "general", "kind": "user", "type": "preference",
+	}); err != nil {
+		t.Fatalf("store shared preference: %v", err)
+	}
+	const hookPreference = "MIRA_HOOK_SHARED_PREFERENCE_SAFFRON_515"
+	if err := agentbridge.NewMiraBackend(projectA).Capture(context.Background(), agentbridge.CaptureInput{
+		Role: agentbridge.RoleUser, Content: "I prefer " + hookPreference,
+		Wing: "project-a", CaptureMode: agentbridge.CaptureModeFull, CaptureType: "preference",
+	}); err != nil {
+		t.Fatalf("capture shared hook preference: %v", err)
+	}
+	const privateProjectMemory = "MIRA_PRIVATE_PROJECT_MEMORY_COPPER_714"
+	if _, err := clientA.CallTool(context.Background(), "mira_store", map[string]interface{}{
+		"content": "Project-only marker " + privateProjectMemory,
+		"wing":    "project-a", "kind": "project", "type": "fact",
+	}); err != nil {
+		t.Fatalf("store project memory: %v", err)
+	}
+	recalled, err := clientB.CallTool(context.Background(), "mira_recall", map[string]interface{}{
+		"query": "user preferences project marker",
+		"wing":  "project-b", "budget": 1000,
+	})
+	if err != nil {
+		t.Fatalf("opted-in recall: %v", err)
+	}
+	if text := sharing.Text(recalled); !strings.Contains(text, sharedPreference) || !strings.Contains(text, hookPreference) || strings.Contains(text, privateProjectMemory) {
+		t.Fatalf("recall crossed project boundary or missed shared preference: %s", text)
+	}
+
+	optedOutRecall, err := optedOut.CallTool(context.Background(), "mira_recall", map[string]interface{}{
+		"query": "user preferences", "wing": "general", "kind": "user",
+	})
+	if err != nil {
+		t.Fatalf("opted-out recall: %v", err)
+	}
+	if text := sharing.Text(optedOutRecall); strings.Contains(text, sharedPreference) {
+		t.Fatalf("opted-out project read shared preference: %s", text)
+	}
+	if _, err := optedOut.CallTool(context.Background(), "mira_store", map[string]interface{}{
+		"content": "The user prefers MIRA_PRIVATE_USER_SETTING_GARNET_811",
+		"wing":    "general", "kind": "user", "type": "preference",
+	}); err != nil {
+		t.Fatalf("opted-out local store: %v", err)
+	}
+	recalled, err = clientB.CallTool(context.Background(), "mira_recall", map[string]interface{}{
+		"query": "user preference", "wing": "project-b", "budget": 1000,
+	})
+	if err != nil {
+		t.Fatalf("recall after opted-out write: %v", err)
+	}
+	if text := sharing.Text(recalled); strings.Contains(text, "MIRA_PRIVATE_USER_SETTING_GARNET_811") {
+		t.Fatalf("opted-out project wrote into shared store: %s", text)
+	}
+
+	const soulMarker = "MIRA_SHARED_SOUL_MARKER_INDIGO_912"
+	if _, err := clientA.CallTool(context.Background(), "soul_capture", map[string]interface{}{
+		"agent_id": "project-a", "conversation": "My style preference is " + soulMarker,
+	}); err != nil {
+		t.Fatalf("capture shared Soul: %v", err)
+	}
+	sharedSoul, err := clientB.CallTool(context.Background(), "soul_recall", map[string]interface{}{
+		"agent_id": "project-b", "context": "identity", "budget": 1000,
+	})
+	if err != nil {
+		t.Fatalf("recall shared Soul: %v", err)
+	}
+	if text := sharing.Text(sharedSoul); !strings.Contains(text, "Agent identity") {
+		t.Fatalf("second opted-in project did not recall the shared Soul: %s", text)
+	}
+
+	sharedSoulStatus, err := sharedClient.CallTool(context.Background(), "soul_status", map[string]interface{}{"agent_id": sharing.SharedSoulIdentity})
+	if err != nil {
+		t.Fatalf("read shared Soul status: %v", err)
+	}
+	statusBeforePrivateCapture := sharing.Text(sharedSoulStatus)
+	const privateSoulMarker = "MIRA_PRIVATE_SOUL_MARKER_AMBER_013"
+	if _, err := optedOut.CallTool(context.Background(), "soul_capture", map[string]interface{}{
+		"agent_id": "private-agent", "conversation": "My style preference is " + privateSoulMarker,
+	}); err != nil {
+		t.Fatalf("capture private Soul: %v", err)
+	}
+	sharedSoul, err = clientB.CallTool(context.Background(), "soul_recall", map[string]interface{}{
+		"agent_id": "project-b", "context": "identity " + privateSoulMarker, "budget": 1000,
+	})
+	if err != nil {
+		t.Fatalf("recall shared Soul after private capture: %v", err)
+	}
+	sharedSoulStatus, err = sharedClient.CallTool(context.Background(), "soul_status", map[string]interface{}{"agent_id": sharing.SharedSoulIdentity})
+	if err != nil {
+		t.Fatalf("read shared Soul status after private capture: %v", err)
+	}
+	if statusAfter := sharing.Text(sharedSoulStatus); statusAfter != statusBeforePrivateCapture {
+		t.Fatalf("private Soul capture changed shared identity: before=%s after=%s", statusBeforePrivateCapture, statusAfter)
+	}
+	if text := sharing.Text(sharedSoul); !strings.Contains(text, "Agent identity") {
+		t.Fatalf("private Soul capture broke shared Soul recall: %s", text)
 	}
 }
 
@@ -470,6 +596,33 @@ func newDaemonIntegrationFixture(t *testing.T, backend string) daemonIntegration
 		token:       token,
 		wing:        wing,
 	}
+}
+
+func newSharingTestApplication(t *testing.T, cfg *config.Config) (*app.Application, *daemon.Client) {
+	t.Helper()
+	application, err := app.NewApplication(cfg)
+	if err != nil {
+		t.Fatalf("initialize sharing test application: %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_ = application.Close()
+		t.Fatal(err)
+	}
+	address, token := listener.Addr().String(), "mira-sharing-integration-token"
+	httpServer := &http.Server{
+		Handler:           daemon.NewHandler(application.NewMCPServer(), address, token, nil, nil),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- httpServer.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = httpServer.Close()
+		if err := <-serveDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("sharing test HTTP server: %v", err)
+		}
+	})
+	return application, daemon.NewClient(address, token, 30*time.Second)
 }
 
 func newDaemonStdioClient(t *testing.T, fixture daemonIntegrationFixture) *mcpclient.StdioMCPClient {

@@ -30,6 +30,7 @@ import (
 	restserver "github.com/benoitpetit/mira/internal/interfaces/rest"
 	"github.com/benoitpetit/mira/internal/ownerlock"
 	"github.com/benoitpetit/mira/internal/security"
+	"github.com/benoitpetit/mira/internal/sharing"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/benoitpetit/mira/internal/usecases/ports"
 	"github.com/google/uuid"
@@ -72,6 +73,7 @@ type Application struct {
 	metricsCollector       ports.MetricsCollector
 	agentMemoryApp         *agentmemory.Runtime
 	agentMemoryCtrl        *agentmemory.Controller
+	sharingRouter          *sharing.Router
 	restServer             *http.Server
 	metricsServer          *http.Server
 	startTime              time.Time
@@ -652,6 +654,8 @@ func (a *Application) initUseCases() {
 	a.consolidateMemories = interactors.NewConsolidateMemories(repo, a.vectorStore, guardedEmbedder, a.extractor)
 	a.compressMemories = interactors.NewCompressMemories(repo, repo)
 
+	a.sharingRouter = sharing.NewRouter(sharing.PolicyFromConfig(cfg), nil).
+		WithDefaultBudget(cfg.Allocator.DefaultBudget)
 	a.controller = mcpserver.NewControllerWithLimits(
 		a.storeMemory,
 		a.recallMemory,
@@ -672,7 +676,8 @@ func (a *Application) initUseCases() {
 			MaxRoomLength:    cfg.MCP.MaxRoomLength,
 			MaxQueryLength:   cfg.MCP.MaxQueryLength,
 		},
-	).WithRevokeConsolidation(interactors.NewRevokeConsolidation(repo, a.vectorStore))
+	).WithRevokeConsolidation(interactors.NewRevokeConsolidation(repo, a.vectorStore)).
+		WithSharingRouter(a.sharingRouter)
 }
 
 // initRestAPI builds the optional REST HTTP server if enabled in config.
@@ -1068,6 +1073,16 @@ func (a *Application) NewMCPServer() server.MCPServer {
 			release := a.BeginOperation()
 			defer release()
 			if strings.HasPrefix(name, agentmemory.ToolPrefix) {
+				if name == "soul_recall" {
+					if result, err := a.sharingRouter.SoulRecall(ctx, arguments); err != nil || result != nil {
+						return result, err
+					}
+				}
+				if name == "soul_capture" {
+					if result, err := a.sharingRouter.SoulCapture(ctx, arguments); err != nil || result != nil {
+						return result, err
+					}
+				}
 				return a.agentMemoryCtrl.Call(ctx, name, arguments)
 			}
 			return a.controller.Call(ctx, name, arguments)
@@ -1120,6 +1135,12 @@ func (a *Application) CompressMemoriesUC() *interactors.CompressMemories {
 
 // AgentMemoryApplication returns the embedded agent-memory engine.
 func (a *Application) AgentMemoryApplication() *agentmemory.Runtime { return a.agentMemoryApp }
+func (a *Application) SharingRouter() *sharing.Router               { return a.sharingRouter }
+func (a *Application) SetSharingClient(client sharing.ToolCaller) {
+	if a.sharingRouter != nil {
+		a.sharingRouter.SetClient(client)
+	}
+}
 
 func (a *Application) SessionInjectionStore() ports.SessionInjectionStore {
 	return a.sessionInjectionStore

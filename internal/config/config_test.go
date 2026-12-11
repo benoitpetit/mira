@@ -10,7 +10,7 @@ import (
 )
 
 func TestCurrentCandidateVersion(t *testing.T) {
-	if got, want := Default().System.Version, "0.9.4"; got != want {
+	if got, want := Default().System.Version, CurrentVersion; got != want {
 		t.Fatalf("Default().System.Version = %q, want candidate %q", got, want)
 	}
 }
@@ -40,6 +40,43 @@ func TestDefaultConfig(t *testing.T) {
 	}
 	if cfg.BenchmarkAblation != "" {
 		t.Errorf("default benchmark ablation = %q, want production full profile", cfg.BenchmarkAblation)
+	}
+}
+
+func TestSharingConfigDefaultsPrivate(t *testing.T) {
+	cfg := Default()
+	if cfg.Sharing.Preferences || cfg.Sharing.Soul {
+		t.Fatalf("default sharing = %+v, want both options disabled", cfg.Sharing)
+	}
+}
+
+func TestSharingConfigLoadsLegacyConfigAsPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.yaml")
+	if err := os.WriteFile(path, []byte("storage:\n  path: /tmp/mira-legacy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load legacy config: %v", err)
+	}
+	if cfg.Sharing.Preferences || cfg.Sharing.Soul {
+		t.Fatalf("legacy config sharing = %+v, want both options disabled", cfg.Sharing)
+	}
+}
+
+func TestSharingConfigRoundTripsIndependently(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sharing.yaml")
+	cfg := Default()
+	cfg.Sharing.Preferences = true
+	if err := cfg.Save(path); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !got.Sharing.Preferences || got.Sharing.Soul {
+		t.Fatalf("sharing after round-trip = %+v, want preferences=true and soul=false", got.Sharing)
 	}
 }
 

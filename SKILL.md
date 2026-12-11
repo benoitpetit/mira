@@ -2,7 +2,7 @@
 name: mira
 description: Persistent, local project memory through the MIRA MCP server.
 author: benoitpetit
-version: "0.9.4"
+version: "0.9.5"
 tags: [memory, mcp, mira]
 ---
 
@@ -31,9 +31,24 @@ Call `mira_clear_memory` only after an explicit user request.
 
 ## Installation
 
-From an initialized repository:
+When setting MIRA up in a project for the user, ask before running `mira init`:
+
+1. Should this project share general preferences with other opted-in projects?
+2. Should this project share the same MIRA Soul identity, or keep a
+   project-specific identity?
+
+Treat the answers independently and pass them explicitly with
+`--share-preferences` and `--share-soul`. If either answer is no, omit that
+flag. Never enable sharing or move existing memories without the user's choice.
+
+From a project repository, after collecting the sharing choices:
 
 ```bash
+# Choose only the flags the user approved:
+mira init
+# or mira init --share-preferences
+# or mira init --share-soul
+# or mira init --share-preferences --share-soul
 mira agent install --client auto --scope project --policy standard --wing auto
 mira agent doctor
 ```

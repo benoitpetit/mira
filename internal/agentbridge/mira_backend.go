@@ -9,6 +9,7 @@ import (
 	"github.com/benoitpetit/mira/internal/agentmemory"
 	"github.com/benoitpetit/mira/internal/app"
 	"github.com/benoitpetit/mira/internal/domain/entities"
+	"github.com/benoitpetit/mira/internal/sharing"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/google/uuid"
 )
@@ -42,7 +43,27 @@ func (b *MiraBackend) Recall(ctx context.Context, query string, budget int, wing
 			parts = append(parts, memory.Rendered)
 		}
 	}
-	return strings.Join(parts, "\n"), nil
+	return b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
+}
+
+func (b *MiraBackend) withSharedPreferences(ctx context.Context, query string, budget int, local string) (string, error) {
+	if b == nil || b.application == nil || b.application.SharingRouter() == nil {
+		return local, nil
+	}
+	result, err := b.application.SharingRouter().Recall(ctx, map[string]interface{}{
+		"query": query, "budget": budget, "wing": "general", "kind": "user",
+	})
+	if err != nil {
+		return local, nil
+	}
+	shared := sharing.Text(result)
+	if shared == "" {
+		return local, nil
+	}
+	if local == "" {
+		return shared, nil
+	}
+	return local + "\n" + shared, nil
 }
 
 func (b *MiraBackend) RecallWithMinScore(ctx context.Context, query string, budget int, wing string, minScore float64, minChars int) (string, error) {
@@ -62,7 +83,7 @@ func (b *MiraBackend) RecallWithMinScore(ctx context.Context, query string, budg
 			parts = append(parts, memory.Rendered)
 		}
 	}
-	return strings.Join(parts, "\n"), nil
+	return b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
 }
 
 func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID) (string, []uuid.UUID, error) {
@@ -85,7 +106,8 @@ func (b *MiraBackend) RecallSession(ctx context.Context, query string, budget in
 		parts = append(parts, memory.Rendered)
 		ids = append(ids, memory.CandidateID)
 	}
-	return strings.Join(parts, "\n"), ids, nil
+	text, err := b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
+	return text, ids, err
 }
 
 func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query string, budget int, wing, sessionID string, excluded []uuid.UUID, minScore float64, minChars int) (string, []uuid.UUID, error) {
@@ -110,7 +132,8 @@ func (b *MiraBackend) RecallSessionWithMinScore(ctx context.Context, query strin
 		parts = append(parts, memory.Rendered)
 		ids = append(ids, memory.CandidateID)
 	}
-	return strings.Join(parts, "\n"), ids, nil
+	text, err := b.withSharedPreferences(ctx, query, budget, strings.Join(parts, "\n"))
+	return text, ids, err
 }
 
 func (b *MiraBackend) LoadInjected(ctx context.Context, sessionID string) ([]uuid.UUID, error) {
@@ -231,6 +254,19 @@ func (b *MiraBackend) storeCapture(ctx context.Context, input CaptureInput, clas
 	for key, value := range input.Metrics {
 		metrics[key] = value
 	}
+	if strings.EqualFold(strings.TrimSpace(input.CaptureType), "preference") && b.application != nil {
+		if router := b.application.SharingRouter(); router != nil {
+			result, err := router.Store(ctx, map[string]interface{}{
+				"content": input.Content, "wing": "general", "kind": "user", "type": "preference", "metrics": metrics,
+			})
+			if err != nil {
+				return err
+			}
+			if result != nil {
+				return nil
+			}
+		}
+	}
 	_, err := b.storeMemory.Execute(ctx, interactors.StoreMemoryInput{
 		Content:    input.Content,
 		Provenance: &entities.MemoryProvenance{Source: source, Role: input.Role, Client: input.Client, SessionID: input.SessionID},
@@ -243,6 +279,14 @@ func (b *MiraBackend) storeCapture(ctx context.Context, input CaptureInput, clas
 }
 
 func (b *MiraBackend) SoulRecall(ctx context.Context, query string, budget int, wing string) (string, error) {
+	if b != nil && b.application != nil {
+		if router := b.application.SharingRouter(); router != nil {
+			result, err := router.SoulRecall(ctx, map[string]interface{}{"context": query, "budget": budget})
+			if err != nil || result != nil {
+				return sharing.Text(result), err
+			}
+		}
+	}
 	runtime := b.application.AgentMemoryApplication()
 	if runtime == nil {
 		return "", nil
@@ -261,6 +305,9 @@ func (b *MiraBackend) SoulAvailable(ctx context.Context, wing string) (bool, err
 	if b == nil || b.application == nil {
 		return false, nil
 	}
+	if router := b.application.SharingRouter(); router != nil && router.SoulEnabled() {
+		return true, nil
+	}
 	runtime := b.application.AgentMemoryApplication()
 	if runtime == nil {
 		return false, nil
@@ -273,6 +320,18 @@ func (b *MiraBackend) SoulAvailable(ctx context.Context, wing string) (bool, err
 }
 
 func (b *MiraBackend) SoulObserve(ctx context.Context, observation SoulObservation) error {
+	if b != nil && b.application != nil {
+		if router := b.application.SharingRouter(); router != nil {
+			result, err := router.SoulCapture(ctx, map[string]interface{}{
+				"conversation": observation.Content,
+				"model_id":     observation.ModelID,
+				"session_id":   observation.SessionID,
+			})
+			if err != nil || result != nil {
+				return err
+			}
+		}
+	}
 	runtime := b.application.AgentMemoryApplication()
 	if runtime == nil {
 		return nil

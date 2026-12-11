@@ -21,6 +21,7 @@ import (
 	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/daemon"
 	"github.com/benoitpetit/mira/internal/ownerlock"
+	"github.com/benoitpetit/mira/internal/sharing"
 	"github.com/benoitpetit/mira/internal/usecases/interactors"
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/spf13/cobra"
@@ -288,6 +289,58 @@ func ensureDaemon(ctx context.Context, cfg *config.Config) (daemon.State, string
 	return state, token, nil
 }
 
+func sharedDaemonConfig(paths sharing.Paths) (*config.Config, error) {
+	if paths.ConfigPath == "" || paths.DataDir == "" {
+		return nil, errors.New("shared MIRA config and data paths are required")
+	}
+	cfg, err := config.LoadOrDefault(paths.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("load shared MIRA configuration: %w", err)
+	}
+	cfg.Storage.Path = paths.DataDir
+	cfg.Sharing = config.SharingConfig{}
+	if _, err := os.Stat(paths.ConfigPath); os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(paths.ConfigPath), 0o700); err != nil {
+			return nil, fmt.Errorf("create shared MIRA config directory: %w", err)
+		}
+		if err := cfg.Save(paths.ConfigPath); err != nil {
+			return nil, fmt.Errorf("save shared MIRA configuration: %w", err)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("inspect shared MIRA configuration: %w", err)
+	}
+	return cfg, nil
+}
+
+func ensureSharedDaemon(ctx context.Context) (*sharing.Client, error) {
+	paths, err := sharing.ResolvePaths()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := sharedDaemonConfig(paths)
+	if err != nil {
+		return nil, err
+	}
+	state, token, err := ensureDaemon(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("ensure shared MIRA daemon: %w", err)
+	}
+	return sharing.NewClient(daemon.NewClient(state.Address, token, 3*time.Second)), nil
+}
+
+func configureSharedForApplication(ctx context.Context, cfg *config.Config, application *app.Application) error {
+	if cfg == nil || application == nil || (!cfg.Sharing.Preferences && !cfg.Sharing.Soul) {
+		return nil
+	}
+	client, err := ensureSharedDaemon(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: shared MIRA store unavailable; project-local memory remains active: %v\n", err)
+		return nil
+	}
+	application.SetSharingClient(client)
+	return nil
+}
+
 func waitForStartedDaemon(ctx context.Context, statePath, token string, timeout time.Duration, storagePath string, exited <-chan error) (daemon.State, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -416,6 +469,10 @@ func runDaemonProcess(cmd *cobra.Command, _ []string) error {
 	application, err := app.NewApplication(cfg)
 	if err != nil {
 		return fmt.Errorf("initialize MIRA daemon: %w", err)
+	}
+	if err := configureSharedForApplication(cmd.Context(), cfg, application); err != nil {
+		_ = application.Close()
+		return err
 	}
 	defer application.Close()
 	application.StartBackgroundServices()

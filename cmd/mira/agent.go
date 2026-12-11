@@ -420,6 +420,14 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 	if err := manifest.Validate(); err != nil {
 		return err
 	}
+	sharing := config.SharingConfig{}
+	if options.Scope == agentinstall.ScopeProject {
+		projectConfig, loadErr := config.Load(configPath)
+		if loadErr != nil {
+			return fmt.Errorf("load project MIRA configuration %q: %w", configPath, loadErr)
+		}
+		sharing = projectConfig.Sharing
+	}
 	if options.BinaryPath == "" {
 		options.BinaryPath, err = os.Executable()
 		if err != nil {
@@ -454,7 +462,7 @@ func runAgentInstall(cmd *cobra.Command, options agentInstallOptions) error {
 	manifest.ClientConfigPath = resolvedAgentMCPPath(client, root, home, options)
 	manifest.HookConfigPath = resolvedAgentHookPath(client, options, home)
 	instructionPath := agentInstructionPath(client, root, home, options.Scope)
-	body := agentManagedInstructions(manifest, configPath)
+	body := agentManagedInstructions(manifest, configPath, sharing)
 	if err := installManagedInstructions(instructionPath, body, options.DryRun, cmd.OutOrStdout()); err != nil {
 		return err
 	}
@@ -644,10 +652,20 @@ func agentSkillPath(client, projectRoot, home, scope string) string {
 	}
 }
 
-func agentManagedInstructions(manifest agentinstall.Manifest, configPath string) string {
+func agentManagedInstructions(manifest agentinstall.Manifest, configPath string, sharing config.SharingConfig) string {
 	details := fmt.Sprintf("The installed policy is %q and the active wing is %q.\n\nMIRA configuration: %s", manifest.Policy, manifest.Wing, configPath)
 	if manifest.Scope == agentinstall.ScopeUser {
-		details = fmt.Sprintf("The installed policy is %q. The active wing follows the project the session runs in.\n\nMIRA configuration is resolved from the current project (.mira/config.yaml) or the user configuration.", manifest.Policy)
+		details = fmt.Sprintf("The installed policy is %q. The active wing follows the project the session runs in.\n\nMIRA configuration is resolved from the current project (.mira/config.yaml) or the user configuration.\n\nSharing policy follows the active project's configuration.", manifest.Policy)
+	} else {
+		preferences := "General preferences stay in this project."
+		if sharing.Preferences {
+			preferences = "General preferences are shared with other opted-in projects."
+		}
+		soul := "Soul identity stays specific to this project."
+		if sharing.Soul {
+			soul = "Soul identity is shared with other opted-in projects."
+		}
+		details += "\n\n" + preferences + " " + soul
 	}
 	return strings.TrimSpace(fmt.Sprintf(`MIRA is installed as the local memory and continuity layer for this project.
 

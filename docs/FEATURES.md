@@ -13,6 +13,9 @@ Complete inventory of MIRA capabilities.
 - `minimal`, `standard` and `complete` policies bound automatic capture and recall injection.
 - Native hooks use a short-lived fail-open event bridge; `agent status` reports `hook`, `skill-guided` or `none` separately for recall and capture.
 - Credential-shaped values are redacted before storage or injected context.
+- Project memories remain local; `sharing.preferences` and `sharing.soul`
+  independently opt a project into a separate user-level store. Both default
+  to false, and existing memories are never migrated automatically.
 
 ### Coherence and autonomy
 
@@ -218,6 +221,7 @@ the server.
 | Feature | Description |
 |---------|-------------|
 | `server` subcommand | Start the MCP server (stdio/SSE/stateless HTTP at `/mcp`); flags: `--with-api`, `--api-addr`, `--api-token`; built-in identity memory is automatic |
+| `init` sharing flags | `--share-preferences` and `--share-soul` independently opt in; the shared user-level daemon starts on demand and is separate from project daemons |
 | `migrate` subcommand | Run SQLite schema migrations and exit |
 | `doctor` subcommand | Check system health and print a human-readable configuration summary |
 | `setup` subcommand | One-click MCP registration for Codex and Claude Code (`--automatic-memory` prompt hook plus optional final-response `Stop` hook; Claude scope `local|project|user`), Windsurf (native prompt hook, optional response hook), Cursor and Claude Desktop, with dry-run and protected JSON merges |
@@ -278,5 +282,5 @@ the server.
 
 ---
 
-*Describes the current source checkout; the latest published core release is v0.9.4.*
-*Last updated: 2026-12-08*
+*Describes the current source checkout; the latest published core release is v0.9.5.*
+*Last updated: 2026-12-11*

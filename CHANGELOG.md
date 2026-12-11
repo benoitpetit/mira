@@ -5,6 +5,16 @@ All notable changes to MIRA will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.5] - 2026-12-11
+
+### Added
+- Optional cross-project sharing for general user preferences and MIRA Soul identity, controlled independently with `sharing.preferences` / `sharing.soul` or the `mira init` flags `--share-preferences` and `--share-soul`.
+- Agent initialization instructions ask for each sharing choice before running `mira init`; both choices default to private.
+
+### Changed
+- Project memories remain isolated in project-local stores. Opted-in preferences and Soul use a separate user-level store and daemon; existing memories are never copied or migrated automatically.
+- MCP and agent-hook routing applies the sharing policy consistently, reserves part of the recall budget for shared preferences, and keeps project-only memories local.
+
 ## [0.9.4] - 2026-12-09
 
 ### Added

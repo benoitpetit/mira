@@ -96,6 +96,12 @@ recall:
     enabled: false
     top_k: 30
 
+# Cross-project data is private unless each sharing option is explicitly enabled.
+# User preferences and MIRA Soul identity are independent choices.
+sharing:
+  preferences: false
+  soul: false
+
 mcp:
   name: "mira"
   # Runtime-overwritten from the core build version.
