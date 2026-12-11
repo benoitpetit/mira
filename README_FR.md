@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.5-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.6-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [Référence API](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [English](README.md)
 
@@ -27,7 +27,7 @@
 > source au sens de l'OSI.
 
 > **État du code et des releases :** le badge de version et l’installateur
-> désignent la dernière release publiée du core, v0.9.5. Le code checkouté peut
+> désignent la dernière release publiée du core, v0.9.6. Le code checkouté peut
 > contenir des changements ultérieurs non publiés ; sauf mention contraire, la
 > documentation du code décrit ce checkout. Ces changements ne constituent pas
 > une release.
@@ -543,19 +543,6 @@ unzip mira-windows-amd64.exe.zip
 ./mira agent install --client pi --scope project --policy standard --wing auto
 ./mira agent install --client hermes --scope project --policy standard --wing auto
 
-# La configuration bas niveau reste disponible pour compatibilité :
-./mira setup --client codex
-./mira setup --client claude-code --scope local
-./mira setup --client codex --automatic-memory --memory-wing api
-./mira setup --client claude-code --automatic-memory --memory-wing api
-./mira setup --client windsurf --automatic-memory --memory-wing api
-# Capturer aussi les réponses terminées quand le client le permet (opt-in explicite)
-./mira setup --client codex --automatic-memory --include-assistant --memory-wing api
-./mira setup --client claude-code --automatic-memory --include-assistant --memory-wing api
-./mira setup --client windsurf --automatic-memory --include-assistant --memory-wing api
-./mira setup --client cursor
-./mira setup --client windsurf
-./mira setup --client claude-desktop
 ```
 
 Les souvenirs de travail restent toujours dans la base locale du projet. Le

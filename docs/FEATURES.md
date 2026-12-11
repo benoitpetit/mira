@@ -224,7 +224,7 @@ the server.
 | `init` sharing flags | `--share-preferences` and `--share-soul` independently opt in; the shared user-level daemon starts on demand and is separate from project daemons |
 | `migrate` subcommand | Run SQLite schema migrations and exit |
 | `doctor` subcommand | Check system health and print a human-readable configuration summary |
-| `setup` subcommand | One-click MCP registration for Codex and Claude Code (`--automatic-memory` prompt hook plus optional final-response `Stop` hook; Claude scope `local|project|user`), Windsurf (native prompt hook, optional response hook), Cursor and Claude Desktop, with dry-run and protected JSON merges |
+| `agent install` subcommand | Install MIRA for supported clients: registers MCP, writes managed instructions, installs native skills, and configures lifecycle hooks where available; supports scope and capture policies, dry-run, and protected configuration merges |
 | `query` subcommand | One-shot recall query from the terminal (`--query`, `--wing`, `--room`, `--kind`, `--budget`) |
 | `export` subcommand | Export MIRA JSON, portable Markdown, or a Mem0 V3 list-compatible JSON envelope (`--format`, `--wing`, `--output`, `--limit`) |
 | `import` subcommand | Import JSON, MIRA Markdown, or Mem0 V3 list exports, with auto-detection and dry-run (`--format`, `--file`, `--wing`) |
@@ -282,5 +282,5 @@ the server.
 
 ---
 
-*Describes the current source checkout; the latest published core release is v0.9.5.*
+*Describes the current source checkout; the latest published core release is v0.9.6.*
 *Last updated: 2026-12-11*

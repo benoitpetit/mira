@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +60,7 @@ func TestServerProvidesStartAlias(t *testing.T) {
 	t.Error("server command does not provide the start alias")
 }
 
-func TestCodexSetupArgs(t *testing.T) {
+func TestCodexAgentMCPArgs(t *testing.T) {
 	got := codexSetupArgs("/usr/local/bin/mira", "/work/api/.mira/config.yaml")
 	want := []string{
 		"mcp", "add", "mira", "--", "/usr/local/bin/mira",
@@ -115,7 +114,7 @@ func TestCodexProjectConfigPath(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeSetupArgs(t *testing.T) {
+func TestClaudeCodeAgentMCPArgs(t *testing.T) {
 	got := claudeCodeSetupArgs("/usr/local/bin/mira", "/work/api/.mira/config.yaml", "project")
 	want := []string{
 		"mcp", "add", "mira", "--scope", "project", "--",
@@ -264,168 +263,82 @@ func TestClaudeDesktopMCPConfigPath(t *testing.T) {
 	}
 }
 
-func TestConfigureClaudeCodeMemoryHookPreservesSettingsAndAvoidsDuplicates(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.local.json")
-	if err := os.WriteFile(path, []byte(`{"permissions":{"allow":["Read"]},"hooks":{"PostToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"fmt"}]}]}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	data, err := configureClaudeCodeMemoryHook(path, "/bin/mira", "/project/.mira/config.yaml", "api")
+func TestAgentInstallDryRunCoversEverySupportedClient(t *testing.T) {
+	binaryPath, err := os.Executable()
 	if err != nil {
-		t.Fatalf("configureClaudeCodeMemoryHook failed: %v", err)
-	}
-	var settings map[string]any
-	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatalf("result is not JSON: %v", err)
-	}
-	if _, ok := settings["permissions"]; !ok {
-		t.Error("existing settings should be preserved")
-	}
-	hooks := settings["hooks"].(map[string]any)
-	if len(hooks["UserPromptSubmit"].([]any)) != 1 {
-		t.Fatalf("UserPromptSubmit hooks = %#v", hooks["UserPromptSubmit"])
-	}
-	if !strings.Contains(string(data), "hook claude-code --wing 'api'") {
-		t.Errorf("hook command missing from %s", data)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	again, err := configureClaudeCodeMemoryHook(path, "/bin/mira", "/project/.mira/config.yaml", "api")
-	if err != nil {
-		t.Fatalf("second configure failed: %v", err)
-	}
-	if strings.Count(string(again), "hook claude-code") != 1 {
-		t.Errorf("duplicate hook in %s", again)
-	}
-}
-
-func TestSetupCommandWritesSupportedClientConfigurations(t *testing.T) {
-	projectDir := t.TempDir()
-	initCmd := newInitCmd()
-	initCmd.SetArgs([]string{"--dir", projectDir})
-	if err := initCmd.Execute(); err != nil {
-		t.Fatalf("init failed: %v", err)
-	}
-	configPath := filepath.Join(projectDir, ".mira", "config.yaml")
-	binaryPath := filepath.Join(projectDir, "mira")
-	if err := os.WriteFile(binaryPath, []byte("test binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	runSetup := func(args ...string) {
-		t.Helper()
-		cmd := newSetupCmd()
-		cmd.SetArgs(args)
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("setup %v failed: %v", args, err)
-		}
-	}
+	for _, clientID := range agentinstall.SupportedClientIDs() {
+		t.Run(clientID, func(t *testing.T) {
+			projectDir := t.TempDir()
+			homeDir := filepath.Join(projectDir, "home")
+			configDir := filepath.Join(projectDir, "config")
+			t.Setenv("HOME", homeDir)
+			t.Setenv("XDG_CONFIG_HOME", configDir)
+			t.Setenv("HERMES_HOME", filepath.Join(homeDir, ".hermes"))
 
-	cursorPath := filepath.Join(projectDir, "cursor", "mcp.json")
-	runSetup("--client", "cursor", "--mira-config", configPath, "--mira-binary", binaryPath, "--client-config", cursorPath)
-
-	windsurfMCPPath := filepath.Join(projectDir, "windsurf", "mcp_config.json")
-	windsurfHooksPath := filepath.Join(projectDir, "windsurf", "hooks.json")
-	runSetup("--client", "windsurf", "--mira-config", configPath, "--mira-binary", binaryPath, "--client-config", windsurfMCPPath, "--automatic-memory", "--memory-wing", "api", "--hook-config", windsurfHooksPath)
-
-	claudeDesktopPath := filepath.Join(projectDir, "claude", "claude_desktop_config.json")
-	runSetup("--client", "claude-desktop", "--mira-config", configPath, "--mira-binary", binaryPath, "--client-config", claudeDesktopPath)
-
-	for _, path := range []string{cursorPath, windsurfMCPPath, windsurfHooksPath, claudeDesktopPath} {
-		var value map[string]any
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read generated config %s: %v", path, err)
-		}
-		if err := json.Unmarshal(data, &value); err != nil {
-			t.Fatalf("generated config %s is invalid JSON: %v", path, err)
-		}
-	}
-
-	// CLI-based clients are validated through their dry-run path, so no client
-	// executable or user configuration is required in the test environment.
-	runSetup("--client", "codex", "--mira-config", configPath, "--mira-binary", binaryPath, "--dry-run")
-	runSetup("--client", "claude-code", "--scope", "user", "--mira-config", configPath, "--mira-binary", binaryPath, "--automatic-memory", "--hook-config", filepath.Join(projectDir, "claude-code", "settings.json"), "--dry-run")
-}
-
-func TestConfigureCodexMemoryHookUsesCodexCommand(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "hooks.json")
-	data, err := configureCodexMemoryHook(path, "/bin/mira", "/project/.mira/config.yaml", "api")
-	if err != nil {
-		t.Fatalf("configureCodexMemoryHook failed: %v", err)
-	}
-	if !strings.Contains(string(data), "hook codex --wing 'api'") {
-		t.Errorf("Codex hook command missing from %s", data)
-	}
-	if got := codexHooksConfigPath("/home/alice"); got != filepath.Join("/home/alice", ".codex", "hooks.json") {
-		t.Errorf("Codex hooks path = %q", got)
-	}
-}
-
-func TestConfigureClientMemoryHooksAddsAssistantStopOnOptIn(t *testing.T) {
-	for _, client := range []struct {
-		name      string
-		configure func(string, string, string, string, bool) ([]byte, error)
-	}{
-		{name: "Claude Code", configure: configureClaudeCodeMemoryHooks},
-		{name: "Codex", configure: configureCodexMemoryHooks},
-	} {
-		t.Run(client.name, func(t *testing.T) {
-			data, err := client.configure(filepath.Join(t.TempDir(), "hooks.json"), "/bin/mira", "/project/.mira/config.yaml", "api", true)
-			if err != nil {
-				t.Fatalf("configure hooks: %v", err)
+			initCmd := newInitCmd()
+			initCmd.SetArgs([]string{"--dir", projectDir})
+			if err := initCmd.Execute(); err != nil {
+				t.Fatalf("init failed: %v", err)
 			}
-			var settings map[string]any
-			if err := json.Unmarshal(data, &settings); err != nil {
-				t.Fatal(err)
+
+			clientSpec, ok := agentinstall.LookupClient(clientID)
+			if !ok {
+				t.Fatalf("supported client %q is missing from the registry", clientID)
 			}
-			hooks := settings["hooks"].(map[string]any)
-			if _, ok := hooks["UserPromptSubmit"]; !ok {
-				t.Error("missing user-prompt hook")
+			scope := agentinstall.ScopeProject
+			if !clientSpec.SupportsScope(scope) {
+				scope = agentinstall.ScopeUser
 			}
-			if _, ok := hooks["Stop"]; !ok {
-				t.Error("missing assistant-response Stop hook")
+
+			miraConfig := filepath.Join(projectDir, ".mira", "config.yaml")
+			clientConfig := filepath.Join(projectDir, "client-config", clientID)
+			var output bytes.Buffer
+			cmd := newAgentInstallCmd()
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs([]string{
+				"--client", clientID,
+				"--scope", scope,
+				"--policy", string(agentinstall.PolicyStandard),
+				"--wing", "api",
+				"--mira-config", miraConfig,
+				"--client-config", clientConfig,
+				"--mira-binary", binaryPath,
+				"--dry-run",
+			})
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("dry-run install failed: %v\n%s", err, output.String())
+			}
+			if !strings.Contains(output.String(), "Would write manifest") {
+				t.Fatalf("dry-run did not plan a manifest:\n%s", output.String())
+			}
+			instructionPath := agentInstructionPath(clientID, projectDir, homeDir, scope)
+			if !strings.Contains(output.String(), "Would write "+instructionPath) {
+				t.Fatalf("dry-run did not plan managed instructions at %s:\n%s", instructionPath, output.String())
+			}
+			if clientSpec.NativeSkill && !strings.Contains(output.String(), filepath.Join("skills", commandMira, "SKILL.md")) {
+				t.Fatalf("dry-run did not plan the native skill:\n%s", output.String())
+			}
+			hookPath := resolvedAgentHookPath(clientID, agentInstallOptions{
+				MiraConfig: miraConfig,
+				Scope:      scope,
+			}, homeDir)
+			if hookPath != "" && !strings.Contains(output.String(), "Would write "+hookPath) {
+				t.Fatalf("dry-run did not plan supported hooks at %s:\n%s", hookPath, output.String())
+			}
+			if _, err := os.Stat(filepath.Join(projectDir, ".mira", "agent.yaml")); !os.IsNotExist(err) {
+				t.Fatalf("dry-run wrote project manifest: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(configDir, commandMira, "agent.yaml")); !os.IsNotExist(err) {
+				t.Fatalf("dry-run wrote user manifest: %v", err)
+			}
+			if _, err := os.Stat(clientConfig); !os.IsNotExist(err) {
+				t.Fatalf("dry-run wrote client config: %v", err)
 			}
 		})
-	}
-}
-
-func TestConfigureWindsurfMemoryHooksHonorsAssistantOptIn(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "hooks.json")
-	command := windsurfMemoryHookCommand("/bin/mira", "/project/.mira/config.yaml", "api")
-	if err := os.WriteFile(path, []byte(`{"hooks":{"post_cascade_response":[{"command":`+strconv.Quote(command)+`},{"command":"other hook"}]}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	data, err := configureWindsurfMemoryHooks(path, "/bin/mira", "/project/.mira/config.yaml", "api", false)
-	if err != nil {
-		t.Fatalf("configureWindsurfMemoryHooks failed: %v", err)
-	}
-	var settings map[string]any
-	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatal(err)
-	}
-	hooks := settings["hooks"].(map[string]any)
-	if _, ok := hooks["pre_user_prompt"]; !ok {
-		t.Error("missing user prompt hook")
-	}
-	if entries := hooks["post_cascade_response"].([]any); len(entries) != 1 {
-		t.Errorf("legacy mixed-response hook was not removed or user hook lost: %+v", entries)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	data, err = configureWindsurfMemoryHooks(path, "/bin/mira", "/project/.mira/config.yaml", "api", true)
-	if err != nil {
-		t.Fatalf("assistant opt-in failed: %v", err)
-	}
-	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := settings["hooks"].(map[string]any)["post_cascade_response_with_transcript"]; !ok {
-		t.Error("missing opted-in structured transcript hook")
-	}
-	if entries := settings["hooks"].(map[string]any)["post_cascade_response"].([]any); len(entries) != 1 {
-		t.Errorf("mixed-response MIRA hook remains or user hook lost: %+v", entries)
 	}
 }
 
@@ -957,10 +870,17 @@ func TestAgentInstallHelpListsEveryClient(t *testing.T) {
 	}
 }
 
-func TestSetupIsMarkedLegacy(t *testing.T) {
-	cmd := newSetupCmd()
-	if !strings.Contains(strings.ToLower(cmd.Long), "legacy") {
-		t.Fatalf("setup help does not mark it legacy:\n%s", cmd.Long)
+func TestRootDoesNotExposeLegacySetup(t *testing.T) {
+	root := newRootCommand()
+	for _, cmd := range root.Commands() {
+		if cmd.Name() == "setup" {
+			t.Fatal("root command still exposes legacy setup")
+		}
+	}
+
+	found, _, err := root.Find([]string{"setup"})
+	if err == nil && found != root && found.Name() == "setup" {
+		t.Fatal("root command resolves legacy setup")
 	}
 }
 
