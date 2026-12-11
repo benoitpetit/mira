@@ -3,6 +3,7 @@ package sharing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	mcptypes "github.com/mark3labs/mcp-go/mcp"
@@ -123,7 +124,18 @@ func (r *Router) call(ctx context.Context, name string, args map[string]interfac
 	if r.client == nil {
 		return nil, errors.New("shared MIRA daemon is unavailable")
 	}
-	return r.client.CallTool(ctx, name, args)
+	result, err := r.client.CallTool(ctx, name, args)
+	if err != nil {
+		return nil, err
+	}
+	if result != nil && result.IsError {
+		message := Text(result)
+		if message == "" {
+			message = "shared MIRA tool returned an error"
+		}
+		return nil, fmt.Errorf("shared MIRA %s failed: %s", name, message)
+	}
+	return result, nil
 }
 
 func generalUserData(args map[string]interface{}) bool {

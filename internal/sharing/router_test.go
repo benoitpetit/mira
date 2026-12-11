@@ -15,6 +15,15 @@ type recordingToolClient struct {
 	}
 }
 
+type errorResultToolClient struct{}
+
+func (errorResultToolClient) CallTool(context.Context, string, map[string]interface{}) (*mcptypes.CallToolResult, error) {
+	return &mcptypes.CallToolResult{
+		IsError: true,
+		Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: "shared daemon error"}},
+	}, nil
+}
+
 func (c *recordingToolClient) CallTool(_ context.Context, name string, args map[string]interface{}) (*mcptypes.CallToolResult, error) {
 	c.calls = append(c.calls, struct {
 		name string
@@ -83,6 +92,17 @@ func TestRouterSkipsSharedRecallWhenBudgetCannotReserveTokens(t *testing.T) {
 	}
 	if len(client.calls) != 0 {
 		t.Fatalf("shared calls = %d, want none for budgets below five", len(client.calls))
+	}
+}
+
+func TestRouterReturnsErrorForMCPToolErrorResult(t *testing.T) {
+	router := NewRouter(Policy{Preferences: true}, errorResultToolClient{})
+
+	result, err := router.Recall(context.Background(), map[string]interface{}{
+		"query": "preference", "kind": "user", "budget": 1000,
+	})
+	if err == nil || result != nil {
+		t.Fatalf("shared recall = (%v, %v), want an error and no result", result, err)
 	}
 }
 

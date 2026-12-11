@@ -118,6 +118,19 @@ func TestHookRecallKeepsFullLocalBudgetWhenSharedRecallUnavailable(t *testing.T)
 	}
 }
 
+func TestHookRecallKeepsFullLocalBudgetWhenSharedToolReturnsErrorResult(t *testing.T) {
+	caller := &sharedPreferenceCaller{result: &mcptypes.CallToolResult{
+		IsError: true,
+		Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: "shared daemon error"}},
+	}}
+	router := sharing.NewRouter(sharing.Policy{Preferences: true}, caller)
+
+	shared, localBudget := recallSharedPreferences(context.Background(), router, "preferences", 1000)
+	if shared != "" || localBudget != 1000 {
+		t.Fatalf("shared tool error = (%q, %d), want no shared text and full local budget", shared, localBudget)
+	}
+}
+
 func (s *soulBackend) SoulRecall(_ context.Context, query string, budget int, wing string) (string, error) {
 	s.soulRecallCalls = append(s.soulRecallCalls, recallCall{query: query, budget: budget, wing: wing})
 	return "The agent should stay precise and transparent.", nil
