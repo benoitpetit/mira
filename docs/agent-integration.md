@@ -7,13 +7,28 @@ hooks when the client exposes them.
 
 ## Installation
 
-From an initialized project:
+Before running `mira init` for a project, ask the user two independent
+questions: share general user preferences with other opted-in projects, and
+share the MIRA Soul identity or keep it project-specific? Pass only the
+confirmed choices:
 
 ```bash
+# Choose exactly the flags the user approved:
 mira init
+# or mira init --share-preferences
+# or mira init --share-soul
+# or mira init --share-preferences --share-soul
 mira agent install --client auto --scope project --policy standard --wing auto
 mira agent doctor
 ```
+
+Omit either sharing flag when that choice is private. Both settings default to
+private, including for existing projects. Project memories always stay in the
+project's local database; enabling sharing does not import or expose existing
+memories. Opted-in projects use a separate user-level shared database under the
+OS user config directory (`mira/shared-data`), owned by one shared daemon. MIRA
+starts that daemon when needed. If it is unavailable, shared reads and writes
+fail closed while project-local memory remains available.
 
 The installation writes `.mira/agent.yaml`. `wing: auto` becomes a stable
 identifier derived from the normalized `origin` Git remote, so a checkout moved

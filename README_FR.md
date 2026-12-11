@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.4-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.5-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [Référence API](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [English](README.md)
 
@@ -27,7 +27,7 @@
 > source au sens de l'OSI.
 
 > **État du code et des releases :** le badge de version et l’installateur
-> désignent la dernière release publiée du core, v0.9.4. Le code checkouté peut
+> désignent la dernière release publiée du core, v0.9.5. Le code checkouté peut
 > contenir des changements ultérieurs non publiés ; sauf mention contraire, la
 > documentation du code décrit ce checkout. Ces changements ne constituent pas
 > une release.
@@ -525,8 +525,9 @@ unzip mira-windows-amd64.exe.zip
 ### 1. Initialisation
 
 ```bash
-# Crée .mira/config.yaml et un répertoire de données local au projet
+# Choisissez uniquement les options approuvées ; sans option, rien n'est partagé.
 ./mira init
+# Ajoutez --share-preferences, --share-soul ou les deux après accord explicite.
 
 # Vérifie la base locale, les embeddings et la configuration effective
 ./mira --config .mira/config.yaml doctor
@@ -556,6 +557,12 @@ unzip mira-windows-amd64.exe.zip
 ./mira setup --client windsurf
 ./mira setup --client claude-desktop
 ```
+
+Les souvenirs de travail restent toujours dans la base locale du projet. Le
+partage des préférences générales et celui de l'identité MIRA Soul sont deux
+choix indépendants, privés par défaut. Ils utilisent un stockage distinct au
+niveau de l'utilisateur et ne migrent aucun souvenir existant. Voir
+[l'intégration agent](docs/agent-integration.md#installation).
 
 ### 2. Démarrer le serveur MCP
 

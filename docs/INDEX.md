@@ -42,6 +42,7 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 - **Automatic Type Detection**: decision, fact, preference, session_note, debug_log
 - **Causal Graph Linking**: Auto-detects BECAUSE, TRIGGERED, CONTRADICTS, UPDATES, RESOLVES relations
 - **Project-Scoped Storage**: Isolated `.mira/` databases per project with auto-gitignore
+- **Independent opt-in sharing**: General preferences and MIRA Soul identity can use a separate user-level store; project memories stay local and existing memories are not migrated
 - **Cross-Layer Validation**: T0/T1 coherence checks (entity presence, type/data alignment)
 - **Negation Detection**: EN/FR patterns mark extracted fingerprints with `negated` flag
 - **Exact Deduplication**: Concurrent stores with the same content and effective identity reuse an active memory and retain each capture’s provenance. See [Features](FEATURES.md).
@@ -86,5 +87,5 @@ MIRA is a **long-term memory system for Large Language Models (LLMs)** designed 
 
 ---
 
-*Documentation describes the current source checkout; the latest published core release is v0.9.4.*
-*Last updated: 2026-12-08*
+*Documentation describes the current source checkout; the latest published core release is v0.9.5.*
+*Last updated: 2026-12-11*

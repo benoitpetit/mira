@@ -21,7 +21,7 @@ const (
 	TransportSSE                      = "sse"
 	TransportHTTP                     = "http"
 	StoragePostgres                   = "postgres"
-	CurrentVersion                    = "0.9.4"
+	CurrentVersion                    = "0.9.5"
 	EmbeddingProviderCybertron        = "cybertron"
 	EmbeddingProviderOpenAICompatible = "openai-compatible"
 	ToolProfileFull                   = "full"
@@ -46,9 +46,15 @@ type Config struct {
 	Metrics           MetricsConfig      `yaml:"metrics"`
 	Webhooks          WebhooksConfig     `yaml:"webhooks"`
 	Recall            RecallConfig       `yaml:"recall"`
+	Sharing           SharingConfig      `yaml:"sharing"`
 	// AgentMemory is the built-in identity and continuity memory of the agent.
 	AgentMemory AgentMemoryConfig `yaml:"agent_memory"`
 	Compression CompressionConfig `yaml:"compression"`
+}
+
+type SharingConfig struct {
+	Preferences bool `yaml:"preferences"`
+	Soul        bool `yaml:"soul"`
 }
 
 // AgentMemoryConfig controls MIRA's built-in identity and continuity memory.

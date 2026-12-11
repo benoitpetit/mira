@@ -13,6 +13,7 @@ import (
 
 	"github.com/benoitpetit/mira/internal/agentbridge"
 	"github.com/benoitpetit/mira/internal/agentinstall"
+	"github.com/benoitpetit/mira/internal/config"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -31,6 +32,37 @@ func setUserConfigDir(t *testing.T, dir string) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("AppData", dir)
+}
+
+func TestInitPersistsSharingOptions(t *testing.T) {
+	tests := []struct {
+		name        string
+		flags       []string
+		preferences bool
+		soul        bool
+	}{
+		{name: "private by default"},
+		{name: "share preferences", flags: []string{"--share-preferences"}, preferences: true},
+		{name: "share soul", flags: []string{"--share-soul"}, soul: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			projectDir := t.TempDir()
+			args := append([]string{"--dir", projectDir}, tt.flags...)
+			cmd := newInitCmd()
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("mira init: %v", err)
+			}
+			cfg, err := config.Load(filepath.Join(projectDir, ".mira", "config.yaml"))
+			if err != nil {
+				t.Fatalf("load initialized config: %v", err)
+			}
+			if cfg.Sharing.Preferences != tt.preferences || cfg.Sharing.Soul != tt.soul {
+				t.Fatalf("sharing = %+v, want preferences=%v soul=%v", cfg.Sharing, tt.preferences, tt.soul)
+			}
+		})
+	}
 }
 
 func TestClientMCPAdaptersPreserveExistingConfiguration(t *testing.T) {
@@ -868,11 +900,11 @@ func TestAgentEventUserManifestUsesCurrentProjectWing(t *testing.T) {
 }
 
 func TestUserScopeArtifactsAreProjectAgnostic(t *testing.T) {
-	body := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeUser, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml")
+	body := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeUser, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml", config.SharingConfig{})
 	if strings.Contains(body, "project-abc") || strings.Contains(body, "/project/.mira/config.yaml") {
 		t.Fatalf("user-scope instructions leak the install project:\n%s", body)
 	}
-	project := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeProject, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml")
+	project := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeProject, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml", config.SharingConfig{})
 	if !strings.Contains(project, "project-abc") || !strings.Contains(project, "/project/.mira/config.yaml") {
 		t.Fatalf("project-scope instructions lost their wing/config:\n%s", project)
 	}
@@ -887,8 +919,30 @@ func TestUserScopeArtifactsAreProjectAgnostic(t *testing.T) {
 	}
 }
 
+func TestAgentManagedInstructionsReflectProjectSharingPolicy(t *testing.T) {
+	manifest := agentinstall.Manifest{Scope: agentinstall.ScopeProject, Wing: "project-abc", Policy: agentinstall.PolicyStandard}
+	shared := agentManagedInstructions(manifest, "/project/.mira/config.yaml", config.SharingConfig{Preferences: true, Soul: true})
+	for _, want := range []string{"General preferences are shared", "Soul identity is shared"} {
+		if !strings.Contains(shared, want) {
+			t.Errorf("shared project instructions missing %q:\n%s", want, shared)
+		}
+	}
+	private := agentManagedInstructions(manifest, "/project/.mira/config.yaml", config.SharingConfig{})
+	for _, want := range []string{"General preferences stay in this project", "Soul identity stays specific to this project"} {
+		if !strings.Contains(private, want) {
+			t.Errorf("private project instructions missing %q:\n%s", want, private)
+		}
+	}
+	user := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeUser, Policy: agentinstall.PolicyStandard}, "", config.SharingConfig{})
+	if !strings.Contains(user, "Sharing policy follows the active project's configuration") ||
+		strings.Contains(user, "General preferences are shared") ||
+		strings.Contains(user, "Soul identity is shared") {
+		t.Fatalf("user-scope instructions must defer sharing policy to the active project:\n%s", user)
+	}
+}
+
 func TestAgentManagedInstructionsDefaultsAgentSavedMemoryToEnglish(t *testing.T) {
-	body := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeProject, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml")
+	body := agentManagedInstructions(agentinstall.Manifest{Scope: agentinstall.ScopeProject, Wing: "project-abc", Policy: agentinstall.PolicyStandard}, "/project/.mira/config.yaml", config.SharingConfig{})
 	for _, want := range []string{
 		"write the memory content in English by default",
 		"explicitly asks to save it in another language",

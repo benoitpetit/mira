@@ -4,11 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/benoitpetit/mira/internal/agentbridge"
+	"github.com/benoitpetit/mira/internal/config"
 	"github.com/benoitpetit/mira/internal/daemon"
+	"github.com/benoitpetit/mira/internal/sharing"
 )
 
 type daemonHandlerRoundTripper struct{ handler http.Handler }
@@ -44,6 +48,31 @@ func TestDaemonLifecycleCommandsAvailable(t *testing.T) {
 		if !found {
 			t.Errorf("daemon subcommand %q is missing", name)
 		}
+	}
+}
+
+func TestSharedDaemonConfigIsCreatedAtUserPath(t *testing.T) {
+	root := t.TempDir()
+	paths := sharing.Paths{
+		ConfigPath: filepath.Join(root, "mira", "shared.yaml"),
+		DataDir:    filepath.Join(root, "mira", "shared-data"),
+	}
+	cfg, err := sharedDaemonConfig(paths)
+	if err != nil {
+		t.Fatalf("sharedDaemonConfig: %v", err)
+	}
+	if cfg.Storage.Path != paths.DataDir {
+		t.Fatalf("shared storage path = %q, want %q", cfg.Storage.Path, paths.DataDir)
+	}
+	if _, err := os.Stat(paths.ConfigPath); err != nil {
+		t.Fatalf("shared config was not created: %v", err)
+	}
+	saved, err := config.Load(paths.ConfigPath)
+	if err != nil {
+		t.Fatalf("load shared config: %v", err)
+	}
+	if saved.Storage.Path != paths.DataDir {
+		t.Fatalf("saved storage path = %q, want %q", saved.Storage.Path, paths.DataDir)
 	}
 }
 

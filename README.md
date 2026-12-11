@@ -12,7 +12,7 @@
 
   [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go)](https://golang.org/)
   [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue?style=flat-square)](LICENSE)
-  [![Version](https://img.shields.io/badge/Version-0.9.4-blue?style=flat-square)]()
+  [![Version](https://img.shields.io/badge/Version-0.9.5-blue?style=flat-square)]()
 
   [Documentation](docs/INDEX.md) • [Benchmarks](https://mira.devbyben.fr/benchmarks) • [API Reference](docs/API_REFERENCES.md) • [Changelog](CHANGELOG.md) • [Skill](SKILL.md) • [Français](README_FR.md)
 
@@ -26,7 +26,7 @@
 > [BRAND_POLICY.md](BRAND_POLICY.md). This is not an OSI Open Source license.
 
 > **Source and release status:** the version badge and downloadable installer refer
-> to the latest published core release, v0.9.4. The checked-out source may contain
+> to the latest published core release, v0.9.5. The checked-out source may contain
 > later, unreleased changes; source documentation describes that checkout unless
 > it explicitly names a release. No release is implied by those changes.
 
@@ -486,8 +486,9 @@ unzip mira-windows-amd64.exe.zip
 ### 1. Initialize
 
 ```bash
-# Creates .mira/config.yaml and a project-local data directory
+# Choose only the flags the user has approved; no flag means both stay private:
 ./mira init
+# Or add --share-preferences, --share-soul, or both after separate confirmation.
 
 # Verify the local database, embeddings and effective configuration
 ./mira --config .mira/config.yaml doctor
@@ -517,6 +518,12 @@ unzip mira-windows-amd64.exe.zip
 ./mira setup --client windsurf
 ./mira setup --client claude-desktop
 ```
+
+Project memories always remain in the project-local database. General user
+preferences and MIRA Soul identity can be shared independently between opted-in
+projects; both options are private by default. Sharing uses a separate
+user-level store and does not migrate existing memories. See
+[agent integration](docs/agent-integration.md#installation).
 
 ### 2. Start the MCP Server
 

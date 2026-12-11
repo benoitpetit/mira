@@ -187,6 +187,20 @@ type Controller struct {
 	revokeConsolidation RevokeConsolidationExecutor
 	fingerprintRepo     FingerprintLookup
 	limits              ValidationLimits
+	sharing             interface {
+		Recall(context.Context, map[string]interface{}) (*mcptypes.CallToolResult, error)
+		Store(context.Context, map[string]interface{}) (*mcptypes.CallToolResult, error)
+		LocalRecallBudget(map[string]interface{}) int
+	}
+}
+
+func (c *Controller) WithSharingRouter(router interface {
+	Recall(context.Context, map[string]interface{}) (*mcptypes.CallToolResult, error)
+	Store(context.Context, map[string]interface{}) (*mcptypes.CallToolResult, error)
+	LocalRecallBudget(map[string]interface{}) int
+}) *Controller {
+	c.sharing = router
+	return c
 }
 
 // NewController creates a new MCP controller
@@ -845,6 +859,16 @@ func (c *Controller) handleStore(ctx context.Context, args map[string]interface{
 		ValidUntil: validUntil,
 	}
 
+	if c.sharing != nil {
+		shared, err := c.sharing.Store(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		if shared != nil {
+			return shared, nil
+		}
+	}
+
 	output, err := c.storeMemory.Execute(ctx, input)
 	if err != nil {
 		return nil, err
@@ -1003,6 +1027,16 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 		At:                   at,
 	}
 
+	var sharedResult *mcptypes.CallToolResult
+	if c.sharing != nil {
+		var shareErr error
+		sharedResult, shareErr = c.sharing.Recall(ctx, args)
+		if shareErr != nil {
+			sharedResult = nil
+		} else if sharedResult != nil {
+			input.Budget = c.sharing.LocalRecallBudget(args)
+		}
+	}
 	output, err := c.recallMemory.Execute(ctx, input)
 	if err != nil {
 		return nil, err
@@ -1036,6 +1070,17 @@ func (c *Controller) handleRecall(ctx context.Context, args map[string]interface
 		"- COMPRESSED: Rule-based summary (~40% of verbatim, when available)",
 		"- VERBATIM: Complete original content")
 
+	if sharedResult != nil {
+		for _, content := range sharedResult.Content {
+			if text, ok := content.(mcptypes.TextContent); ok && strings.TrimSpace(text.Text) != "" {
+				parts = append(parts, "", "=== Shared general preferences ===", text.Text)
+			} else if object, ok := content.(map[string]interface{}); ok {
+				if text, ok := object["text"].(string); ok && strings.TrimSpace(text) != "" {
+					parts = append(parts, "", "=== Shared general preferences ===", text)
+				}
+			}
+		}
+	}
 	return &mcptypes.CallToolResult{
 		Content: []mcptypes.Content{mcptypes.TextContent{Type: "text", Text: strings.Join(parts, "\n")}},
 	}, nil

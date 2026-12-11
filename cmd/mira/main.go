@@ -946,8 +946,10 @@ managed instructions and lifecycle hooks.`,
 
 func newInitCmd() *cobra.Command {
 	var (
-		dir   string
-		force bool
+		dir              string
+		force            bool
+		sharePreferences bool
+		shareSoul        bool
 	)
 
 	cmd := &cobra.Command{
@@ -990,6 +992,7 @@ unless --force is supplied.`,
 
 			cfg := config.Default()
 			cfg.Storage.Path = dataDir
+			cfg.Sharing = config.SharingConfig{Preferences: sharePreferences, Soul: shareSoul}
 			if err := cfg.Save(configPath); err != nil {
 				return fmt.Errorf("init: write configuration: %w", err)
 			}
@@ -1003,6 +1006,8 @@ unless --force is supplied.`,
 	}
 	cmd.Flags().StringVar(&dir, "dir", ".", "project directory to initialize")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing .mira/config.yaml")
+	cmd.Flags().BoolVar(&sharePreferences, "share-preferences", false, "share general user preferences with other opted-in projects")
+	cmd.Flags().BoolVar(&shareSoul, "share-soul", false, "share MIRA Soul identity with other opted-in projects")
 	return cmd
 }
 
@@ -1095,6 +1100,10 @@ Optional subsystems:
 			application, err := app.NewApplication(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to start application: %w", err)
+			}
+			if err := configureSharedForApplication(cmd.Context(), cfg, application); err != nil {
+				_ = application.Close()
+				return err
 			}
 			return application.Run()
 		},
